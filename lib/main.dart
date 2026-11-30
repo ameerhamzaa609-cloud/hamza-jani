@@ -940,9 +940,6 @@ class _HomeScreenState extends State<HomeScreen> {
                 ]),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tab,
-        onDestinationSelected: (i) => setState(() {
-          _tab = i; _search = ''; _searchCtrl.clear(); _showHistory = false;
-        }),
         onDestinationSelected: (i) {
           setState(() {
             _tab = i; _search = ''; _searchCtrl.clear(); _showHistory = false;
