@@ -710,7 +710,41 @@ class PrivacySettingsScreen extends StatelessWidget {
             title: const Text('Find me by phone number'),
             subtitle: const Text('When off, other users cannot find you using your phone number.'),
             value: discoverable,
-            onChanged: (value) => ref.set({'discoverableByPhone': value}, SetOptions(merge: true)),
+            onChanged: (value) async {
+              try {
+                final user = FirebaseAuth.instance.currentUser;
+                if (user == null) throw StateError('Please sign in again.');
+                final firestore = FirebaseFirestore.instance;
+                final batch = firestore.batch();
+                batch.set(ref, {'discoverableByPhone': value}, SetOptions(merge: true));
+
+                // Contact discovery reads publicProfiles, so keep the privacy
+                // setting synchronized there as well as in the private user doc.
+                final profileRef = firestore.collection('publicProfiles').doc(user.uid);
+                final phoneNumber = user.phoneNumber;
+                batch.set(profileRef, {
+                  'uid': user.uid,
+                  'discoverableByPhone': value,
+                  if (value && phoneNumber != null && phoneNumber.isNotEmpty) ...{
+                    'phoneNumber': phoneNumber,
+                    'phoneSearch': phoneNumber.replaceAll(RegExp(r'[^0-9]'), ''),
+                    'username': phoneNumber,
+                  },
+                  if (!value) ...{
+                    'phoneNumber': FieldValue.delete(),
+                    'phoneSearch': FieldValue.delete(),
+                    'username': 'user_' + user.uid.substring(0, 8),
+                  },
+                }, SetOptions(merge: true));
+                await batch.commit();
+              } catch (e) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Could not update contact privacy: $e')),
+                  );
+                }
+              }
+            },
           );
         },
       ),
