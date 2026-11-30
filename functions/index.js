@@ -2,6 +2,7 @@ const { onDocumentCreated } = require("firebase-functions/v2/firestore");
 const { initializeApp } = require("firebase-admin/app");
 const { getFirestore } = require("firebase-admin/firestore");
 const { getMessaging } = require("firebase-admin/messaging");
+const { onCall, HttpsError } = require("firebase-functions/v2/https");
 
 initializeApp();
 
@@ -71,5 +72,68 @@ exports.notifyIncomingCall = onDocumentCreated(
       console.error("Incoming call push failed:", error);
       throw error;
     }
+  }
+);
+
+
+/**
+ * Match a caller's own address-book numbers without exposing the public
+ * profile directory or phone numbers belonging to other users.
+ *
+ * The callable requires Firebase Authentication and returns only the
+ * minimal public profile fields for exact phone-number matches.
+ */
+exports.findContactsOnHamzaJani = onCall(
+  { region: "us-central1", maxInstances: 10 },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Please sign in to find contacts.");
+    }
+
+    const input = request.data?.phoneNumbers;
+    if (!Array.isArray(input) || input.length > 300) {
+      throw new HttpsError("invalid-argument", "Send up to 300 phone numbers per sync.");
+    }
+
+    const phoneNumbers = [...new Set(input
+      .filter((value) => typeof value === "string")
+      .map((value) => value.replace(/[^0-9]/g, ""))
+      .filter((value) => value.length >= 7 && value.length <= 15))];
+
+    if (phoneNumbers.length === 0) return { matches: [] };
+
+    const db = getFirestore();
+    const matches = [];
+    // Firestore 'in' queries accept at most 30 values.
+    for (let offset = 0; offset < phoneNumbers.length; offset += 30) {
+      const batchNumbers = phoneNumbers.slice(offset, offset + 30);
+      const users = await db.collection("users")
+        .where("phoneSearch", "in", batchNumbers)
+        .get();
+
+      for (const userDoc of users.docs) {
+        const user = userDoc.data();
+        const uid = user.uid;
+        const matchedPhone = String(user.phoneSearch || "");
+        if (!uid || uid === request.auth.uid ||
+            user.discoverableByPhone === false) continue;
+
+        const profileDoc = await db.collection("publicProfiles").doc(uid).get();
+        if (!profileDoc.exists) continue;
+        const profile = profileDoc.data() || {};
+        if (profile.discoverableByPhone === false) continue;
+
+        matches.push({
+          uid,
+          matchedPhone,
+          username: typeof profile.username === "string" ? profile.username : "",
+          displayName: typeof profile.displayName === "string" ? profile.displayName : "",
+          photoUrl: typeof profile.photoUrl === "string" ? profile.photoUrl : "",
+          online: profile.online === true,
+        });
+      }
+    }
+
+    return { matches };
   }
 );
