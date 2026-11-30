@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:image_picker/image_picker.dart' as img;
 import 'package:http/http.dart' as http;
@@ -770,7 +771,7 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _contactsLoading = false;
   bool _contactsPermissionDenied = false;
   String? _contactsError;
-  List<QueryDocumentSnapshot<Map<String, dynamic>>> _matchedContacts = [];
+  List<Map<String, dynamic>> _matchedContacts = [];
   Map<String, String> _contactNamesByUid = {};
 
   String get myName {
@@ -1172,25 +1173,26 @@ class _HomeScreenState extends State<HomeScreen> {
         });
         return;
       }
+
       final deviceContacts = await FlutterContacts.getAll(
         properties: {ContactProperty.phone},
       );
-      final phoneOwners = <String, String>{};
       final signedInUid = FirebaseAuth.instance.currentUser?.uid;
       if (signedInUid == null) throw StateError('Please sign in again.');
 
-      // Sync the complete phonebook privately for this account. Each distinct
-      // phone number is stored separately so contacts with multiple numbers
-      // are not lost. The savedContacts rules restrict access to its owner.
+      // Keep the user's phonebook private in their own account. Contact
+      // discovery is performed by an authenticated callable function; this
+      // device never downloads the complete publicProfiles collection.
       final savedContacts = FirebaseFirestore.instance
           .collection('savedContacts').doc(signedInUid).collection('contacts');
       final desired = <String, Map<String, dynamic>>{};
+      final phoneOwners = <String, String>{};
       for (final contact in deviceContacts) {
         final contactName = (contact.displayName ?? '').trim();
         for (final phone in contact.phones) {
           final raw = phone.number.trim();
           final digits = raw.replaceAll(RegExp(r'[^0-9]'), '');
-          if (digits.length < 7) continue;
+          if (digits.length < 7 || digits.length > 15) continue;
           final label = contactName.isNotEmpty ? contactName : raw;
           desired[digits] = {
             'name': label,
@@ -1198,15 +1200,15 @@ class _HomeScreenState extends State<HomeScreen> {
             'phoneSearch': digits,
             'createdAt': FieldValue.serverTimestamp(),
           };
+          phoneOwners.putIfAbsent(digits, () => label);
         }
       }
 
       final existing = await savedContacts.get();
-      final writes = <Future<void>>[];
       final operations = <void Function(WriteBatch)>[];
       for (final entry in desired.entries) {
-        operations.add((batch) => batch.set(savedContacts.doc(entry.key),
-            entry.value, SetOptions(merge: true)));
+        operations.add((batch) => batch.set(
+          savedContacts.doc(entry.key), entry.value, SetOptions(merge: true)));
       }
       for (final doc in existing.docs) {
         if (!desired.containsKey(doc.id)) {
@@ -1218,54 +1220,40 @@ class _HomeScreenState extends State<HomeScreen> {
         for (final operation in operations.skip(start).take(450)) {
           operation(batch);
         }
-        writes.add(batch.commit());
-      }
-      await Future.wait(writes);
-
-      for (final contact in deviceContacts) {
-        final contactName = (contact.displayName ?? '').trim();
-        for (final phone in contact.phones) {
-          final raw = phone.number.trim();
-          final digits = raw.replaceAll(RegExp(r'[^0-9]'), '');
-          if (digits.length < 7) continue;
-
-          // Keep the complete number for exact international matching, and
-          // also keep the national suffix for contacts saved without a
-          // country code (for example, 050... versus +97150...).
-          final label = contactName.isNotEmpty ? contactName : raw;
-          phoneOwners.putIfAbsent(digits, () => label);
-          final nationalKey = digits.length > 9
-              ? digits.substring(digits.length - 9)
-              : digits;
-          phoneOwners.putIfAbsent(nationalKey, () => label);
-        }
+        await batch.commit();
       }
 
-      final profiles = await FirebaseFirestore.instance.collection('publicProfiles').get();
-      final matches = <QueryDocumentSnapshot<Map<String, dynamic>>>[];
+      final callable = FirebaseFunctions.instanceFor(region: 'us-central1')
+          .httpsCallable('findContactsOnHamzaJani');
+      final response = await callable.call({
+        'phoneNumbers': desired.keys.toList(growable: false),
+      });
+      final returned = (response.data['matches'] as List<dynamic>? ?? []);
+      final matches = <Map<String, dynamic>>[];
       final names = <String, String>{};
-      final myUid = FirebaseAuth.instance.currentUser?.uid;
-      for (final profile in profiles.docs) {
-        if (profile.id == myUid) continue;
-        final data = profile.data();
-        if (data['discoverableByPhone'] == false) continue;
-        final stored = (data['phoneSearch'] ?? data['phoneNumber'] ?? '').toString()
-            .replaceAll(RegExp(r'[^0-9]'), '');
-        if (stored.length < 7) continue;
-        final exactName = phoneOwners[stored];
-        final suffixName = exactName ??
-            phoneOwners[stored.length > 9 ? stored.substring(stored.length - 9) : stored];
-        if (suffixName == null) continue;
+      for (final item in returned) {
+        if (item is! Map) continue;
+        final profile = Map<String, dynamic>.from(item);
+        final uid = (profile['uid'] ?? '').toString();
+        final matchedPhone = (profile['matchedPhone'] ?? '').toString();
+        if (uid.isEmpty || uid == signedInUid) continue;
+        final localName = phoneOwners[matchedPhone];
+        if (localName == null) continue;
+        profile.remove('matchedPhone');
         matches.add(profile);
-        names[profile.id] = suffixName;
+        names[uid] = localName;
       }
       matches.sort((a, b) =>
-          (names[a.id] ?? '').toLowerCase().compareTo((names[b.id] ?? '').toLowerCase()));
+          (names[a['uid']] ?? '').toLowerCase().compareTo(
+            (names[b['uid']] ?? '').toLowerCase()));
       if (mounted) setState(() {
         _contactsPermissionDenied = false;
         _matchedContacts = matches;
         _contactNamesByUid = names;
       });
+    } on FirebaseFunctionsException catch (e) {
+      if (mounted) setState(() => _contactsError =
+          e.message ?? 'Secure contact matching is not available yet.');
     } catch (e) {
       if (mounted) setState(() => _contactsError = e.toString());
     } finally {
@@ -1301,9 +1289,9 @@ class _HomeScreenState extends State<HomeScreen> {
         ]),
       ));
     }
-    final docs = _matchedContacts.where((doc) {
-      final data = doc.data();
-      final localName = (_contactNamesByUid[doc.id] ?? '').toLowerCase();
+    final docs = _matchedContacts.where((data) {
+      final uid = (data['uid'] ?? '').toString();
+      final localName = (_contactNamesByUid[uid] ?? '').toLowerCase();
       final displayName = (data['displayName'] ?? '').toString().toLowerCase();
       final username = (data['username'] ?? '').toString().toLowerCase();
       return _search.isEmpty || localName.contains(_search) ||
@@ -1325,10 +1313,10 @@ class _HomeScreenState extends State<HomeScreen> {
           : ListView.builder(
               itemCount: docs.length,
               itemBuilder: (context, index) {
-                final doc = docs[index];
-                final data = doc.data();
-                final username = (data['username'] ?? doc.id).toString();
-                final localName = _contactNamesByUid[doc.id] ?? username;
+                final data = docs[index];
+                final uid = (data['uid'] ?? '').toString();
+                final username = (data['username'] ?? uid).toString();
+                final localName = _contactNamesByUid[uid] ?? username;
                 final online = data['online'] == true;
                 return ListTile(
                   leading: CircleAvatar(
