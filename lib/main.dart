@@ -16,6 +16,7 @@ import 'package:path/path.dart' as p;
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:audioplayers/audioplayers.dart';
+import 'package:record/record.dart';
 
 
 // ===== HAMZA JANI - CLOUDINARY =====
@@ -1545,9 +1546,128 @@ class ChatScreen extends StatefulWidget {
 class _ChatScreenState extends State<ChatScreen> {
   final _msgCtrl = TextEditingController();
   final _picker = img.ImagePicker();
+  final AudioRecorder _voiceRecorder = AudioRecorder();
+  final AudioPlayer _voicePlayer = AudioPlayer();
+  late final StreamSubscription<void> _voiceCompleteSubscription;
   bool _uploading = false;
+  bool _isRecordingVoice = false;
+  bool _voicePaused = false;
+  String? _playingVoiceId;
   Map<String, dynamic>? _replyTo;
   String? _replyToId;
+
+  @override
+  void initState() {
+    super.initState();
+    _voiceCompleteSubscription = _voicePlayer.onPlayerComplete.listen((_) {
+      if (mounted) setState(() { _playingVoiceId = null; _voicePaused = false; });
+    });
+  }
+
+  @override
+  void dispose() {
+    _msgCtrl.dispose();
+    _voiceCompleteSubscription.cancel();
+    unawaited(_voicePlayer.dispose());
+    unawaited(_voiceRecorder.dispose());
+    super.dispose();
+  }
+
+  Future<void> _startVoiceRecording() async {
+    if (_uploading || _isRecordingVoice) return;
+    try {
+      if (!await _voiceRecorder.hasPermission()) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Microphone permission is required to record a voice message.')),
+        );
+        return;
+      }
+      final path = p.join(Directory.systemTemp.path,
+          'hamza_voice_${DateTime.now().microsecondsSinceEpoch}.m4a');
+      await _voiceRecorder.start(
+        const RecordConfig(encoder: AudioEncoder.aacLc, bitRate: 64000, sampleRate: 44100),
+        path: path,
+      );
+      if (mounted) setState(() => _isRecordingVoice = true);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not start recording: $e')),
+      );
+    }
+  }
+
+  Future<void> _stopAndSendVoice() async {
+    if (!_isRecordingVoice) return;
+    String? path;
+    try {
+      path = await _voiceRecorder.stop();
+      if (mounted) setState(() { _isRecordingVoice = false; _uploading = true; });
+      if (path == null || !await File(path).exists() || await File(path).length() == 0) {
+        throw StateError('No voice recording was created.');
+      }
+      final url = await uploadToCloudinary(File(path), 'video');
+      if (url == null) throw StateError('Voice upload failed. Please try again.');
+      final me = FirebaseAuth.instance.currentUser;
+      if (me == null) throw StateError('Please sign in again.');
+      final otherUid = await _resolveOtherUid();
+      final chatRef = FirebaseFirestore.instance.collection('chats').doc(chatId);
+      await chatRef.set({
+        'participants': [widget.myName, widget.otherName],
+        'participantUids': [me.uid, otherUid],
+        'lastMessage': 'Voice message',
+        'lastSender': widget.myName,
+        'lastSenderUid': me.uid,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      await chatRef.collection('messages').add({
+        'from': widget.myName,
+        'to': widget.otherName,
+        'senderUid': me.uid,
+        'recipientUid': otherUid,
+        'type': 'voice',
+        'text': '',
+        'url': url,
+        'fileName': p.basename(path),
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not send voice message: $e')),
+      );
+    } finally {
+      if (path != null) {
+        try { await File(path).delete(); } catch (_) {}
+      }
+      if (mounted) setState(() { _isRecordingVoice = false; _uploading = false; });
+    }
+  }
+
+  Future<void> _toggleVoicePlayback(String messageId, String url) async {
+    if (url.isEmpty) return;
+    try {
+      if (_playingVoiceId == messageId) {
+        if (_voicePaused) {
+          await _voicePlayer.resume();
+          setState(() => _voicePaused = false);
+        } else {
+          await _voicePlayer.pause();
+          setState(() => _voicePaused = true);
+        }
+        return;
+      }
+      await _voicePlayer.stop();
+      setState(() { _playingVoiceId = messageId; _voicePaused = false; });
+      await _voicePlayer.play(UrlSource(url));
+    } catch (e) {
+      if (mounted) {
+        setState(() { _playingVoiceId = null; _voicePaused = false; });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not play voice message: $e')),
+        );
+      }
+    }
+  }
+
   String get chatId {
     final names = [widget.myName.trim().toLowerCase(), widget.otherName.trim().toLowerCase()]..sort();
     return '${names[0]}_${names[1]}';
@@ -1862,7 +1982,17 @@ class _ChatScreenState extends State<ChatScreen> {
                             if (type == 'text') Text(m['text'] ?? ''),
                             if (type == 'image') ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.network(m['url'] ?? '', width: 200, errorBuilder: (_, __, ___) => const Text('Image'))),
                             if (type == 'video') Text('🎥 Video: ${m['fileName'] ?? ''}\n${m['url'] ?? ''}', style: const TextStyle(fontSize: 12)),
-                            if (type == 'voice') Text('🎤 Voice: ${m['fileName'] ?? ''}\n${m['url'] ?? ''}', style: const TextStyle(fontSize: 12)),
+                            if (type == 'voice') Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  icon: Icon(_playingVoiceId == m.id && !_voicePaused ? Icons.pause_circle_filled : Icons.play_circle_fill, color: const Color(0xFFD4AF37), size: 32),
+                                  onPressed: () => _toggleVoicePlayback(m.id, (m['url'] ?? '').toString()),
+                                ),
+                                const Text('Voice message'),
+                              ],
+                            ),
                             const SizedBox(height: 4),
                             Row(
                               mainAxisSize: MainAxisSize.min,
@@ -1908,9 +2038,15 @@ class _ChatScreenState extends State<ChatScreen> {
                 children: [
                   IconButton(tooltip: 'Send photo', icon: const Icon(Icons.photo, color: Color(0xFFD4AF37)), onPressed: _uploading ? null : () => _pickAndSend('image')),
                   IconButton(tooltip: 'Send video', icon: const Icon(Icons.videocam, color: Color(0xFFD4AF37)), onPressed: _uploading ? null : () => _pickAndSend('video')),
+                  IconButton(
+                    tooltip: _isRecordingVoice ? 'Stop and send voice message' : 'Record voice message',
+                    icon: Icon(_isRecordingVoice ? Icons.stop_circle : Icons.mic,
+                        color: _isRecordingVoice ? Colors.redAccent : const Color(0xFFD4AF37)),
+                    onPressed: _uploading ? null : (_isRecordingVoice ? _stopAndSendVoice : _startVoiceRecording),
+                  ),
                                     Expanded(child: Column(mainAxisSize: MainAxisSize.min, children: [
                     if (_replyTo != null) Container(width: double.infinity, padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5), decoration: const BoxDecoration(color: Color(0xFF332A16), border: Border(left: BorderSide(color: Color(0xFFD4AF37), width: 3))), child: Row(children: [Expanded(child: Text('Replying to ${_replyTo!['from']}: ${_replyTo!['text']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11))), IconButton(icon: const Icon(Icons.close, size: 16), onPressed: () => setState(() { _replyTo = null; _replyToId = null; }))])),
-                    TextField(controller: _msgCtrl, decoration: InputDecoration(hintText: 'Message...', border: OutlineInputBorder(borderRadius: BorderRadius.circular(30)))),
+                    TextField(controller: _msgCtrl, enabled: !_isRecordingVoice, decoration: InputDecoration(hintText: _isRecordingVoice ? 'Recording voice message...' : 'Message...', border: OutlineInputBorder(borderRadius: BorderRadius.circular(30)))),
                   ])),
                   const SizedBox(width: 6),
                   CircleAvatar(backgroundColor: const Color(0xFFD4AF37), child: IconButton(icon: const Icon(Icons.send, color: Colors.black), onPressed: _sendText)),
