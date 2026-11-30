@@ -1028,6 +1028,52 @@ class _HomeScreenState extends State<HomeScreen> {
         properties: {ContactProperty.phone},
       );
       final phoneOwners = <String, String>{};
+      final signedInUid = FirebaseAuth.instance.currentUser?.uid;
+      if (signedInUid == null) throw StateError('Please sign in again.');
+
+      // Sync the complete phonebook privately for this account. Each distinct
+      // phone number is stored separately so contacts with multiple numbers
+      // are not lost. The savedContacts rules restrict access to its owner.
+      final savedContacts = FirebaseFirestore.instance
+          .collection('savedContacts').doc(signedInUid).collection('contacts');
+      final desired = <String, Map<String, dynamic>>{};
+      for (final contact in deviceContacts) {
+        final contactName = (contact.displayName ?? '').trim();
+        for (final phone in contact.phones) {
+          final raw = phone.number.trim();
+          final digits = raw.replaceAll(RegExp(r'[^0-9]'), '');
+          if (digits.length < 7) continue;
+          final label = contactName.isNotEmpty ? contactName : raw;
+          desired[digits] = {
+            'name': label,
+            'phoneNumber': raw,
+            'phoneSearch': digits,
+            'createdAt': FieldValue.serverTimestamp(),
+          };
+        }
+      }
+
+      final existing = await savedContacts.get();
+      final writes = <Future<void>>[];
+      final operations = <void Function(WriteBatch)>[];
+      for (final entry in desired.entries) {
+        operations.add((batch) => batch.set(savedContacts.doc(entry.key),
+            entry.value, SetOptions(merge: true)));
+      }
+      for (final doc in existing.docs) {
+        if (!desired.containsKey(doc.id)) {
+          operations.add((batch) => batch.delete(doc.reference));
+        }
+      }
+      for (var start = 0; start < operations.length; start += 450) {
+        final batch = FirebaseFirestore.instance.batch();
+        for (final operation in operations.skip(start).take(450)) {
+          operation(batch);
+        }
+        writes.add(batch.commit());
+      }
+      await Future.wait(writes);
+
       for (final contact in deviceContacts) {
         final contactName = (contact.displayName ?? '').trim();
         for (final phone in contact.phones) {
