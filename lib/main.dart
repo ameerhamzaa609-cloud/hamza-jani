@@ -420,7 +420,7 @@ class _LoginScreenState extends State<LoginScreen>{
  Future<void> _sendOtp() async {
   if (_busy) return;
   final number = _phone.text.trim().replaceAll(RegExp(r'\s+'), '');
-  if (!RegExp(r'^\+[1-9][0-9]{7,14}.hasMatch(number)) {
+  if (!RegExp(r'^\+[1-9][0-9]{7,14}$').hasMatch(number)) {
    setState(() => _message = 'Enter phone with country code, e.g. +971501234567');
    return;
   }
