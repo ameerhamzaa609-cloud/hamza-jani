@@ -1546,6 +1546,8 @@ class _ChatScreenState extends State<ChatScreen> {
   final _msgCtrl = TextEditingController();
   final _picker = img.ImagePicker();
   bool _uploading = false;
+  Map<String, dynamic>? _replyTo;
+  String? _replyToId;
   String get chatId {
     final names = [widget.myName.trim().toLowerCase(), widget.otherName.trim().toLowerCase()]..sort();
     return '${names[0]}_${names[1]}';
@@ -1615,8 +1617,8 @@ class _ChatScreenState extends State<ChatScreen> {
       final otherUid = await _resolveOtherUid();
       final chatRef=FirebaseFirestore.instance.collection('chats').doc(chatId);
       await chatRef.set({'participants':[widget.myName,widget.otherName],'participantUids':[me.uid,otherUid],'lastMessage':t,'lastSender':widget.myName,'lastSenderUid':me.uid,'updatedAt':FieldValue.serverTimestamp()},SetOptions(merge:true));
-      await chatRef.collection('messages').add({'from':widget.myName,'to':widget.otherName,'senderUid':me.uid,'recipientUid':otherUid,'type':'text','text':t,'url':'','createdAt':FieldValue.serverTimestamp()});
-      if(mounted)_msgCtrl.clear();
+      await chatRef.collection('messages').add({'from':widget.myName,'to':widget.otherName,'senderUid':me.uid,'recipientUid':otherUid,'type':'text','text':t,'url':'','createdAt':FieldValue.serverTimestamp(),if (_replyTo != null) 'replyTo': _replyTo,'ifReplyToId': _replyToId});
+      if(mounted) setState(() { _msgCtrl.clear(); _replyTo = null; _replyToId = null; });
     } catch (e) {
       debugPrint('Message send failed for $chatId: $e');
       if (mounted) {
@@ -1624,6 +1626,83 @@ class _ChatScreenState extends State<ChatScreen> {
           SnackBar(content: Text('Message not sent: $e')),
         );
       }
+    }
+  }
+
+  void _setReply(QueryDocumentSnapshot message) {
+    final data = message.data() as Map<String, dynamic>;
+    setState(() {
+      _replyToId = message.id;
+      _replyTo = {
+        'from': data['from'] ?? 'User',
+        'text': data['type'] == 'text' ? (data['text'] ?? '') : '[${data['type'] ?? 'message'}]',
+      };
+    });
+  }
+
+  Future<void> _forwardMessage(QueryDocumentSnapshot message) async {
+    final controller = TextEditingController();
+    final target = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: const Color(0xFF171717),
+        title: const Text('Forward message'),
+        content: TextField(controller: controller, decoration: const InputDecoration(labelText: 'Recipient username')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('CANCEL')),
+          ElevatedButton(onPressed: () => Navigator.pop(dialogContext, controller.text.trim()), child: const Text('FORWARD')),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (target == null || target.isEmpty || !mounted) return;
+    try {
+      final me = FirebaseAuth.instance.currentUser;
+      if (me == null) throw StateError('Please sign in again.');
+      final result = await FirebaseFirestore.instance.collection('publicProfiles')
+          .where('username', isEqualTo: target).limit(1).get();
+      if (result.docs.isEmpty) throw StateError('No Hamza Jani user found with that username.');
+      final recipient = result.docs.first;
+      if (recipient.id == me.uid) throw StateError('Choose another user.');
+      final names = [widget.myName.trim().toLowerCase(), target.toLowerCase()]..sort();
+      final destinationId = '${names[0]}_${names[1]}';
+      final destination = FirebaseFirestore.instance.collection('chats').doc(destinationId);
+      final data = message.data() as Map<String, dynamic>;
+      final type = (data['type'] ?? 'text').toString();
+      await destination.set({
+        'participants': [widget.myName, target],
+        'participantUids': [me.uid, recipient.id],
+        'lastMessage': type == 'text' ? (data['text'] ?? '') : 'Forwarded ${type}',
+        'lastSender': widget.myName,
+        'lastSenderUid': me.uid,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      await destination.collection('messages').add({
+        'from': widget.myName,
+        'to': target,
+        'senderUid': me.uid,
+        'recipientUid': recipient.id,
+        'type': type,
+        'text': data['text'] ?? '',
+        'url': data['url'] ?? '',
+        'fileName': data['fileName'] ?? '',
+        'forwarded': true,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Message forwarded.')));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Forward failed: $e')));
+    }
+  }
+
+  Future<void> _markMessageRead(QueryDocumentSnapshot message) async {
+    final data = message.data() as Map<String, dynamic>;
+    final me = FirebaseAuth.instance.currentUser;
+    if (me == null || data['recipientUid'] != me.uid || data['readAt'] != null) return;
+    try {
+      await message.reference.update({'readAt': FieldValue.serverTimestamp()});
+    } catch (e) {
+      debugPrint('Read receipt update failed: $e');
     }
   }
 
@@ -1763,6 +1842,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     if (bTime == null) return 1;
                     return aTime.compareTo(bTime);
                   });
+                for (final message in msgs) { unawaited(_markMessageRead(message)); }
                 return ListView.builder(
                   itemCount: msgs.length,
                   itemBuilder: (c, i) {
@@ -1778,6 +1858,7 @@ class _ChatScreenState extends State<ChatScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
+                            if (m['replyTo'] is Map) Container(margin: const EdgeInsets.only(bottom: 5), padding: const EdgeInsets.all(6), decoration: BoxDecoration(color: Colors.black26, border: const Border(left: BorderSide(color: Color(0xFFD4AF37), width: 3))), child: Text('Reply to ${m['replyTo']['from']}: ${m['replyTo']['text']}', style: const TextStyle(fontSize: 11, color: Colors.white70))),
                             if (type == 'text') Text(m['text'] ?? ''),
                             if (type == 'image') ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.network(m['url'] ?? '', width: 200, errorBuilder: (_, __, ___) => const Text('Image'))),
                             if (type == 'video') Text('🎥 Video: ${m['fileName'] ?? ''}\n${m['url'] ?? ''}', style: const TextStyle(fontSize: 12)),
@@ -1787,6 +1868,8 @@ class _ChatScreenState extends State<ChatScreen> {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 Text(mine ? 'You' : widget.otherName, style: const TextStyle(fontSize: 10, color: Colors.grey)),
+                                if (mine && m['readAt'] != null) const Padding(padding: EdgeInsets.only(left: 5), child: Icon(Icons.done_all, size: 13, color: Color(0xFF4FC3F7))),
+                                if (m['forwarded'] == true) const Padding(padding: EdgeInsets.only(left: 5), child: Text('Forwarded', style: TextStyle(fontSize: 9, color: Colors.white54))),
                                 if (m['editedAt'] != null) const Padding(
                                   padding: EdgeInsets.only(left: 6),
                                   child: Text('edited', style: TextStyle(fontSize: 9, color: Colors.white54)),
@@ -1795,10 +1878,14 @@ class _ChatScreenState extends State<ChatScreen> {
                                   padding: EdgeInsets.zero,
                                   iconSize: 18,
                                   onSelected: (action) {
+                                    if (action == 'reply') _setReply(m);
+                                    if (action == 'forward') _forwardMessage(m);
                                     if (action == 'edit') _editMessage(m);
                                     if (action == 'delete') _deleteMessage(m);
                                   },
                                   itemBuilder: (_) => [
+                                    const PopupMenuItem(value: 'reply', child: Text('Reply')),
+                                    const PopupMenuItem(value: 'forward', child: Text('Forward')),
                                     if (type == 'text') const PopupMenuItem(value: 'edit', child: Text('Edit')),
                                     const PopupMenuItem(value: 'delete', child: Text('Delete')),
                                   ],
@@ -1821,7 +1908,10 @@ class _ChatScreenState extends State<ChatScreen> {
                 children: [
                   IconButton(tooltip: 'Send photo', icon: const Icon(Icons.photo, color: Color(0xFFD4AF37)), onPressed: _uploading ? null : () => _pickAndSend('image')),
                   IconButton(tooltip: 'Send video', icon: const Icon(Icons.videocam, color: Color(0xFFD4AF37)), onPressed: _uploading ? null : () => _pickAndSend('video')),
-                                    Expanded(child: TextField(controller: _msgCtrl, decoration: InputDecoration(hintText: 'Message...', border: OutlineInputBorder(borderRadius: BorderRadius.circular(30))))),
+                                    Expanded(child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    if (_replyTo != null) Container(width: double.infinity, padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5), decoration: const BoxDecoration(color: Color(0xFF332A16), border: Border(left: BorderSide(color: Color(0xFFD4AF37), width: 3))), child: Row(children: [Expanded(child: Text('Replying to ${_replyTo!['from']}: ${_replyTo!['text']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11))), IconButton(icon: const Icon(Icons.close, size: 16), onPressed: () => setState(() { _replyTo = null; _replyToId = null; }))])),
+                    TextField(controller: _msgCtrl, decoration: InputDecoration(hintText: 'Message...', border: OutlineInputBorder(borderRadius: BorderRadius.circular(30)))),
+                  ])),
                   const SizedBox(width: 6),
                   CircleAvatar(backgroundColor: const Color(0xFFD4AF37), child: IconButton(icon: const Icon(Icons.send, color: Colors.black), onPressed: _sendText)),
                 ],
