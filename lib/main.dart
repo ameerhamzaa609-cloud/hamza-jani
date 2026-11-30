@@ -961,7 +961,35 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                       ),
                     ),
-                  if (_tab == 3)
+                  if (_tab == 3) ...[
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+                      child: Row(children: [
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            onPressed: _contactsLoading ? null : _loadDeviceContacts,
+                            icon: const Icon(Icons.sync),
+                            label: const Text('Sync Phonebook'),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFFB8860B),
+                              foregroundColor: Colors.black,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: _addContact,
+                            icon: const Icon(Icons.person_add_alt_1),
+                            label: const Text('Add Contact'),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: const Color(0xFFD4AF37),
+                              side: const BorderSide(color: Color(0xFFB8860B)),
+                            ),
+                          ),
+                        ),
+                      ]),
+                    ),
                     Align(
                       alignment: Alignment.centerRight,
                       child: TextButton.icon(
@@ -970,6 +998,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         label: Text(_showHistory ? 'Show contacts' : 'Call history'),
                       ),
                     ),
+                  ],
                   Expanded(child: _tab == 0 ? _chatsList() : (_showHistory ? _historyList() : _usersList())),
                 ]),
       bottomNavigationBar: NavigationBar(
@@ -1001,6 +1030,90 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+
+  Future<void> _addContact() async {
+    final nameController = TextEditingController();
+    final phoneController = TextEditingController();
+    final formKey = GlobalKey<FormState>();
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: const Color(0xFF171717),
+        title: const Text('Add new contact', style: TextStyle(color: Color(0xFFD4AF37))),
+        content: Form(
+          key: formKey,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextFormField(
+              controller: nameController,
+              decoration: const InputDecoration(labelText: 'Contact name'),
+              validator: (value) => (value == null || value.trim().isEmpty)
+                  ? 'Enter a contact name' : null,
+            ),
+            TextFormField(
+              controller: phoneController,
+              keyboardType: TextInputType.phone,
+              decoration: const InputDecoration(
+                labelText: 'Phone number',
+                hintText: '+971501234567',
+              ),
+              validator: (value) {
+                final digits = (value ?? '').replaceAll(RegExp(r'[^0-9]'), '');
+                return digits.length < 7 ? 'Enter a valid phone number' : null;
+              },
+            ),
+          ]),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('CANCEL'),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              if (formKey.currentState!.validate()) {
+                Navigator.pop(dialogContext, true);
+              }
+            },
+            child: const Text('SAVE CONTACT'),
+          ),
+        ],
+      ),
+    );
+    if (result != true) {
+      nameController.dispose();
+      phoneController.dispose();
+      return;
+    }
+
+    try {
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid == null) throw StateError('Please sign in again.');
+      final raw = phoneController.text.trim();
+      final digits = raw.replaceAll(RegExp(r'[^0-9]'), '');
+      await FirebaseFirestore.instance
+          .collection('savedContacts').doc(uid).collection('contacts')
+          .doc(digits).set({
+        'name': nameController.text.trim(),
+        'phoneNumber': raw,
+        'phoneSearch': digits,
+        'createdAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Contact saved in Hamza Jani.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not save contact: $e')),
+        );
+      }
+    } finally {
+      nameController.dispose();
+      phoneController.dispose();
+    }
+  }
 
   Future<void> _openSettings() async {
     await Navigator.push(context, MaterialPageRoute(
