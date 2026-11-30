@@ -1,3 +1,4 @@
+import 'package:country_picker/country_picker.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -401,6 +402,23 @@ class LoginScreen extends StatefulWidget { const LoginScreen({super.key}); @over
 class _LoginScreenState extends State<LoginScreen>{
  final _phone=TextEditingController(),_otp=TextEditingController(),_user=TextEditingController(),_pass=TextEditingController();
  bool _phoneMode=true,_busy=false; String _message=''; String? _verificationId;
+ String _countryCode='971'; String _countryName='United Arab Emirates'; String _countryFlag='🇦🇪';
+ void _chooseCountry() {
+  showCountryPicker(
+   context: context,
+   showPhoneCode: true,
+   onSelect: (Country country) {
+    setState(() { _countryCode=country.phoneCode; _countryName=country.name; _countryFlag=country.flagEmoji; _message=''; });
+   },
+   countryListTheme: const CountryListThemeData(
+    backgroundColor: Color(0xFF171717),
+    textStyle: TextStyle(color: Colors.white),
+    searchTextStyle: TextStyle(color: Colors.white),
+    inputDecoration: InputDecoration(labelText: 'Search country', labelStyle: TextStyle(color: Color(0xFFB8860B)),
+     prefixIcon: Icon(Icons.search, color: Color(0xFFB8860B))),
+   ),
+  );
+ }
  Future<void> _savePhone(User user) async {
   final number=user.phoneNumber;if(number==null||number.isEmpty)throw StateError('Verified phone number missing.');
   final ref=FirebaseFirestore.instance.collection('users').doc(number);final old=await ref.get();final data=old.data()??{};
@@ -419,7 +437,10 @@ class _LoginScreenState extends State<LoginScreen>{
  }
  Future<void> _sendOtp() async {
   if (_busy) return;
-  final number = _phone.text.trim().replaceAll(RegExp(r'\s+'), '');
+  var nationalNumber = _phone.text.trim().replaceAll(RegExp(r'[^0-9]'), '');
+  if (nationalNumber.startsWith(_countryCode)) nationalNumber=nationalNumber.substring(_countryCode.length);
+  if (nationalNumber.startsWith('0')) nationalNumber=nationalNumber.substring(1);
+  final number = '+$_countryCode$nationalNumber';
   if (!RegExp(r'^\+[1-9][0-9]{7,14}$').hasMatch(number)) {
    setState(() => _message = 'Enter phone with country code, e.g. +971501234567');
    return;
@@ -491,7 +512,14 @@ class _LoginScreenState extends State<LoginScreen>{
   Container(padding:const EdgeInsets.all(20),decoration:BoxDecoration(color:const Color(0xFF171717),border:Border.all(color:const Color(0xFF5A4A20)),borderRadius:BorderRadius.circular(20)),child:Column(children:[
    Text(_phoneMode?'Register or sign in with phone':'Existing account login',style:const TextStyle(fontSize:18,fontWeight:FontWeight.bold)),
    if(_phoneMode)...[
-    TextField(controller:_phone,keyboardType:TextInputType.phone,decoration:const InputDecoration(labelText:'Phone with country code',hintText:'+971501234567')),
+    Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+     Expanded(flex: 4, child: OutlinedButton(onPressed: _busy ? null : _chooseCountry,
+      style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFFB8860B), side: const BorderSide(color: Color(0xFFB8860B)), padding: const EdgeInsets.symmetric(vertical: 16)),
+      child: Text('$_countryFlag +$_countryCode', style: const TextStyle(fontSize: 16)))),
+     const SizedBox(width: 10),
+     Expanded(flex: 6, child: TextField(controller:_phone,keyboardType:TextInputType.phone,
+      decoration: InputDecoration(labelText:'Phone number',hintText:'501234567', helperText:_countryName))),
+    ]),
     if(_verificationId!=null)TextField(controller:_otp,keyboardType:TextInputType.number,maxLength:6,decoration:const InputDecoration(labelText:'6-digit OTP')),
     ElevatedButton(onPressed:_busy?null:(_verificationId==null?_sendOtp:_verifyOtp),child:Text(_busy?'Please wait':(_verificationId==null?'SEND OTP':'VERIFY OTP'))),
    ]else...[
