@@ -1104,7 +1104,7 @@ class _HomeScreenState extends State<HomeScreen> {
         }
         await FlutterContacts.create(Contact(
           name: Name(first: nameController.text.trim()),
-          phones: [Phone(raw)],
+          phones: [Phone(number: raw)],
         ));
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
