@@ -1225,23 +1225,26 @@ class _HomeScreenState extends State<HomeScreen> {
 
       final callable = FirebaseFunctions.instanceFor(region: 'us-central1')
           .httpsCallable('findContactsOnHamzaJani');
-      final response = await callable.call({
-        'phoneNumbers': desired.keys.toList(growable: false),
-      });
-      final returned = (response.data['matches'] as List<dynamic>? ?? []);
       final matches = <Map<String, dynamic>>[];
       final names = <String, String>{};
-      for (final item in returned) {
-        if (item is! Map) continue;
-        final profile = Map<String, dynamic>.from(item);
-        final uid = (profile['uid'] ?? '').toString();
-        final matchedPhone = (profile['matchedPhone'] ?? '').toString();
-        if (uid.isEmpty || uid == signedInUid) continue;
-        final localName = phoneOwners[matchedPhone];
-        if (localName == null) continue;
-        profile.remove('matchedPhone');
-        matches.add(profile);
-        names[uid] = localName;
+      final phoneNumbers = desired.keys.toList(growable: false);
+      for (var start = 0; start < phoneNumbers.length; start += 300) {
+        final response = await callable.call({
+          'phoneNumbers': phoneNumbers.skip(start).take(300).toList(),
+        });
+        final returned = (response.data['matches'] as List<dynamic>? ?? []);
+        for (final item in returned) {
+          if (item is! Map) continue;
+          final profile = Map<String, dynamic>.from(item);
+          final uid = (profile['uid'] ?? '').toString();
+          final matchedPhone = (profile['matchedPhone'] ?? '').toString();
+          if (uid.isEmpty || uid == signedInUid) continue;
+          final localName = phoneOwners[matchedPhone];
+          if (localName == null) continue;
+          profile.remove('matchedPhone');
+          matches.add(profile);
+          names[uid] = localName;
+        }
       }
       matches.sort((a, b) =>
           (names[a['uid']] ?? '').toLowerCase().compareTo(
