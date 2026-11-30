@@ -89,7 +89,6 @@ service cloud.firestore {
           && request.resource.data.recipientUid in parentChat().participantUids
           && request.resource.data.senderUid in parentChat().participantUids;
         allow update: if isUidParticipant(parentChat())
-          && resource.data.senderUid == request.auth.uid
           && request.resource.data.senderUid == resource.data.senderUid
           && request.resource.data.recipientUid == resource.data.recipientUid
           && (resource.data.senderUid == request.auth.uid
