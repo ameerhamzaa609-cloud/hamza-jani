@@ -995,7 +995,7 @@ class _HomeScreenState extends State<HomeScreen> {
       );
       final phoneOwners = <String, String>{};
       for (final contact in deviceContacts) {
-        final displayName = contact.displayName.trim();
+        final displayName = (contact.displayName ?? '').trim();
         if (displayName.isEmpty) continue;
         for (final phone in contact.phones) {
           final raw = phone.number.trim();
