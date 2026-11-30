@@ -1874,7 +1874,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                   padding: EdgeInsets.only(left: 6),
                                   child: Text('edited', style: TextStyle(fontSize: 9, color: Colors.white54)),
                                 ),
-                                if (mine) PopupMenuButton<String>(
+                                PopupMenuButton<String>(
                                   padding: EdgeInsets.zero,
                                   iconSize: 18,
                                   onSelected: (action) {
@@ -1886,8 +1886,8 @@ class _ChatScreenState extends State<ChatScreen> {
                                   itemBuilder: (_) => [
                                     const PopupMenuItem(value: 'reply', child: Text('Reply')),
                                     const PopupMenuItem(value: 'forward', child: Text('Forward')),
-                                    if (type == 'text') const PopupMenuItem(value: 'edit', child: Text('Edit')),
-                                    const PopupMenuItem(value: 'delete', child: Text('Delete')),
+                                    if (mine && type == 'text') const PopupMenuItem(value: 'edit', child: Text('Edit')),
+                                    if (mine) const PopupMenuItem(value: 'delete', child: Text('Delete')),
                                   ],
                                 ),
                               ],
