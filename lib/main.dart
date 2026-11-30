@@ -1866,7 +1866,12 @@ class _CallScreenState extends State<CallScreen> {
     _localStream = await navigator.mediaDevices.getUserMedia({'audio': true, 'video': widget.isVideo ? {'facingMode': 'user'} : false});
     _local.srcObject = _localStream;
     final iceServers = await _loadIceServers();
-    _pc = await createPeerConnection({'iceServers': iceServers});
+    _pc = await createPeerConnection({
+      'iceServers': iceServers,
+      // Gather candidates early so direct peer-to-peer paths can be tested
+      // quickly while TURN remains optional.
+      'iceCandidatePoolSize': 10,
+    });
     _pc!.onTrack = (e) {
       debugPrint('WebRTC remote track received: ${e.track.kind}, streams=${e.streams.length}');
       if (e.streams.isNotEmpty && mounted) {
@@ -1878,7 +1883,7 @@ class _CallScreenState extends State<CallScreen> {
       if (!mounted) return;
       final label = state.toString().split('.').last;
       if (label.toLowerCase().contains('failed')) {
-        setState(() => _callStatus = 'Network path failed — TURN may be required');
+        setState(() => _callStatus = 'Direct network path failed. This network may require a TURN relay.');
       } else if (label.toLowerCase().contains('checking')) {
         setState(() => _callStatus = 'Checking network path...');
       } else if (label.toLowerCase().contains('connected') || label.toLowerCase().contains('completed')) {
@@ -1909,7 +1914,7 @@ class _CallScreenState extends State<CallScreen> {
       } else if (state == RTCPeerConnectionState.RTCPeerConnectionStateConnecting) {
         setState(() => _callStatus = 'Connecting audio and video...');
       } else if (state == RTCPeerConnectionState.RTCPeerConnectionStateFailed) {
-        setState(() => _callStatus = 'Connection failed — check network / TURN settings');
+        setState(() => _callStatus = 'Connection failed. This network may require a TURN relay.');
       } else if (state == RTCPeerConnectionState.RTCPeerConnectionStateDisconnected) {
         setState(() => _callStatus = 'Reconnecting...');
       }
@@ -1986,14 +1991,25 @@ class _CallScreenState extends State<CallScreen> {
     }
   }
 
+  // Public STUN fallback improves direct peer-to-peer discovery without
+  // requiring billing or exposing any relay credentials in the mobile app.
+  // STUN cannot relay media; some restrictive networks still require TURN.
+  List<Map<String, dynamic>> _directIceServers() => [
+    {'urls': 'stun:stun.l.google.com:19302'},
+    {'urls': 'stun:stun1.l.google.com:19302'},
+    {'urls': 'stun:stun2.l.google.com:19302'},
+    {'urls': 'stun:stun3.l.google.com:19302'},
+    {'urls': 'stun:stun4.l.google.com:19302'},
+  ];
+
   // Fetch short-lived TURN credentials from our authenticated Worker.
   // The Cloudflare API secret must never be embedded in this mobile app.
   Future<List<Map<String, dynamic>>> _loadIceServers() async {
     const endpoint = String.fromEnvironment('TURN_CONFIG_URL');
     if (endpoint.isEmpty) {
-      _callStatus = 'Direct connection only — TURN not configured';
-      debugPrint('TURN_CONFIG_URL is empty; using STUN only. Calls may fail across restrictive/mobile networks.');
-      return [{'urls': 'stun:stun.l.google.com:19302'}];
+      _callStatus = 'Trying a direct connection (TURN not set up)';
+      debugPrint('TURN_CONFIG_URL is empty; trying multiple STUN servers. Some restrictive networks still require TURN.');
+      return _directIceServers();
     }
     try {
       final user = FirebaseAuth.instance.currentUser;
@@ -2016,7 +2032,7 @@ class _CallScreenState extends State<CallScreen> {
     } catch (e) {
       debugPrint('TURN credentials unavailable: $e');
       _callStatus = 'TURN unavailable — trying direct connection';
-      return [{'urls': 'stun:stun.l.google.com:19302'}];
+      return _directIceServers();
     }
   }
 
