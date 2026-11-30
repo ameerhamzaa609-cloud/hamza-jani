@@ -1035,7 +1035,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final nameController = TextEditingController();
     final phoneController = TextEditingController();
     final formKey = GlobalKey<FormState>();
-    final result = await showDialog<bool>(
+    final result = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         backgroundColor: const Color(0xFF171717),
@@ -1065,30 +1065,56 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
+            onPressed: () => Navigator.pop(dialogContext, null),
             child: const Text('CANCEL'),
           ),
-          ElevatedButton(
+          OutlinedButton.icon(
             onPressed: () {
               if (formKey.currentState!.validate()) {
-                Navigator.pop(dialogContext, true);
+                Navigator.pop(dialogContext, 'phone');
               }
             },
-            child: const Text('SAVE CONTACT'),
+            icon: const Icon(Icons.save_alt),
+            label: const Text('SAVE TO PHONE'),
+          ),
+          ElevatedButton.icon(
+            onPressed: () {
+              if (formKey.currentState!.validate()) {
+                Navigator.pop(dialogContext, 'app');
+              }
+            },
+            icon: const Icon(Icons.person_add),
+            label: const Text('SAVE IN APP'),
           ),
         ],
       ),
     );
-    if (result != true) {
+    if (result == null) {
       nameController.dispose();
       phoneController.dispose();
       return;
     }
 
     try {
+      final raw = phoneController.text.trim();
+      if (result == 'phone') {
+        final permission = await FlutterContacts.permissions.request(PermissionType.write);
+        if (permission != PermissionStatus.granted) {
+          throw StateError('Contacts write permission is required. Please allow it in phone settings.');
+        }
+        await FlutterContacts.create(Contact(
+          name: Name(first: nameController.text.trim()),
+          phones: [Phone(raw)],
+        ));
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Number saved in your phone Contacts.')),
+          );
+        }
+        return;
+      }
       final uid = FirebaseAuth.instance.currentUser?.uid;
       if (uid == null) throw StateError('Please sign in again.');
-      final raw = phoneController.text.trim();
       final digits = raw.replaceAll(RegExp(r'[^0-9]'), '');
       await FirebaseFirestore.instance
           .collection('savedContacts').doc(uid).collection('contacts')
