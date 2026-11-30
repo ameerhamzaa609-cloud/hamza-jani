@@ -1029,16 +1029,21 @@ class _HomeScreenState extends State<HomeScreen> {
       );
       final phoneOwners = <String, String>{};
       for (final contact in deviceContacts) {
-        final displayName = (contact.displayName ?? '').trim();
-        if (displayName.isEmpty) continue;
+        final contactName = (contact.displayName ?? '').trim();
         for (final phone in contact.phones) {
           final raw = phone.number.trim();
           final digits = raw.replaceAll(RegExp(r'[^0-9]'), '');
           if (digits.length < 7) continue;
-          // International numbers match exactly. Local-format numbers are
-          // matched by their final 9 digits to support phonebooks without +country code.
-          final key = raw.startsWith('+') ? digits : (digits.length > 9 ? digits.substring(digits.length - 9) : digits);
-          phoneOwners.putIfAbsent(key, () => displayName);
+
+          // Keep the complete number for exact international matching, and
+          // also keep the national suffix for contacts saved without a
+          // country code (for example, 050... versus +97150...).
+          final label = contactName.isNotEmpty ? contactName : raw;
+          phoneOwners.putIfAbsent(digits, () => label);
+          final nationalKey = digits.length > 9
+              ? digits.substring(digits.length - 9)
+              : digits;
+          phoneOwners.putIfAbsent(nationalKey, () => label);
         }
       }
 
