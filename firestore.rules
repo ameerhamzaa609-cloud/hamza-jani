@@ -92,7 +92,10 @@ service cloud.firestore {
           && resource.data.senderUid == request.auth.uid
           && request.resource.data.senderUid == resource.data.senderUid
           && request.resource.data.recipientUid == resource.data.recipientUid
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'editedAt']);
+          && (resource.data.senderUid == request.auth.uid
+            ? request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'editedAt'])
+            : resource.data.recipientUid == request.auth.uid
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readAt']));
         allow delete: if isUidParticipant(parentChat())
           && resource.data.senderUid == request.auth.uid;
       }
