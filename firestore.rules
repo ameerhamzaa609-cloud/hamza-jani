@@ -88,7 +88,13 @@ service cloud.firestore {
           && request.resource.data.senderUid == request.auth.uid
           && request.resource.data.recipientUid in parentChat().participantUids
           && request.resource.data.senderUid in parentChat().participantUids;
-        allow update, delete: if false;
+        allow update: if isUidParticipant(parentChat())
+          && resource.data.senderUid == request.auth.uid
+          && request.resource.data.senderUid == resource.data.senderUid
+          && request.resource.data.recipientUid == resource.data.recipientUid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'editedAt']);
+        allow delete: if isUidParticipant(parentChat())
+          && resource.data.senderUid == request.auth.uid;
       }
     }
 
