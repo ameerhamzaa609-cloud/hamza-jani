@@ -692,6 +692,19 @@ class _HomeScreenState extends State<HomeScreen> {
           await FirebaseFirestore.instance.collection('privateUsers').doc(uid).set({'fcmToken': token}, SetOptions(merge: true));
         }
       }
+
+      // Keep the server-side call destination current when FCM rotates a token.
+      FirebaseMessaging.instance.onTokenRefresh.listen((newToken) async {
+        final uid = FirebaseAuth.instance.currentUser?.uid;
+        if (uid == null || newToken.isEmpty) return;
+        try {
+          await FirebaseFirestore.instance.collection('privateUsers').doc(uid)
+              .set({'fcmToken': newToken}, SetOptions(merge: true));
+        } catch (e) {
+          debugPrint('FCM token refresh save failed: $e');
+        }
+      });
+
       FirebaseMessaging.onMessage.listen((msg) {
         // App open but in background tab - show incoming screen
         if (msg.data['type'] == 'call') {
@@ -703,6 +716,17 @@ class _HomeScreenState extends State<HomeScreen> {
           _showIncoming(msg.data['callId'] ?? '', msg.data['caller'] ?? 'Unknown', msg.data['isVideo'] == 'true');
         }
       });
+
+      // If Android launched the app from a call notification after it was
+      // terminated, open the incoming-call flow once the app is ready.
+      final initialMessage = await FirebaseMessaging.instance.getInitialMessage();
+      if (initialMessage != null && initialMessage.data['type'] == 'call') {
+        _showIncoming(
+          initialMessage.data['callId'] ?? '',
+          initialMessage.data['caller'] ?? 'Unknown',
+          initialMessage.data['isVideo'] == 'true',
+        );
+      }
     } catch (e) { debugPrint('Push setup: $e'); }
   }
 
