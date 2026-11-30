@@ -60,6 +60,11 @@ service cloud.firestore {
       allow read, write: if signedIn() && request.auth.uid == uid;
     }
 
+    match /savedContacts/{uid}/contacts/{contactId} {
+      allow read, create, update, delete: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['name', 'phoneNumber', 'phoneSearch', 'createdAt']);
+    }
+
     match /chats/{chatId} {
       allow read: if isUidParticipant(resource.data);
       allow create: if isUidParticipant(request.resource.data)
