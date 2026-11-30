@@ -61,8 +61,12 @@ service cloud.firestore {
     }
 
     match /savedContacts/{uid}/contacts/{contactId} {
-      allow read, create, update, delete: if signedIn() && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['name', 'phoneNumber', 'phoneSearch', 'createdAt']);
+      allow read, delete: if signedIn() && request.auth.uid == uid;
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['name', 'phoneNumber', 'phoneSearch', 'createdAt'])
+        && request.resource.data.name is string
+        && request.resource.data.phoneNumber is string
+        && request.resource.data.phoneSearch is string;
     }
 
     match /chats/{chatId} {
