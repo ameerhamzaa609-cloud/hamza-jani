@@ -1102,13 +1102,21 @@ class _HomeScreenState extends State<HomeScreen> {
         if (permission != PermissionStatus.granted) {
           throw StateError('Contacts write permission is required. Please allow it in phone settings.');
         }
+        // Ask for read access as well: the Contacts tab can only show
+        // registered users whose numbers are actually in the phonebook.
+        final readPermission = await FlutterContacts.permissions.request(PermissionType.read);
+        if (readPermission != PermissionStatus.granted) {
+          throw StateError('Read contacts permission is required to show this person in Hamza Jani.');
+        }
         await FlutterContacts.create(Contact(
           name: Name(first: nameController.text.trim()),
           phones: [Phone(number: raw)],
         ));
+        // Refresh the registered-user matches immediately after saving.
+        await _loadDeviceContacts();
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Number saved in your phone Contacts.')),
+            const SnackBar(content: Text('Number saved to your phone. Contacts list refreshed.')),
           );
         }
         return;
