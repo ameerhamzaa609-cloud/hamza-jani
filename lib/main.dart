@@ -421,13 +421,42 @@ class _LoginScreenState extends State<LoginScreen>{
   final number=_phone.text.trim().replaceAll(' ','');
   if(!RegExp(r'^\+[1-9][0-9]{7,14}$').hasMatch(number)){setState(()=>_message='Enter phone with country code, e.g. +971501234567');return;}
   setState(()=>_busy=true);
-  try{await FirebaseAuth.instance.verifyPhoneNumber(phoneNumber:number,timeout:const Duration(seconds:60),
-   verificationCompleted:(c)async{try{final r=await FirebaseAuth.instance.signInWithCredential(c);await _savePhone(r.user!);}catch(e){if(mounted)setState(()=>_message='$e');}},
-   verificationFailed:(e){if(mounted)setState(()=>_message=e.message??'OTP failed');},
-   codeSent:(id,t){if(mounted)setState((){_verificationId=id;_message='OTP sent by SMS';});},
-   codeAutoRetrievalTimeout:(id){_verificationId=id;});
-  }catch(e){if(mounted)setState(()=>_message='Could not send OTP: $e');}
-  finally{if(mounted)setState(()=>_busy=false);}
+  try {
+   await FirebaseAuth.instance.verifyPhoneNumber(
+    phoneNumber: number,
+    timeout: const Duration(seconds: 60),
+    verificationCompleted: (credential) async {
+     if (mounted) setState(() { _busy = false; _message = 'Phone verified automatically'; });
+     try {
+      final result = await FirebaseAuth.instance.signInWithCredential(credential);
+      await _savePhone(result.user!);
+     } catch (e) {
+      if (mounted) setState(() { _busy = false; _message = 'Sign-in failed: $e'; });
+     }
+    },
+    verificationFailed: (error) {
+     if (mounted) setState(() {
+      _busy = false;
+      _message = 'OTP could not be sent: ${error.code} - ${error.message ?? 'Please try again'}';
+     });
+    },
+    codeSent: (id, token) {
+     if (mounted) setState(() {
+      _verificationId = id;
+      _busy = false;
+      _message = 'OTP sent. Enter the 6-digit code.';
+     });
+    },
+    codeAutoRetrievalTimeout: (id) {
+     _verificationId = id;
+     if (mounted) setState(() => _busy = false);
+    },
+   );
+  } catch (e) {
+   if (mounted) setState(() { _busy = false; _message = 'Could not start OTP request: $e'; });
+  } finally {
+   if (mounted && _busy) setState(() => _busy = false);
+  }
  }
  Future<void> _verifyOtp() async {
   if(_verificationId==null||_otp.text.trim().length!=6){setState(()=>_message='Enter the 6-digit OTP');return;}
