@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - repair/android-build-and-auth
 
 permissions:
   contents: read
