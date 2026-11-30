@@ -1627,6 +1627,66 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
+  Future<void> _editMessage(QueryDocumentSnapshot message) async {
+    final data = message.data() as Map<String, dynamic>;
+    if (data['senderUid'] != FirebaseAuth.instance.currentUser?.uid ||
+        data['type'] != 'text') return;
+    final controller = TextEditingController(text: (data['text'] ?? '').toString());
+    final edited = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: const Color(0xFF171717),
+        title: const Text('Edit message', style: TextStyle(color: Color(0xFFD4AF37))),
+        content: TextField(controller: controller, autofocus: true, maxLines: 4),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('CANCEL')),
+          ElevatedButton(onPressed: () => Navigator.pop(dialogContext, controller.text.trim()), child: const Text('SAVE')),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (edited == null || edited.isEmpty || edited == data['text']) return;
+    try {
+      await message.reference.update({
+        'text': edited,
+        'editedAt': FieldValue.serverTimestamp(),
+      });
+      await FirebaseFirestore.instance.collection('chats').doc(chatId).set({
+        'lastMessage': edited,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not edit message: $e')),
+      );
+    }
+  }
+
+  Future<void> _deleteMessage(QueryDocumentSnapshot message) async {
+    final data = message.data() as Map<String, dynamic>;
+    if (data['senderUid'] != FirebaseAuth.instance.currentUser?.uid) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: const Color(0xFF171717),
+        title: const Text('Delete message?'),
+        content: const Text('This removes the message for everyone in this chat.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('CANCEL')),
+          ElevatedButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('DELETE')),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await message.reference.delete();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not delete message: $e')),
+      );
+    }
+  }
+
   Future<void> _pickAndSend(String kind) async {
     if (kind != 'image' && kind != 'video') return;
     final img.XFile? file = kind == 'image'
@@ -1723,7 +1783,28 @@ class _ChatScreenState extends State<ChatScreen> {
                             if (type == 'video') Text('🎥 Video: ${m['fileName'] ?? ''}\n${m['url'] ?? ''}', style: const TextStyle(fontSize: 12)),
                             if (type == 'voice') Text('🎤 Voice: ${m['fileName'] ?? ''}\n${m['url'] ?? ''}', style: const TextStyle(fontSize: 12)),
                             const SizedBox(height: 4),
-                            Text(mine ? 'You' : widget.otherName, style: const TextStyle(fontSize: 10, color: Colors.grey)),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(mine ? 'You' : widget.otherName, style: const TextStyle(fontSize: 10, color: Colors.grey)),
+                                if (m['editedAt'] != null) const Padding(
+                                  padding: EdgeInsets.only(left: 6),
+                                  child: Text('edited', style: TextStyle(fontSize: 9, color: Colors.white54)),
+                                ),
+                                if (mine) PopupMenuButton<String>(
+                                  padding: EdgeInsets.zero,
+                                  iconSize: 18,
+                                  onSelected: (action) {
+                                    if (action == 'edit') _editMessage(m);
+                                    if (action == 'delete') _deleteMessage(m);
+                                  },
+                                  itemBuilder: (_) => [
+                                    if (type == 'text') const PopupMenuItem(value: 'edit', child: Text('Edit')),
+                                    const PopupMenuItem(value: 'delete', child: Text('Delete')),
+                                  ],
+                                ),
+                              ],
+                            ),
                           ],
                         ),
                       ),
