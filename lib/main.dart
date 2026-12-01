@@ -326,7 +326,7 @@ class _HamzaJaniAppState extends State<HamzaJaniApp> {
                 AndroidFlutterLocalNotificationsPlugin>()
             ?.createNotificationChannel(channel);
         const messageChannel = AndroidNotificationChannel(
-          'hamza_messages',
+          'hamza_messages_v2',
           'Hamza Jani Messages',
           description: 'New chat messages',
           importance: Importance.high,
