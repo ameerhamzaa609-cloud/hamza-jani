@@ -18,6 +18,11 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
+      - name: Verify checked-out revision
+        run: |
+          echo "Building commit: $(git rev-parse HEAD)"
+          echo "Branch: $GITHUB_REF_NAME"
+
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
