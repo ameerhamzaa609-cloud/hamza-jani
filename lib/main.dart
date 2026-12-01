@@ -2388,9 +2388,14 @@ class _HomeScreenState extends State<HomeScreen> {
     final me = FirebaseAuth.instance.currentUser;
     if (me == null) throw StateError('Please sign in again.');
     final normalized = username.trim().toLowerCase();
-    final localMatch = _matchedContacts.where((profile) =>
-      (profile['username'] ?? '').toString().trim().toLowerCase() == normalized &&
-      (profile['uid'] ?? '').toString().isNotEmpty).firstOrNull;
+    Map<String, dynamic>? localMatch;
+    for (final profile in _matchedContacts) {
+      if ((profile['username'] ?? '').toString().trim().toLowerCase() == normalized &&
+          (profile['uid'] ?? '').toString().isNotEmpty) {
+        localMatch = profile;
+        break;
+      }
+    }
     if (localMatch != null) return localMatch['uid'].toString();
 
     final saved = await FirebaseFirestore.instance
