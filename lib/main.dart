@@ -2837,50 +2837,225 @@ class _HamzaAIChatScreenState extends State<HamzaAIChatScreen> {
 }
 
 // ===== PROFILE =====
-class ProfileScreen extends StatefulWidget{final String myName;const ProfileScreen({super.key,required this.myName});@override State<ProfileScreen> createState()=>_ProfileScreenState();}
-class _ProfileScreenState extends State<ProfileScreen>{
- final _name=TextEditingController();final _picker=img.ImagePicker();bool _loading=true,_discoverable=true;String? _photo,_phone;
- DocumentReference<Map<String,dynamic>> get _ref=>FirebaseFirestore.instance.collection('users').doc(widget.myName);
- @override void initState(){super.initState();_load();}
- Future<void> _load()async{final d=(await _ref.get()).data()??{};_name.text=(d['displayName']??d['username']??widget.myName).toString();_photo=d['photoUrl']?.toString();_phone=d['phoneNumber']?.toString()??FirebaseAuth.instance.currentUser?.phoneNumber;_discoverable=d['discoverableByPhone']!=false;if(mounted)setState(()=>_loading=false);}
- Future<void> _save() async {
-  final n = _name.text.trim();
-  if (n.isEmpty) return;
-  await _ref.set({
-   'displayName': n,
-   'displayNameLower': n.toLowerCase(),
-   'discoverableByPhone': _discoverable,
-   if (_phone != null) 'phoneNumber': _phone,
-   if (_phone != null) 'phoneSearch': _phone!.replaceAll(RegExp(r'[^0-9]'), ''),
-  }, SetOptions(merge: true));
-  final user = FirebaseAuth.instance.currentUser;
-  if (user == null) throw StateError('Please sign in again.');
-  final isPhoneUsername = widget.myName.startsWith('+') && RegExp(r'^\\+[1-9][0-9]{7,14}').hasMatch(widget.myName) && widget.myName.length <= 16;
-  final publicUsername = isPhoneUsername && !_discoverable ? 'user_' + user.uid.substring(0, 8) : widget.myName;
-  await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid).set({
-   'uid': user.uid,
-   'username': publicUsername,
-   'displayName': n,
-   'photoUrl': _photo,
-   'discoverableByPhone': _discoverable,
-   'online': true,
-   if (_discoverable && _phone != null) 'phoneNumber': _phone,
-   if (_discoverable && _phone != null) 'phoneSearch': _phone!.replaceAll(RegExp(r'[^0-9]'), ''),
-   if (!_discoverable) 'phoneNumber': FieldValue.delete(),
-   if (!_discoverable) 'phoneSearch': FieldValue.delete(),
-  }, SetOptions(merge: true));
-  if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Profile saved')));
- }
- Future<void> _changePhoto()async{final f=await _picker.pickImage(source:img.ImageSource.gallery,imageQuality:75);if(f==null)return;setState(()=>_loading=true);try{final u=await uploadToCloudinary(File(f.path),'image');if(u==null)throw StateError('Upload failed');await _ref.set({'photoUrl':u},SetOptions(merge:true));
-  await FirebaseFirestore.instance.collection('publicProfiles').doc(FirebaseAuth.instance.currentUser!.uid).set({'photoUrl':u},SetOptions(merge:true));_photo=u;}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));}if(mounted)setState(()=>_loading=false);}
- @override void dispose(){_name.dispose();super.dispose();}
- @override Widget build(BuildContext context){if(_loading)return const Center(child:CircularProgressIndicator());return ListView(padding:const EdgeInsets.all(22),children:[
-  Center(child:GestureDetector(onTap:_changePhoto,child:CircleAvatar(radius:54,backgroundImage:_photo==null?null:NetworkImage(_photo!),child:_photo==null?const Icon(Icons.person,size:48):null))),
-  const SizedBox(height:20),TextField(controller:_name,decoration:const InputDecoration(labelText:'Your name',border:OutlineInputBorder())),
-  ListTile(leading:const Icon(Icons.phone),title:const Text('Verified phone'),subtitle:Text(_phone??'Not linked')),
-  SwitchListTile(title:const Text('Allow people to find me by phone'),value:_discoverable,onChanged:(v)=>setState(()=>_discoverable=v)),
-  ElevatedButton(onPressed:_save,child:const Text('SAVE PROFILE')),
- ]);}
+class ProfileScreen extends StatefulWidget {
+  final String myName;
+  const ProfileScreen({super.key, required this.myName});
+  @override
+  State<ProfileScreen> createState() => _ProfileScreenState();
+}
+
+class _ProfileScreenState extends State<ProfileScreen> {
+  final _name = TextEditingController();
+  final _picker = img.ImagePicker();
+  bool _loading = true;
+  bool _saving = false;
+  bool _discoverable = true;
+  String? _photo;
+  String? _phone;
+  String? _loadError;
+
+  User? get _user => FirebaseAuth.instance.currentUser;
+  DocumentReference<Map<String, dynamic>> get _userRef =>
+      FirebaseFirestore.instance.collection('users').doc(widget.myName);
+  DocumentReference<Map<String, dynamic>>? get _publicRef {
+    final uid = _user?.uid;
+    if (uid == null) return null;
+    return FirebaseFirestore.instance.collection('publicProfiles').doc(uid);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final user = _user;
+      if (user == null) throw StateError('Please sign in again.');
+      final results = await Future.wait([
+        _userRef.get(),
+        FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid).get(),
+      ]);
+      final userData = results[0].data() ?? <String, dynamic>{};
+      final publicData = results[1].data() ?? <String, dynamic>{};
+      final data = <String, dynamic>{...publicData, ...userData};
+      _name.text = (data['displayName'] ?? data['username'] ?? user.displayName ?? widget.myName).toString();
+      _photo = (data['photoUrl'] ?? user.photoURL)?.toString();
+      _phone = (data['phoneNumber'] ?? user.phoneNumber)?.toString();
+      _discoverable = data['discoverableByPhone'] != false;
+    } catch (e) {
+      _loadError = e.toString();
+      _name.text = _user?.displayName ?? widget.myName;
+    }
+    if (mounted) setState(() => _loading = false);
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    final name = _name.text.trim();
+    final user = _user;
+    if (name.isEmpty || user == null) return;
+    setState(() => _saving = true);
+    try {
+      final phoneDigits = _phone?.replaceAll(RegExp(r'[^0-9]'), '');
+      final isPhoneUsername = widget.myName.startsWith('+') &&
+          RegExp(r'^\\+[1-9][0-9]{7,14}$').hasMatch(widget.myName);
+      final publicUsername = isPhoneUsername && !_discoverable
+          ? 'user_${user.uid.substring(0, 8)}'
+          : widget.myName;
+      await _userRef.set({
+        'uid': user.uid,
+        'username': publicUsername,
+        'displayName': name,
+        'displayNameLower': name.toLowerCase(),
+        'photoUrl': _photo,
+        'discoverableByPhone': _discoverable,
+        if (_phone != null) 'phoneNumber': _phone,
+        if (_discoverable && phoneDigits != null && phoneDigits.isNotEmpty)
+          'phoneSearch': phoneDigits,
+        if (!_discoverable) 'phoneSearch': FieldValue.delete(),
+      }, SetOptions(merge: true));
+      await _publicRef!.set({
+        'uid': user.uid,
+        'username': publicUsername,
+        'displayName': name,
+        'displayNameLower': name.toLowerCase(),
+        'photoUrl': _photo,
+        'discoverableByPhone': _discoverable,
+        'online': true,
+        if (_discoverable && _phone != null) 'phoneNumber': _phone,
+        if (_discoverable && phoneDigits != null && phoneDigits.isNotEmpty)
+          'phoneSearch': phoneDigits,
+        if (!_discoverable) 'phoneNumber': FieldValue.delete(),
+        if (!_discoverable) 'phoneSearch': FieldValue.delete(),
+      }, SetOptions(merge: true));
+      await user.updateDisplayName(name);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Profile saved successfully')),
+      );
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not save profile: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _changePhoto() async {
+    try {
+      final file = await _picker.pickImage(
+        source: img.ImageSource.gallery,
+        imageQuality: 75,
+      );
+      if (file == null) return;
+      setState(() => _loading = true);
+      final url = await uploadToCloudinary(File(file.path), 'image');
+      if (url == null) throw StateError('Photo upload failed. Please try again.');
+      final user = _user;
+      if (user == null) throw StateError('Please sign in again.');
+      await _userRef.set({'photoUrl': url}, SetOptions(merge: true));
+      await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid)
+          .set({'photoUrl': url}, SetOptions(merge: true));
+      if (mounted) setState(() { _photo = url; _loading = false; });
+    } catch (e) {
+      if (mounted) {
+        setState(() => _loading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not update photo: $e')),
+        );
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFF000000),
+      appBar: AppBar(
+        title: const Text('My Profile'),
+        backgroundColor: const Color(0xFF101010),
+        foregroundColor: const Color(0xFFD4AF37),
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator(color: Color(0xFFD4AF37)))
+          : ListView(
+              padding: const EdgeInsets.all(22),
+              children: [
+                if (_loadError != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Text('Some profile details could not be loaded. You can still update your profile. ($_loadError)',
+                      style: const TextStyle(color: Colors.orangeAccent)),
+                  ),
+                Center(
+                  child: GestureDetector(
+                    onTap: _changePhoto,
+                    child: CircleAvatar(
+                      radius: 54,
+                      backgroundColor: const Color(0xFF332A16),
+                      backgroundImage: _photo == null || _photo!.isEmpty
+                          ? null : NetworkImage(_photo!),
+                      child: _photo == null || _photo!.isEmpty
+                          ? const Icon(Icons.add_a_photo, size: 38, color: Color(0xFFD4AF37))
+                          : null,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                const Center(child: Text('Tap photo to change it', style: TextStyle(color: Colors.white60))),
+                const SizedBox(height: 24),
+                TextField(
+                  controller: _name,
+                  style: const TextStyle(color: Colors.white),
+                  decoration: const InputDecoration(
+                    labelText: 'Display name',
+                    prefixIcon: Icon(Icons.person_outline),
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.alternate_email, color: Color(0xFFD4AF37)),
+                  title: const Text('Username'),
+                  subtitle: Text('@${widget.myName}'),
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.email_outlined, color: Color(0xFFD4AF37)),
+                  title: const Text('Email'),
+                  subtitle: Text(_user?.email ?? 'Not linked'),
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.phone, color: Color(0xFFD4AF37)),
+                  title: const Text('Phone number'),
+                  subtitle: Text(_phone ?? 'Not linked'),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Allow people to find me by phone'),
+                  value: _discoverable,
+                  onChanged: (value) => setState(() => _discoverable = value),
+                  activeThumbColor: const Color(0xFFD4AF37),
+                ),
+                const SizedBox(height: 12),
+                ElevatedButton(
+                  onPressed: _saving ? null : _save,
+                  child: Text(_saving ? 'SAVING…' : 'SAVE PROFILE'),
+                ),
+              ],
+            ),
+    );
+  }
 }
 
 // ===== STATUS: TEXT OR PHOTO, EXPIRES AFTER 24 HOURS =====
