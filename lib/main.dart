@@ -830,6 +830,44 @@ class _CommunityScreenState extends State<CommunityScreen> {
     }
   }
 
+  Future<void> _inviteMember(String communityId) async {
+    final controller = TextEditingController();
+    final username = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: const Color(0xFF171717),
+        title: const Text('Invite by username'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          textCapitalization: TextCapitalization.none,
+          decoration: const InputDecoration(labelText: 'Hamza Jani username'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('CANCEL')),
+          ElevatedButton(onPressed: () => Navigator.pop(dialogContext, controller.text.trim().toLowerCase()), child: const Text('INVITE')),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (username == null || username.isEmpty || !mounted) return;
+    try {
+      final matches = await FirebaseFirestore.instance.collection('publicProfiles')
+          .where('username', isEqualTo: username).limit(1).get();
+      if (matches.docs.isEmpty) throw StateError('No verified user found with that username.');
+      final targetUid = matches.docs.first.id;
+      await FirebaseFirestore.instance.collection('communities').doc(communityId)
+          .update({'memberUids': FieldValue.arrayUnion([targetUid])});
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Invited @$username to the community.')),
+      );
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not invite member: $e')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final uid = FirebaseAuth.instance.currentUser?.uid;
@@ -859,7 +897,19 @@ class _CommunityScreenState extends State<CommunityScreen> {
               return ListTile(
                 leading: const CircleAvatar(backgroundColor: Color(0xFF2A2415), child: Icon(Icons.groups, color: Color(0xFFD4AF37))),
                 title: Text((data['name'] ?? 'Community').toString()),
-                subtitle: Text('${(data['memberUids'] as List?)?.length ?? 1} member(s)'),
+                subtitle: Text('${(data['memberUids'] as List?)?.length ?? 1} member(s) • Tap to chat'),
+                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => CommunityChatScreen(
+                  communityId: doc.id,
+                  communityName: (data['name'] ?? 'Community').toString(),
+                  myName: widget.myName,
+                ))),
+                trailing: data['createdByUid'] == uid
+                    ? IconButton(
+                        tooltip: 'Invite member',
+                        icon: const Icon(Icons.person_add_alt_1, color: Color(0xFFD4AF37)),
+                        onPressed: () => _inviteMember(doc.id),
+                      )
+                    : null,
               );
             }).toList(),
           );
@@ -872,6 +922,134 @@ class _CommunityScreenState extends State<CommunityScreen> {
         icon: const Icon(Icons.add),
         label: const Text('New community'),
       ),
+    );
+  }
+}
+
+// ===== COMMUNITY GROUP CHAT =====
+class CommunityChatScreen extends StatefulWidget {
+  final String communityId;
+  final String communityName;
+  final String myName;
+  const CommunityChatScreen({
+    super.key,
+    required this.communityId,
+    required this.communityName,
+    required this.myName,
+  });
+
+  @override
+  State<CommunityChatScreen> createState() => _CommunityChatScreenState();
+}
+
+class _CommunityChatScreenState extends State<CommunityChatScreen> {
+  final _controller = TextEditingController();
+  bool _sending = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _send() async {
+    final text = _controller.text.trim();
+    if (text.isEmpty || _sending) return;
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+    setState(() => _sending = true);
+    _controller.clear();
+    try {
+      final community = FirebaseFirestore.instance.collection('communities').doc(widget.communityId);
+      await community.collection('messages').add({
+        'senderUid': user.uid,
+        'senderName': widget.myName,
+        'text': text,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      await community.set({
+        'lastMessage': text,
+        'lastMessageSenderUid': user.uid,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+    } catch (e) {
+      _controller.text = text;
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not send group message: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return const Scaffold(body: Center(child: Text('Please sign in again.')));
+    final messages = FirebaseFirestore.instance.collection('communities')
+        .doc(widget.communityId).collection('messages').orderBy('createdAt').snapshots();
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(widget.communityName),
+        backgroundColor: const Color(0xFF101010),
+        foregroundColor: const Color(0xFFD4AF37),
+      ),
+      body: Column(children: [
+        Expanded(
+          child: StreamBuilder<QuerySnapshot>(
+            stream: messages,
+            builder: (context, snapshot) {
+              if (snapshot.hasError) return Center(child: Text('Could not load group messages: ${snapshot.error}'));
+              if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
+              if (snapshot.data!.docs.isEmpty) return const Center(child: Text('Start the community conversation.'));
+              return ListView(
+                padding: const EdgeInsets.all(12),
+                children: snapshot.data!.docs.map((doc) {
+                  final data = doc.data() as Map<String, dynamic>;
+                  final mine = data['senderUid'] == user.uid;
+                  return Align(
+                    alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+                    child: Container(
+                      constraints: const BoxConstraints(maxWidth: 320),
+                      margin: const EdgeInsets.symmetric(vertical: 4),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: mine ? const Color(0xFF332A16) : const Color(0xFF202020),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        if (!mine) Text((data['senderName'] ?? 'Member').toString(),
+                          style: const TextStyle(color: Color(0xFFD4AF37), fontWeight: FontWeight.bold)),
+                        Text((data['text'] ?? '').toString()),
+                      ]),
+                    ),
+                  );
+                }).toList(),
+              );
+            },
+          ),
+        ),
+        SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(10, 6, 10, 10),
+            child: Row(children: [
+              Expanded(child: TextField(
+                controller: _controller,
+                minLines: 1,
+                maxLines: 4,
+                maxLength: 4000,
+                textInputAction: TextInputAction.send,
+                onSubmitted: (_) => _send(),
+                decoration: const InputDecoration(hintText: 'Message the community'),
+              )),
+              IconButton(
+                onPressed: _sending ? null : _send,
+                icon: const Icon(Icons.send, color: Color(0xFFD4AF37)),
+              ),
+            ]),
+          ),
+        ),
+      ]),
     );
   }
 }
