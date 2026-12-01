@@ -3,7 +3,7 @@ import 'package:flutter_contacts/flutter_contacts.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' show pi, sin;
+import 'dart:math' show cos, pi, sin;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -29,6 +29,55 @@ const String uploadPreset = 'hamza_jani';
 // standard telephone-style ringback (2 seconds ringing, 4 seconds pause).
 final AudioPlayer incomingRingPlayer = AudioPlayer();
 final AudioPlayer outgoingRingPlayer = AudioPlayer();
+final AudioPlayer messageTonePlayer = AudioPlayer();
+
+Future<void> playMessageTone() async {
+  try {
+    await messageTonePlayer.stop();
+    await messageTonePlayer.setReleaseMode(ReleaseMode.release);
+    await messageTonePlayer.play(BytesSource(_makeMessageToneWav()));
+  } catch (e) {
+    debugPrint('Message tone failed: $e');
+  }
+}
+
+Uint8List _makeMessageToneWav() {
+  const sampleRate = 16000;
+  const seconds = 0.85;
+  const sampleCount = (sampleRate * seconds).round();
+  const dataLength = sampleCount * 2;
+  final bytes = Uint8List(44 + dataLength);
+  final header = ByteData.sublistView(bytes);
+  void writeText(int offset, String value) {
+    for (var i = 0; i < value.length; i++) {
+      bytes[offset + i] = value.codeUnitAt(i);
+    }
+  }
+  writeText(0, 'RIFF');
+  header.setUint32(4, 36 + dataLength, Endian.little);
+  writeText(8, 'WAVE');
+  writeText(12, 'fmt ');
+  header.setUint32(16, 16, Endian.little);
+  header.setUint16(20, 1, Endian.little);
+  header.setUint16(22, 1, Endian.little);
+  header.setUint32(24, sampleRate, Endian.little);
+  header.setUint32(28, sampleRate * 2, Endian.little);
+  header.setUint16(32, 2, Endian.little);
+  header.setUint16(34, 16, Endian.little);
+  writeText(36, 'data');
+  header.setUint32(40, dataLength, Endian.little);
+  for (var i = 0; i < sampleCount; i++) {
+    final t = i / sampleRate;
+    final first = t < 0.20;
+    final second = t >= 0.30 && t < 0.56;
+    final active = first || second;
+    final frequency = first ? 988.0 : 1318.5;
+    final envelope = active ? (0.5 - 0.5 * cos(2 * pi * (t % 0.26) / 0.26)) : 0.0;
+    final sample = active ? 0.16 * envelope * sin(2 * pi * frequency * t) : 0.0;
+    header.setInt16(44 + i * 2, (sample * 32767).round(), Endian.little);
+  }
+  return bytes;
+}
 
 Future<void> playHamzaRingtone() async {
   try {
@@ -159,7 +208,7 @@ Future<void> _firebaseBgHandler(RemoteMessage msg) async {
     const InitializationSettings(android: androidInit),
   );
   const channel = AndroidNotificationChannel(
-    'hamza_messages',
+    'hamza_messages_v2',
     'Hamza Jani Messages',
     description: 'New chat messages',
     importance: Importance.high,
@@ -193,7 +242,7 @@ Future<void> _firebaseBgHandler(RemoteMessage msg) async {
     body,
     NotificationDetails(
       android: AndroidNotificationDetails(
-        isCall ? 'hamza_calls' : 'hamza_messages',
+        isCall ? 'hamza_calls' : 'hamza_messages_v2',
         isCall ? 'Hamza Jani Calls' : 'Hamza Jani Messages',
         importance: isCall ? Importance.max : Importance.high,
         priority: isCall ? Priority.max : Priority.high,
@@ -1361,25 +1410,35 @@ class _HomeScreenState extends State<HomeScreen> {
       FirebaseMessaging.onMessage.listen((msg) {
         if (msg.data['type'] == 'call') {
           _showIncoming(msg.data['callId'] ?? '', msg.data['caller'] ?? 'Unknown', msg.data['isVideo'] == 'true');
-        } else if (msg.data['type'] == 'message') {
-          // FCM notification payloads are displayed by Android in the
-          // background; show an in-app notification while Hamza Jani is open.
+        } else if (msg.data['type'] == 'message' || msg.data.containsKey('messageId')) {
+          // Play the app's short two-note message tone while the app is open.
+          unawaited(playMessageTone());
           unawaited(() async {
             try {
+              const silentChannel = AndroidNotificationChannel(
+                'hamza_messages_foreground',
+                'Hamza Jani Messages (while open)',
+                description: 'Message alerts while Hamza Jani is open',
+                importance: Importance.high,
+                playSound: false,
+              );
+              await localNotif
+                  .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+                  ?.createNotificationChannel(silentChannel);
               final title = msg.notification?.title ?? msg.data['senderName'] ?? 'New message';
-              final body = msg.notification?.body ?? 'You received a message';
+              final body = msg.notification?.body ?? msg.data['body'] ?? 'You received a message';
               await localNotif.show(
                 (msg.data['messageId'] ?? DateTime.now().millisecondsSinceEpoch.toString()).hashCode,
                 title,
                 body,
                 const NotificationDetails(
                   android: AndroidNotificationDetails(
-                    'hamza_messages',
-                    'Hamza Jani Messages',
-                    channelDescription: 'New chat messages',
+                    'hamza_messages_foreground',
+                    'Hamza Jani Messages (while open)',
+                    channelDescription: 'Message alerts while Hamza Jani is open',
                     importance: Importance.high,
                     priority: Priority.high,
-                    playSound: true,
+                    playSound: false,
                   ),
                 ),
               );
