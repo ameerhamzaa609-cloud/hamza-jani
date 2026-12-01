@@ -63,6 +63,11 @@ service cloud.firestore {
       allow read: if (signedIn() && uid == request.auth.uid)
         || (
           verifiedAccount()
+          && exists(/databases/$(database)/documents/savedContacts/$(request.auth.uid)/contacts/$(uid))
+          && get(/databases/$(database)/documents/savedContacts/$(request.auth.uid)/contacts/$(uid)).data.get('uid', '') == uid
+        )
+        || (
+          verifiedAccount()
           && resource.data.get('discoverableByPhone', false) == true
           && resource.data.get('phoneSearch', '') is string
           && resource.data.get('phoneSearch', '') != ''
@@ -94,10 +99,39 @@ service cloud.firestore {
     match /savedContacts/{uid}/contacts/{contactId} {
       allow read, delete: if signedIn() && request.auth.uid == uid;
       allow create, update: if signedIn() && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['name', 'phoneNumber', 'phoneSearch', 'createdAt'])
-        && request.resource.data.name is string
-        && request.resource.data.phoneNumber is string
-        && request.resource.data.phoneSearch is string;
+        && (
+          (
+            request.resource.data.keys().hasOnly(['name', 'phoneNumber', 'phoneSearch', 'createdAt'])
+            && request.resource.data.name is string
+            && request.resource.data.phoneNumber is string
+            && request.resource.data.phoneSearch is string
+          )
+          || (
+            request.resource.data.keys().hasOnly(['contactType', 'email', 'uid', 'name', 'createdAt'])
+            && request.resource.data.contactType == 'email'
+            && request.resource.data.email is string
+            && request.resource.data.uid is string
+            && request.resource.data.uid == contactId
+            && request.resource.data.name is string
+          )
+        );
+    }
+
+    // Email lookup supports one exact address at a time. Verified users may
+    // GET a known email document but cannot list or enumerate the directory.
+    match /emailDirectory/{email} {
+      allow get: if verifiedAccount();
+      allow list: if false;
+      allow create, update: if verifiedAccount()
+        && request.auth.token.get('email', '') == email
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.email == email
+        && request.resource.data.keys().hasOnly([
+          'uid', 'email', 'username', 'displayName', 'photoUrl', 'updatedAt'
+        ]);
+      allow delete: if verifiedAccount()
+        && request.auth.token.get('email', '') == email
+        && resource.data.uid == request.auth.uid;
     }
 
     function canUpgradeLegacyChat() {
