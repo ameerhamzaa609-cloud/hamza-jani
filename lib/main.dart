@@ -1887,6 +1887,7 @@ class _HomeScreenState extends State<HomeScreen> {
         'contactType': 'email',
         'email': email,
         'uid': otherUid,
+        'username': (profile['username'] ?? '').toString().trim().toLowerCase(),
         'name': (profile['displayName'] ?? profile['username'] ?? email).toString(),
         'createdAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
@@ -2014,6 +2015,25 @@ class _HomeScreenState extends State<HomeScreen> {
       matches.sort((a, b) =>
           (names[a['uid']] ?? '').toLowerCase().compareTo(
             (names[b['uid']] ?? '').toLowerCase()));
+
+      // Keep a private UID-to-username mapping in the signed-in user's own
+      // saved contacts. Chat and call setup must not query the protected
+      // publicProfiles collection by username.
+      final identityBatch = FirebaseFirestore.instance.batch();
+      for (final profile in matches) {
+        final uid = (profile['uid'] ?? '').toString();
+        final username = (profile['username'] ?? '').toString().trim().toLowerCase();
+        if (uid.isEmpty || username.isEmpty || uid == signedInUid) continue;
+        identityBatch.set(savedContacts.doc(uid), {
+          'contactType': 'phone_match',
+          'uid': uid,
+          'username': username,
+          'name': names[uid] ?? username,
+          'createdAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      }
+      await identityBatch.commit();
+
       if (mounted) setState(() {
         _contactsPermissionDenied = false;
         _matchedContacts = matches;
@@ -2364,23 +2384,51 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Future<void> _startCall(String other, bool isVideo) async {
-    final callId = '${myName}_to_${other}_${DateTime.now().millisecondsSinceEpoch}';
+  Future<String> _resolveSavedContactUid(String username) async {
     final me = FirebaseAuth.instance.currentUser;
     if (me == null) throw StateError('Please sign in again.');
-    final matches = await FirebaseFirestore.instance.collection('publicProfiles')
-        .where('username', isEqualTo: other).limit(1).get();
-    if (matches.docs.isEmpty) throw StateError('This contact has no verified account identity yet.');
-    final otherUid = matches.docs.first.id;
-    await FirebaseFirestore.instance.collection('calls').doc(callId).set({
-      'caller': myName, 'callee': other, 'participants': [myName, other],
-      'callerUid': me.uid, 'calleeUid': otherUid, 'participantUids': [me.uid, otherUid],
-      'isVideo': isVideo, 'status': 'calling', 'createdAt': FieldValue.serverTimestamp(),
-    });
-    // Ring the caller while the other phone is being alerted.
-    unawaited(playOutgoingRingback());
-    if (!mounted) { await stopRingtone(); return; }
-    Navigator.push(context, MaterialPageRoute(builder: (_) => CallScreen(callId: callId, myName: myName, otherName: other, isCaller: true, isVideo: isVideo)));
+    final normalized = username.trim().toLowerCase();
+    final localMatch = _matchedContacts.where((profile) =>
+      (profile['username'] ?? '').toString().trim().toLowerCase() == normalized &&
+      (profile['uid'] ?? '').toString().isNotEmpty).firstOrNull;
+    if (localMatch != null) return localMatch['uid'].toString();
+
+    final saved = await FirebaseFirestore.instance
+        .collection('savedContacts').doc(me.uid).collection('contacts')
+        .where('username', isEqualTo: normalized).limit(1).get();
+    if (saved.docs.isEmpty) {
+      throw StateError('Add this person by email or refresh your phone contacts first.');
+    }
+    final uid = (saved.docs.first.data()['uid'] ?? '').toString();
+    if (uid.isEmpty || uid == me.uid) {
+      throw StateError('This saved contact has no valid account identity.');
+    }
+    return uid;
+  }
+
+  Future<void> _startCall(String other, bool isVideo) async {
+    final callId = '${myName}_to_${other}_${DateTime.now().millisecondsSinceEpoch}';
+    try {
+      final me = FirebaseAuth.instance.currentUser;
+      if (me == null) throw StateError('Please sign in again.');
+      final otherUid = await _resolveSavedContactUid(other);
+      await FirebaseFirestore.instance.collection('calls').doc(callId).set({
+        'caller': myName, 'callee': other, 'participants': [myName, other],
+        'callerUid': me.uid, 'calleeUid': otherUid, 'participantUids': [me.uid, otherUid],
+        'isVideo': isVideo, 'status': 'calling', 'createdAt': FieldValue.serverTimestamp(),
+      });
+      unawaited(playOutgoingRingback());
+      if (!mounted) { await stopRingtone(); return; }
+      await Navigator.push(context, MaterialPageRoute(builder: (_) => CallScreen(
+        callId: callId, myName: myName, otherName: other,
+        isCaller: true, isVideo: isVideo,
+      )));
+    } catch (e) {
+      await stopRingtone();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not start call: $e')),
+      );
+    }
   }
 }
 
@@ -2632,15 +2680,19 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<String> _resolveOtherUid() async {
     final me = FirebaseAuth.instance.currentUser;
     if (me == null) throw StateError('Please sign in again.');
-    // Resolve the other account from its verified public profile first.
-    // Reading a missing/legacy chat document can itself be denied by rules.
-    final matches = await FirebaseFirestore.instance.collection('publicProfiles')
-        .where('username', isEqualTo: widget.otherName).limit(1).get();
-    if (matches.docs.isEmpty) {
-      throw StateError('Could not find this contact account. Check their exact username.');
+    // Read only this user's saved contacts. Querying publicProfiles by
+    // username is denied by the privacy rules and broke both chat and calls.
+    final saved = await FirebaseFirestore.instance
+        .collection('savedContacts').doc(me.uid).collection('contacts')
+        .where('username', isEqualTo: widget.otherName.trim().toLowerCase())
+        .limit(1).get();
+    if (saved.docs.isEmpty) {
+      throw StateError('This person is not in your saved contacts. Add them by email first.');
     }
-    final otherUid = matches.docs.first.id;
-    if (otherUid == me.uid) throw StateError('You cannot start a chat with your own account.');
+    final otherUid = (saved.docs.first.data()['uid'] ?? '').toString();
+    if (otherUid.isEmpty || otherUid == me.uid) {
+      throw StateError('This saved contact has no valid account identity.');
+    }
     return otherUid;
   }
 
