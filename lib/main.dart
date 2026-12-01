@@ -1359,6 +1359,7 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _contactsPermissionDenied = false;
   String? _contactsError;
   List<Map<String, dynamic>> _matchedContacts = [];
+  List<Map<String, dynamic>> _savedPhoneContacts = [];
   Map<String, String> _contactNamesByUid = {};
 
   String get myName {
@@ -1870,6 +1871,7 @@ class _HomeScreenState extends State<HomeScreen> {
         if (mounted) setState(() {
           _contactsPermissionDenied = true;
           _matchedContacts = [];
+          _savedPhoneContacts = [];
           _contactNamesByUid = {};
         });
         return;
@@ -1942,7 +1944,6 @@ class _HomeScreenState extends State<HomeScreen> {
           if (uid.isEmpty || uid == signedInUid) continue;
           final localName = phoneOwners[matchedPhone];
           if (localName == null) continue;
-          profile.remove('matchedPhone');
           matches.add(profile);
           names[uid] = localName;
         }
@@ -1953,6 +1954,9 @@ class _HomeScreenState extends State<HomeScreen> {
       if (mounted) setState(() {
         _contactsPermissionDenied = false;
         _matchedContacts = matches;
+        _savedPhoneContacts = desired.values.toList()
+          ..sort((a, b) => (a['name'] ?? '').toString().toLowerCase()
+              .compareTo((b['name'] ?? '').toString().toLowerCase()));
         _contactNamesByUid = names;
       });
     } on FirebaseFunctionsException catch (e) {
@@ -2039,7 +2043,6 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _usersList() {
-    if (_search.isNotEmpty) return _publicProfileSearchList();
     if (_contactsLoading) return const Center(child: CircularProgressIndicator());
     if (_contactsPermissionDenied) {
       return Center(child: Padding(
@@ -2047,82 +2050,59 @@ class _HomeScreenState extends State<HomeScreen> {
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           const Icon(Icons.contacts_outlined, size: 48, color: Color(0xFFB8860B)),
           const SizedBox(height: 12),
-          const Text('Allow contacts access to find people you know on Hamza Jani.',
-              textAlign: TextAlign.center),
+          const Text('Allow contacts access to see your saved phone numbers and find who uses Hamza Jani.', textAlign: TextAlign.center),
           const SizedBox(height: 12),
-          ElevatedButton(
-            onPressed: () => FlutterContacts.permissions.openSettings(),
-            child: const Text('OPEN PHONE SETTINGS'),
-          ),
+          ElevatedButton(onPressed: () => FlutterContacts.permissions.openSettings(), child: const Text('OPEN PHONE SETTINGS')),
           TextButton(onPressed: _loadDeviceContacts, child: const Text('TRY AGAIN')),
         ]),
       ));
     }
     if (_contactsError != null) {
-      return Center(child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Text('Could not load contacts: $_contactsError', textAlign: TextAlign.center),
-          TextButton(onPressed: _loadDeviceContacts, child: const Text('RETRY')),
-        ]),
-      ));
+      return Center(child: Padding(padding: const EdgeInsets.all(20), child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Text('Could not load contacts: $_contactsError', textAlign: TextAlign.center),
+        TextButton(onPressed: _loadDeviceContacts, child: const Text('RETRY')),
+      ])));
     }
-    final docs = _matchedContacts.where((data) {
-      final uid = (data['uid'] ?? '').toString();
-      final localName = (_contactNamesByUid[uid] ?? '').toLowerCase();
-      final displayName = (data['displayName'] ?? '').toString().toLowerCase();
-      final username = (data['username'] ?? '').toString().toLowerCase();
-      return _search.isEmpty || localName.contains(_search) ||
-          displayName.contains(_search) || username.contains(_search);
+    final query = _search.trim().toLowerCase();
+    final digitsQuery = query.replaceAll(RegExp(r'[^0-9]'), '');
+    final contacts = _savedPhoneContacts.where((contact) {
+      final name = (contact['name'] ?? '').toString().toLowerCase();
+      final number = (contact['phoneNumber'] ?? '').toString().toLowerCase();
+      final digits = (contact['phoneSearch'] ?? '').toString();
+      return query.isEmpty || name.contains(query) || number.contains(query) ||
+          (digitsQuery.isNotEmpty && digits.contains(digitsQuery));
     }).toList();
+    final profilesByPhone = <String, Map<String, dynamic>>{
+      for (final profile in _matchedContacts)
+        if ((profile['matchedPhone'] ?? '').toString().isNotEmpty)
+          (profile['matchedPhone'] ?? '').toString(): profile,
+    };
     return Column(children: [
-      Align(
-        alignment: Alignment.centerRight,
-        child: TextButton.icon(
-          onPressed: _loadDeviceContacts,
-          icon: const Icon(Icons.refresh),
-          label: const Text('Refresh contacts'),
-        ),
-      ),
-      Expanded(child: docs.isEmpty
-          ? Center(child: Text(_matchedContacts.isEmpty
-              ? 'No saved phone contacts are using Hamza Jani yet.'
-              : 'No matching contacts found.'))
+      Align(alignment: Alignment.centerRight, child: TextButton.icon(onPressed: _loadDeviceContacts, icon: const Icon(Icons.refresh), label: const Text('Refresh phone contacts'))),
+      Expanded(child: contacts.isEmpty
+          ? Center(child: Text(_savedPhoneContacts.isEmpty ? 'No saved phone numbers found on this phone.' : 'No matching saved contacts found.'))
           : ListView.builder(
-              itemCount: docs.length,
+              itemCount: contacts.length,
               itemBuilder: (context, index) {
-                final data = docs[index];
-                final uid = (data['uid'] ?? '').toString();
-                final username = (data['username'] ?? uid).toString();
-                final localName = _contactNamesByUid[uid] ?? username;
-                final online = data['online'] == true;
+                final contact = contacts[index];
+                final phone = (contact['phoneSearch'] ?? '').toString();
+                final localName = (contact['name'] ?? phone).toString();
+                final profile = profilesByPhone[phone];
+                final isUser = profile != null;
+                final username = (profile?['username'] ?? '').toString();
+                final displayName = (profile?['displayName'] ?? '').toString();
+                final online = profile?['online'] == true;
                 return ListTile(
-                  leading: CircleAvatar(
-                    backgroundColor: const Color(0xFF332A16),
-                    child: Text(localName.isNotEmpty ? localName[0].toUpperCase() : '?',
-                        style: const TextStyle(color: Color(0xFFD4AF37))),
-                  ),
+                  leading: CircleAvatar(backgroundColor: const Color(0xFF332A16), child: Text(localName.isNotEmpty ? localName[0].toUpperCase() : '?', style: const TextStyle(color: Color(0xFFD4AF37)))),
                   title: Text(localName, style: const TextStyle(fontWeight: FontWeight.bold)),
-                  subtitle: Text(
-                    '${data['displayName'] ?? username} • ${online ? 'Online' : 'Offline'}',
-                    style: TextStyle(color: online ? const Color(0xFFD4AF37) : Colors.grey),
-                  ),
-                  trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                    IconButton(
-                      icon: const Icon(Icons.chat, color: Color(0xFFD4AF37)),
-                      onPressed: () => Navigator.push(context, MaterialPageRoute(
-                        builder: (_) => ChatScreen(myName: myName, otherName: username),
-                      )),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.call, color: Color(0xFFD4AF37)),
-                      onPressed: () => _startCall(username, false),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.videocam, color: Color(0xFFD4AF37)),
-                      onPressed: () => _startCall(username, true),
-                    ),
-                  ]),
+                  subtitle: Text(isUser
+                      ? 'Hamza Jani user${displayName.isNotEmpty ? ' • $displayName' : ''} • ${online ? 'Online' : 'Offline'}'
+                      : (contact['phoneNumber'] ?? '').toString() + ' • Not on Hamza Jani',
+                    style: TextStyle(color: isUser ? const Color(0xFFD4AF37) : Colors.grey)),
+                  trailing: isUser ? Row(mainAxisSize: MainAxisSize.min, children: [
+                    IconButton(tooltip: 'Message', icon: const Icon(Icons.chat, color: Color(0xFFD4AF37)), onPressed: username.isEmpty ? null : () => Navigator.push(context, MaterialPageRoute(builder: (_) => ChatScreen(myName: myName, otherName: username)))),
+                    IconButton(tooltip: 'Voice call', icon: const Icon(Icons.call, color: Color(0xFFD4AF37)), onPressed: username.isEmpty ? null : () => _startCall(username, false)),
+                  ]) : const Icon(Icons.person_outline, color: Colors.grey),
                 );
               },
             )),
