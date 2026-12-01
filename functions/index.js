@@ -164,7 +164,7 @@ exports.findUserByEmail = onCall(
       ? request.data.email.trim().toLowerCase()
       : "";
     if (!email || email.length > 254 ||
-        !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       throw new HttpsError("invalid-argument", "Enter a valid email address.");
     }
 
