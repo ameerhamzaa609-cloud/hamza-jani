@@ -1268,8 +1268,23 @@ class SettingsScreen extends StatelessWidget {
           ListTile(
             leading: const Icon(Icons.logout, color: Colors.red), title: const Text('Log out'),
             onTap: () async {
-              await userRef.set({'online': false}, SetOptions(merge: true));
-              await FirebaseAuth.instance.signOut();
+              // Sign-out must not depend on a Firestore presence update succeeding.
+              try {
+                await userRef.set({'online': false}, SetOptions(merge: true));
+              } catch (e) {
+                debugPrint('Could not update online status during logout: $e');
+              } finally {
+                try {
+                  await FirebaseAuth.instance.signOut();
+                } catch (e) {
+                  debugPrint('Firebase sign-out failed: $e');
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Could not log out: $e')),
+                    );
+                  }
+                }
+              }
               if (context.mounted) Navigator.pop(context);
             },
           ),
@@ -2055,6 +2070,11 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _usersList() {
+    final query = _search.trim().toLowerCase();
+    // Email lookup is independent of phonebook permissions and contact sync.
+    // Check it before any phone-contact loading/error/permission states.
+    if (query.contains('@')) return _publicProfileSearchList();
+
     if (_contactsLoading) return const Center(child: CircularProgressIndicator());
     if (_contactsPermissionDenied) {
       return Center(child: Padding(
@@ -2075,11 +2095,6 @@ class _HomeScreenState extends State<HomeScreen> {
         TextButton(onPressed: _loadDeviceContacts, child: const Text('RETRY')),
       ])));
     }
-    final query = _search.trim().toLowerCase();
-    // Searching an email goes directly to the secure server lookup and does
-    // not depend on contacts permission, saved phone numbers, or phone billing.
-    if (query.contains('@')) return _publicProfileSearchList();
-
     final digitsQuery = query.replaceAll(RegExp(r'[^0-9]'), '');
     final contacts = _savedPhoneContacts.where((contact) {
       final name = (contact['name'] ?? '').toString().toLowerCase();
