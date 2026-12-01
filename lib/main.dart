@@ -1670,7 +1670,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     const gold = Color(0xFFD4AF37);
     final isChats = _tab == 0;
     final isContacts = _tab == 3 && !_showHistory;
-    final title = _tab == 0 ? 'Chats' : _tab == 1 ? 'Updates' : _tab == 2 ? 'Tools' : (_showHistory ? 'Calls' : 'Contacts');
+    final title = _tab == 0 ? 'Chats' : _tab == 1 ? 'Updates' : _tab == 2 ? 'Tools' : _tab == 4 ? 'You' : (_showHistory ? 'Calls' : 'Contacts');
     return Scaffold(
       backgroundColor: bg,
       appBar: null,
@@ -1679,11 +1679,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           Padding(
             padding: const EdgeInsets.fromLTRB(18, 8, 18, 12),
             child: SizedBox(height: 54, child: Row(children: [
-              if (isChats)
+              if (isChats || _tab == 4)
                 IconButton(
-                  tooltip: 'More options',
-                  onPressed: _openSettings,
-                  icon: const Icon(Icons.more_horiz, size: 30, color: Colors.white),
+                  tooltip: _tab == 4 ? 'Settings' : 'More options',
+                  onPressed: _tab == 4 ? _openSettings : _openSettings,
+                  icon: Icon(_tab == 4 ? Icons.settings : Icons.more_horiz, size: 30, color: Colors.white),
                   style: IconButton.styleFrom(backgroundColor: const Color(0xFF202020), shape: const CircleBorder()),
                 )
               else
@@ -1790,13 +1790,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ]),
             ),
           Expanded(
-            child: _tab == 1
-                ? StatusScreen(myName: myName)
-                : _tab == 2
-                    ? CommunityScreen(myName: myName)
-                    : _tab == 3
-                        ? (_showHistory ? _historyList() : _usersList())
-                        : _chatsList(),
+            child: _tab == 4
+                ? ProfileHubScreen(myName: myName)
+                : _tab == 1
+                    ? StatusScreen(myName: myName)
+                    : _tab == 2
+                        ? CommunityScreen(myName: myName)
+                        : _tab == 3
+                            ? (_showHistory ? _historyList() : _usersList())
+                            : _chatsList(),
           ),
         ]),
       ),
@@ -1815,7 +1817,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             _bottomItem(Icons.call_outlined, 'Calls', 3, _tab == 3 && _showHistory, onTap: () => setState(() { _tab = 3; _showHistory = true; _search = ''; _searchCtrl.clear(); })),
             _bottomItem(Icons.storefront_outlined, 'Tools', 2, _tab == 2),
             _bottomItem(Icons.chat_bubble_outline, 'Chats', 0, _tab == 0),
-            _bottomItem(Icons.settings_outlined, 'Settings', 4, false, onTap: _openSettings),
+            _bottomItem(Icons.person_outline, 'You', 4, _tab == 4),
           ],
         ))),
       ),
@@ -3494,6 +3496,154 @@ class _HamzaAIChatScreenState extends State<HamzaAIChatScreen> {
       ]),
     );
   }
+}
+
+// ===== PROFILE HUB (WHATSAPP-STYLE "YOU" TAB) =====
+class ProfileHubScreen extends StatelessWidget {
+  final String myName;
+  const ProfileHubScreen({super.key, required this.myName});
+
+  @override
+  Widget build(BuildContext context) {
+    final user = FirebaseAuth.instance.currentUser;
+    final uid = user?.uid;
+    final profileStream = uid == null ? null :
+        FirebaseFirestore.instance.collection('publicProfiles').doc(uid).snapshots();
+    const cardColor = Color(0xFF171717);
+    const gold = Color(0xFFD4AF37);
+
+    Widget row(IconData icon, String title, {String? trailing, VoidCallback? onTap, bool external = false}) {
+      return ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 2),
+        leading: Icon(icon, color: Colors.white, size: 27),
+        title: Text(title, style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w500)),
+        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+          if (trailing != null) Text(trailing, style: const TextStyle(color: Colors.white54, fontSize: 15)),
+          Icon(external ? Icons.north_east : Icons.chevron_right, color: Colors.white54, size: 23),
+        ]),
+        onTap: onTap,
+      );
+    }
+
+    void comingSoon(String feature) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('$feature is not available yet.')),
+      );
+    }
+
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(18, 10, 18, 24),
+          children: [
+            Row(children: [
+              const Spacer(),
+              OutlinedButton.icon(
+                onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => SettingsScreen(myName: myName))),
+                icon: const Icon(Icons.add_circle_outline, color: Color(0xFF25D366)),
+                label: const Text('Account', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                style: OutlinedButton.styleFrom(
+                  backgroundColor: cardColor, side: const BorderSide(color: Color(0xFF333333)),
+                  shape: const StadiumBorder(), padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                ),
+              ),
+              const SizedBox(width: 10),
+              IconButton(
+                tooltip: 'Settings',
+                onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => SettingsScreen(myName: myName))),
+                icon: const Icon(Icons.settings, color: Colors.white, size: 29),
+                style: IconButton.styleFrom(backgroundColor: cardColor, shape: const CircleBorder(), padding: const EdgeInsets.all(14)),
+              ),
+            ]),
+            const SizedBox(height: 18),
+            StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+              stream: profileStream,
+              builder: (context, snapshot) {
+                final data = snapshot.data?.data() ?? <String, dynamic>{};
+                final displayName = (data['displayName'] ?? user?.displayName ?? myName).toString();
+                final photo = (data['photoUrl'] ?? user?.photoURL)?.toString();
+                final about = (data['about'] ?? 'Hey there! I am using Hamza Jani.').toString();
+                return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Align(alignment: Alignment.centerLeft, child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+                    decoration: BoxDecoration(color: cardColor, borderRadius: BorderRadius.circular(28)),
+                    child: Text(about, style: const TextStyle(color: Colors.white60, fontSize: 14)),
+                  )),
+                  const SizedBox(height: 22),
+                  Row(children: [
+                    CircleAvatar(
+                      radius: 49, backgroundColor: const Color(0xFF292929),
+                      backgroundImage: photo == null || photo.isEmpty ? null : NetworkImage(photo),
+                      child: photo == null || photo.isEmpty ? const Icon(Icons.person, color: Colors.white70, size: 48) : null,
+                    ),
+                    const SizedBox(width: 20),
+                    Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(displayName, style: const TextStyle(color: Colors.white, fontSize: 27, fontWeight: FontWeight.bold)),
+                      const SizedBox(height: 5),
+                      Text('@$myName', style: const TextStyle(color: Colors.white70, fontSize: 16)),
+                      if (user?.email != null) Text(user!.email!, style: const TextStyle(color: Colors.white54, fontSize: 13)),
+                    ])),
+                  ]),
+                ]);
+              },
+            ),
+            const SizedBox(height: 26),
+            Row(children: [
+              Expanded(child: _profileAction(context, 'Edit', Icons.edit_outlined, () =>
+                Navigator.push(context, MaterialPageRoute(builder: (_) => ProfileScreen(myName: myName))))),
+              const SizedBox(width: 12),
+              Expanded(child: _profileAction(context, 'Share', Icons.share_outlined, () async {
+                final link = 'Hamza Jani profile: @$myName';
+                await Clipboard.setData(ClipboardData(text: link));
+                if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Profile link copied to clipboard.')),
+                );
+              })),
+            ]),
+            const SizedBox(height: 28),
+            _profileGroup([row(Icons.workspace_premium_outlined, 'Subscriptions', onTap: () => comingSoon('Subscriptions'), external: true)]),
+            const SizedBox(height: 18),
+            _profileGroup([
+              row(Icons.near_me_outlined, 'Live location', trailing: 'None', onTap: () => comingSoon('Live location')),
+              const Divider(height: 1, indent: 70, endIndent: 18, color: Color(0xFF333333)),
+              row(Icons.devices_outlined, 'Linked devices', trailing: 'None', onTap: () => comingSoon('Linked devices')),
+            ]),
+            const SizedBox(height: 18),
+            _profileGroup([
+              row(Icons.star_border, 'Starred', onTap: () => comingSoon('Starred messages')),
+              const Divider(height: 1, indent: 70, endIndent: 18, color: Color(0xFF333333)),
+              row(Icons.event_outlined, 'Events', onTap: () => comingSoon('Events')),
+            ]),
+            const SizedBox(height: 18),
+            _profileGroup([
+              row(Icons.contact_page_outlined, 'Lists', onTap: () => comingSoon('Lists')),
+              const Divider(height: 1, indent: 70, endIndent: 18, color: Color(0xFF333333)),
+              row(Icons.campaign_outlined, 'Broadcasts', onTap: () => comingSoon('Broadcasts')),
+            ]),
+            const SizedBox(height: 18),
+            _profileGroup([row(Icons.newspaper_outlined, 'What’s new on Hamza Jani', onTap: () => comingSoon('News'), external: true)]),
+            const SizedBox(height: 24),
+            const Center(child: Text('Settings are available at the top of this screen.', style: TextStyle(color: Colors.white54))),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _profileGroup(List<Widget> children) => Container(
+    decoration: BoxDecoration(color: const Color(0xFF171717), borderRadius: BorderRadius.circular(28)),
+    child: Column(mainAxisSize: MainAxisSize.min, children: children),
+  );
+
+  Widget _profileAction(BuildContext context, String label, IconData icon, VoidCallback onTap) =>
+    OutlinedButton.icon(
+      onPressed: onTap, icon: Icon(icon, color: Colors.white), label: Text(label, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+      style: OutlinedButton.styleFrom(
+        backgroundColor: const Color(0xFF171717), side: BorderSide.none,
+        shape: const StadiumBorder(), padding: const EdgeInsets.symmetric(vertical: 15),
+      ),
+    );
 }
 
 // ===== PROFILE =====
