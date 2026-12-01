@@ -5,7 +5,7 @@ const {
   assertSucceeds,
   assertFails,
 } = require('@firebase/rules-unit-testing');
-const { doc, getDoc, setDoc, updateDoc } = require('firebase/firestore');
+const { collection, doc, getDoc, getDocs, setDoc, updateDoc } = require('firebase/firestore');
 
 const projectId = 'demo-hamza-jani';
 const rules = fs.readFileSync(path.resolve(__dirname, '../../firestore.rules'), 'utf8');
@@ -39,6 +39,10 @@ async function main() {
       await setDoc(doc(db, 'publicProfiles/alice'), {
         uid: 'alice', username: 'alice', discoverableByPhone: false,
       });
+      await setDoc(doc(db, 'emailDirectory/alice@example.com'), {
+        uid: 'alice', email: 'alice@example.com', username: 'alice',
+        displayName: 'Alice', photoUrl: '', updatedAt: new Date(),
+      });
       await setDoc(doc(db, 'publicProfiles/bob'), {
         uid: 'bob', username: 'bob', discoverableByPhone: true,
         phoneSearch: '971501234567',
@@ -67,7 +71,7 @@ async function main() {
       });
     });
 
-    const alice = env.authenticatedContext('alice', { email_verified: true }).firestore();
+    const alice = env.authenticatedContext('alice', { email: 'alice@example.com', email_verified: true }).firestore();
     const bob = env.authenticatedContext('bob', { email_verified: true }).firestore();
     const outsider = env.authenticatedContext('outsider').firestore();
     const phoneUser = env.authenticatedContext('phone-user', {
@@ -97,6 +101,20 @@ async function main() {
       username: 'user_alice12',
       discoverableByPhone: false,
       phoneNumber: '+971501234567',
+    }));
+
+    // Email directory: verified users may look up one exact email, but
+    // cannot enumerate addresses and unverified users cannot read it.
+    await assertSucceeds(getDoc(doc(alice, 'emailDirectory/alice@example.com')));
+    await assertFails(getDoc(doc(outsider, 'emailDirectory/alice@example.com')));
+    await assertFails(getDocs(collection(alice, 'emailDirectory')));
+    await assertSucceeds(setDoc(doc(alice, 'emailDirectory/alice2@example.com'), {
+      uid: 'alice', email: 'alice2@example.com', username: 'alice',
+      displayName: 'Alice', photoUrl: '', updatedAt: new Date(),
+    }));
+    await assertFails(setDoc(doc(alice, 'emailDirectory/bob@example.com'), {
+      uid: 'bob', email: 'bob@example.com', username: 'bob',
+      displayName: 'Bob', photoUrl: '', updatedAt: new Date(),
     }));
 
     // Unverified email accounts cannot read or publish public profiles.
