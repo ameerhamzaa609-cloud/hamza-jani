@@ -120,7 +120,7 @@ service cloud.firestore {
             && request.resource.data.email is string
             && request.resource.data.uid is string
             && request.resource.data.uid == contactId
-            && request.resource.data.username is string
+            && request.resource.data.get('username', '') is string
             && request.resource.data.name is string
           )
           || (
