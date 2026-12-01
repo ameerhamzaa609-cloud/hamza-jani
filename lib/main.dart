@@ -2650,11 +2650,15 @@ class _ChatScreenState extends State<ChatScreen> {
   Map<String, dynamic>? _replyTo;
   String? _replyToId;
   late final Future<String> _otherUidFuture;
+  Timer? _presenceRefreshTimer;
 
   @override
   void initState() {
     super.initState();
     _otherUidFuture = _resolveOtherUid();
+    _presenceRefreshTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted) setState(() {});
+    });
     _voiceCompleteSubscription = _voicePlayer.onPlayerComplete.listen((_) {
       if (mounted) setState(() { _playingVoiceId = null; _voicePaused = false; });
     });
@@ -2697,6 +2701,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   void dispose() {
+    _presenceRefreshTimer?.cancel();
     _msgCtrl.dispose();
     _voiceCompleteSubscription.cancel();
     unawaited(_voicePlayer.dispose());
