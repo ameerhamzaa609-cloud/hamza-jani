@@ -382,20 +382,165 @@ class HamzaJaniLogo extends StatelessWidget {
   }
 }
 
-// ===== AUTH GATE =====
+// ===== EMAIL VERIFICATION GATE =====
+Future<void> _publishVerifiedEmailProfile(User user) async {
+  await user.reload();
+  final verifiedUser = FirebaseAuth.instance.currentUser;
+  if (verifiedUser == null || !verifiedUser.emailVerified) {
+    throw StateError('Your email is not verified yet. Open the verification link first.');
+  }
+
+  final db = FirebaseFirestore.instance;
+  final privateRef = db.collection('privateUsers').doc(verifiedUser.uid);
+  final privateSnapshot = await privateRef.get();
+  final privateData = privateSnapshot.data() ?? {};
+  final username = (privateData['pendingUsername'] ?? '').toString().trim().toLowerCase();
+  if (username.isEmpty) return; // Existing verified profile; no pending registration to publish.
+
+  final displayName = (privateData['pendingDisplayName'] ?? username).toString().trim();
+  final email = (verifiedUser.email ?? '').trim().toLowerCase();
+  final claimRef = db.collection('usernameClaims').doc(username);
+  final userRef = db.collection('users').doc(username);
+  final publicRef = db.collection('publicProfiles').doc(verifiedUser.uid);
+
+  await db.runTransaction((transaction) async {
+    final claim = await transaction.get(claimRef);
+    if (claim.exists && claim.data()?['uid'] != verifiedUser.uid) {
+      throw StateError('That username has already been taken. Please contact support before choosing another.');
+    }
+    transaction.set(claimRef, {
+      'uid': verifiedUser.uid,
+      'createdAt': FieldValue.serverTimestamp(),
+    });
+    transaction.set(userRef, {
+      'uid': verifiedUser.uid,
+      'username': username,
+      'displayName': displayName,
+      'displayNameLower': displayName.toLowerCase(),
+      'online': true,
+      'discoverableByPhone': false,
+      'createdAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+    transaction.set(publicRef, {
+      'uid': verifiedUser.uid,
+      'username': username,
+      'displayName': displayName,
+      'displayNameLower': displayName.toLowerCase(),
+      'online': true,
+      'discoverableByPhone': false,
+    });
+    transaction.set(privateRef, {
+      'email': email,
+      'pendingUsername': FieldValue.delete(),
+      'pendingDisplayName': FieldValue.delete(),
+      'pendingEmailVerification': FieldValue.delete(),
+      'createdAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+  });
+}
+
 class AuthGate extends StatelessWidget {
   const AuthGate({super.key});
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<User?>(
       stream: FirebaseAuth.instance.authStateChanges(),
-      builder: (c, s) {
-        if (s.connectionState == ConnectionState.waiting) {
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
           return const Scaffold(body: Center(child: CircularProgressIndicator()));
         }
-        if (s.hasData) return const HomeScreen();
-        return const LoginScreen();
+        final user = snapshot.data;
+        if (user == null) return const LoginScreen();
+        // Legacy username accounts use an internal placeholder email, and
+        // phone-authenticated accounts do not require email verification.
+        final isLegacyAccount = (user.email ?? '').endsWith('@hamzajani.app');
+        if (user.email != null && !isLegacyAccount && !user.emailVerified) {
+          return EmailVerificationScreen(user: user);
+        }
+        return const HomeScreen();
       },
+    );
+  }
+}
+
+class EmailVerificationScreen extends StatefulWidget {
+  final User user;
+  const EmailVerificationScreen({super.key, required this.user});
+  @override
+  State<EmailVerificationScreen> createState() => _EmailVerificationScreenState();
+}
+
+class _EmailVerificationScreenState extends State<EmailVerificationScreen> {
+  bool _busy = false;
+  String _message = 'We sent a verification link to your email. Open it, then return here and tap I HAVE VERIFIED.';
+  Future<void> _resend() async {
+    if (_busy) return;
+    setState(() { _busy = true; _message = 'Sending verification email…'; });
+    try {
+      await widget.user.sendEmailVerification();
+      if (mounted) setState(() => _message = 'Verification email sent. Check your inbox and spam folder.');
+    } on FirebaseAuthException catch (e) {
+      if (mounted) setState(() => _message = e.message ?? 'Could not send the verification email.');
+    } catch (e) {
+      if (mounted) setState(() => _message = 'Could not send the verification email: $e');
+    } finally { if (mounted) setState(() => _busy = false); }
+  }
+
+  Future<void> _checkVerified() async {
+    if (_busy) return;
+    setState(() { _busy = true; _message = 'Checking your email verification…'; });
+    try {
+      await widget.user.reload();
+      final current = FirebaseAuth.instance.currentUser;
+      if (current == null) throw StateError('Please sign in again.');
+      await current.getIdToken(true);
+      await current.reload();
+      final refreshed = FirebaseAuth.instance.currentUser!;
+      if (!refreshed.emailVerified) {
+        if (mounted) setState(() => _message = 'Not verified yet. Open the link in your email, then try again.');
+        return;
+      }
+      await _publishVerifiedEmailProfile(refreshed);
+      if (mounted) setState(() => _message = 'Email verified. Opening Hamza Jani…');
+    } on FirebaseAuthException catch (e) {
+      if (mounted) setState(() => _message = e.message ?? 'Could not verify your email yet.');
+    } catch (e) {
+      if (mounted) setState(() => _message = e.toString().replaceFirst('Bad state: ', ''));
+    } finally { if (mounted) setState(() => _busy = false); }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFF000000),
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(28),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const HamzaJaniLogo(size: 112),
+                const SizedBox(height: 20),
+                const Text('VERIFY YOUR EMAIL', style: TextStyle(color: Color(0xFFD4AF37), fontSize: 22, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 12),
+                Text(widget.user.email ?? '', style: const TextStyle(color: Colors.white, fontSize: 16)),
+                const SizedBox(height: 12),
+                const Text('Your account will appear in user search only after you verify your email.', textAlign: TextAlign.center, style: TextStyle(color: Colors.white70)),
+                const SizedBox(height: 18),
+                Text(_message, textAlign: TextAlign.center, style: const TextStyle(color: Colors.orangeAccent)),
+                const SizedBox(height: 22),
+                SizedBox(width: double.infinity, child: ElevatedButton(
+                  onPressed: _busy ? null : _checkVerified,
+                  child: Text(_busy ? 'PLEASE WAIT…' : 'I HAVE VERIFIED'),
+                )),
+                TextButton(onPressed: _busy ? null : _resend, child: const Text('RESEND VERIFICATION EMAIL')),
+                TextButton(onPressed: _busy ? null : () async => FirebaseAuth.instance.signOut(), child: const Text('LOG OUT')),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -430,36 +575,63 @@ class _LoginScreenState extends State<LoginScreen> {
     final username = _username.text.trim().toLowerCase();
     final displayName = _displayName.text.trim().isEmpty ? username : _displayName.text.trim();
     final password = _password.text;
-    if (!RegExp(r'^[a-z0-9_]{3,20}$').hasMatch(username)) { setState(() => _message = 'Username must be 3–20 characters: lowercase letters, numbers or _.'); return; }
-    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) { setState(() => _message = 'Enter a valid email address.'); return; }
-    if (password.length < 8) { setState(() => _message = 'Password must be at least 8 characters.'); return; }
+    if (!RegExp(r'^[a-z0-9_]{3,20}$').hasMatch(username)) {
+      setState(() => _message = 'Username must be 3–20 characters: lowercase letters, numbers or _.');
+      return;
+    }
+    if (!RegExp(r'^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$').hasMatch(email)) {
+      setState(() => _message = 'Enter a valid email address.');
+      return;
+    }
+    if (password.length < 8) {
+      setState(() => _message = 'Password must be at least 8 characters.');
+      return;
+    }
+
     setState(() { _busy = true; _message = 'Creating your account…'; });
     User? newUser;
     try {
-      final credential = await FirebaseAuth.instance.createUserWithEmailAndPassword(email: email, password: password);
+      final credential = await FirebaseAuth.instance.createUserWithEmailAndPassword(
+        email: email,
+        password: password,
+      );
       newUser = credential.user;
       if (newUser == null) throw StateError('Firebase did not return a user.');
       await newUser.updateDisplayName(username);
-      final db = FirebaseFirestore.instance;
-      final claimRef = db.collection('usernameClaims').doc(username);
-      final userRef = db.collection('users').doc(username);
-      final publicRef = db.collection('publicProfiles').doc(newUser.uid);
-      final privateRef = db.collection('privateUsers').doc(newUser.uid);
-      await db.runTransaction((transaction) async {
-        final claim = await transaction.get(claimRef);
-        if (claim.exists) throw StateError('That username is already taken. Choose another.');
-        transaction.set(claimRef, {'uid': newUser!.uid, 'createdAt': FieldValue.serverTimestamp()});
-        transaction.set(userRef, {'uid': newUser.uid, 'username': username, 'displayName': displayName, 'displayNameLower': displayName.toLowerCase(), 'online': true, 'discoverableByPhone': false, 'createdAt': FieldValue.serverTimestamp()});
-        transaction.set(publicRef, {'uid': newUser.uid, 'username': username, 'displayName': displayName, 'displayNameLower': displayName.toLowerCase(), 'online': true, 'discoverableByPhone': false});
-        transaction.set(privateRef, {'email': email, 'createdAt': FieldValue.serverTimestamp()}, SetOptions(merge: true));
-      });
-      if (mounted) setState(() => _message = 'Account created successfully.');
+
+      // Keep registration details private until the user verifies their email.
+      // No username claim or public profile is created at this stage.
+      await FirebaseFirestore.instance.collection('privateUsers').doc(newUser.uid).set({
+        'email': email,
+        'pendingUsername': username,
+        'pendingDisplayName': displayName,
+        'pendingEmailVerification': true,
+        'createdAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+
+      await newUser.sendEmailVerification();
+      if (mounted) {
+        setState(() => _message = 'Account started. Check your email and tap the verification link. Your profile will be published after verification.');
+      }
     } on FirebaseAuthException catch (e) {
-      if (mounted) setState(() => _message = e.code == 'email-already-in-use' ? 'This email already has an account. Please log in.' : (e.message ?? 'Could not create account.'));
+      if (mounted) {
+        setState(() => _message = e.code == 'email-already-in-use'
+          ? 'This email already has an account. Please log in.'
+          : (e.message ?? 'Could not create account.'));
+      }
     } catch (e) {
-      if (newUser != null) { try { await newUser.delete(); } catch (_) { await FirebaseAuth.instance.signOut(); } }
+      if (newUser != null) {
+        try {
+          await FirebaseFirestore.instance.collection('privateUsers').doc(newUser.uid).delete();
+          await newUser.delete();
+        } catch (_) {
+          await FirebaseAuth.instance.signOut();
+        }
+      }
       if (mounted) setState(() => _message = e.toString().replaceFirst('Bad state: ', ''));
-    } finally { if (mounted) setState(() => _busy = false); }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Future<void> _loginWithEmail() async {
