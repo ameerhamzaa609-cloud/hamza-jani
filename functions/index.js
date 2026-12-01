@@ -78,6 +78,72 @@ exports.notifyIncomingCall = onDocumentCreated(
 
 
 /**
+ * Deliver a push notification for a newly created one-to-one chat message.
+ * Message text is shortened for notifications; media messages use a generic label.
+ */
+exports.notifyNewMessage = onDocumentCreated(
+  { document: "chats/{chatId}/messages/{messageId}", region: "us-central1" },
+  async (event) => {
+    const message = event.data?.data();
+    if (!message) return;
+    const recipientUid = message.recipientUid;
+    const senderUid = message.senderUid;
+    if (typeof recipientUid !== "string" || !recipientUid ||
+        typeof senderUid !== "string" || !senderUid ||
+        recipientUid === senderUid) return;
+
+    const db = getFirestore();
+    const recipient = await db.collection("privateUsers").doc(recipientUid).get();
+    const token = recipient.get("fcmToken");
+    if (typeof token !== "string" || !token.trim()) return;
+
+    const senderDoc = await db.collection("publicProfiles").doc(senderUid).get();
+    const sender = senderDoc.data() || {};
+    const senderName = typeof sender.displayName === "string" && sender.displayName.trim()
+      ? sender.displayName.trim()
+      : (typeof sender.username === "string" ? sender.username : "Hamza Jani user");
+    const type = typeof message.type === "string" ? message.type : "text";
+    let body;
+    if (type === "image") body = "📷 Photo";
+    else if (type === "video") body = "🎥 Video";
+    else if (type === "voice" || type === "audio") body = "🎤 Voice message";
+    else body = typeof message.text === "string" ? message.text.trim().slice(0, 140) : "New message";
+    if (!body) body = "New message";
+
+    try {
+      await getMessaging().send({
+        token,
+        notification: { title: senderName, body },
+        data: {
+          type: "message",
+          chatId: event.params.chatId,
+          messageId: event.params.messageId,
+          senderUid,
+          senderName,
+        },
+        android: {
+          priority: "high",
+          notification: {
+            channelId: "hamza_messages",
+            sound: "default",
+            visibility: "private",
+          },
+        },
+      });
+    } catch (error) {
+      if (error?.code === "messaging/registration-token-not-registered" ||
+          error?.code === "messaging/invalid-registration-token") {
+        await recipient.ref.set({ fcmToken: null }, { merge: true });
+        return;
+      }
+      console.error("New message push failed:", error);
+      throw error;
+    }
+  }
+);
+
+
+/**
  * Match a caller's own address-book numbers without exposing the public
  * profile directory or phone numbers belonging to other users.
  *
