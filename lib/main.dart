@@ -1383,7 +1383,7 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   int _tab = 0;
   bool _showHistory = false;
   String _chatFilter = 'All';
@@ -1399,6 +1399,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Map<String, String> _contactNamesByUid = {};
   Future<List<Map<String, dynamic>>>? _emailSearchFuture;
   String? _emailSearchValue;
+  Timer? _presenceHeartbeat;
 
   String get myName {
     final user = FirebaseAuth.instance.currentUser;
@@ -1412,9 +1413,38 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(_updatePresence(true));
+    _presenceHeartbeat = Timer.periodic(
+      const Duration(seconds: 45),
+      (_) => unawaited(_updatePresence(true)),
+    );
     _setupPush();
     _listenIncoming();
     unawaited(_ensureEmailDirectoryEntry());
+  }
+
+  Future<void> _updatePresence(bool online) async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+    try {
+      await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid).set({
+        'online': online,
+        'lastSeen': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+    } catch (e) {
+      debugPrint('Presence update failed: $e');
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_updatePresence(true));
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      unawaited(_updatePresence(false));
+    }
   }
 
   // Backfill email discovery for existing verified users on first launch
@@ -1625,7 +1655,14 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   @override
-  void dispose() { _incomingSub?.cancel(); super.dispose(); }
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _presenceHeartbeat?.cancel();
+    unawaited(_updatePresence(false));
+    _incomingSub?.cancel();
+    _searchCtrl.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -2168,7 +2205,8 @@ class _HomeScreenState extends State<HomeScreen> {
             final person = people[index];
             final username = (person['username'] ?? '').toString();
             final displayName = (person['displayName'] ?? username).toString();
-            final online = person['online'] == true;
+            final fallbackOnline = person['online'] == true;
+            final uid = (person['uid'] ?? '').toString();
             return ListTile(
               leading: CircleAvatar(
                 backgroundColor: const Color(0xFF332A16),
@@ -2176,8 +2214,21 @@ class _HomeScreenState extends State<HomeScreen> {
                     style: const TextStyle(color: Color(0xFFD4AF37))),
               ),
               title: Text(displayName, style: const TextStyle(fontWeight: FontWeight.bold)),
-              subtitle: Text('@$username • ${online ? 'Online' : 'Offline'}',
-                  style: TextStyle(color: online ? const Color(0xFFD4AF37) : Colors.grey)),
+              subtitle: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                stream: uid.isEmpty ? null : FirebaseFirestore.instance
+                    .collection('publicProfiles').doc(uid).snapshots(),
+                builder: (context, statusSnapshot) {
+                  final data = statusSnapshot.data?.data();
+                  final lastSeen = data?['lastSeen'];
+                  final liveOnline = data != null && data['online'] == true &&
+                      lastSeen is Timestamp &&
+                      DateTime.now().difference(lastSeen.toDate()) <= const Duration(minutes: 2);
+                  final online = data == null || statusSnapshot.hasError
+                      ? fallbackOnline : liveOnline;
+                  return Text('@$username • ${online ? 'Online' : 'Offline'}',
+                    style: TextStyle(color: online ? const Color(0xFFD4AF37) : Colors.grey));
+                },
+              ),
               trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                 IconButton(
                   tooltip: 'Add contact',
@@ -2598,10 +2649,12 @@ class _ChatScreenState extends State<ChatScreen> {
   String? _playingVoiceId;
   Map<String, dynamic>? _replyTo;
   String? _replyToId;
+  late final Future<String> _otherUidFuture;
 
   @override
   void initState() {
     super.initState();
+    _otherUidFuture = _resolveOtherUid();
     _voiceCompleteSubscription = _voicePlayer.onPlayerComplete.listen((_) {
       if (mounted) setState(() { _playingVoiceId = null; _voicePaused = false; });
     });
@@ -2614,7 +2667,7 @@ class _ChatScreenState extends State<ChatScreen> {
     try {
       final me = FirebaseAuth.instance.currentUser;
       if (me == null) throw StateError('Please sign in again.');
-      final otherUid = await _resolveOtherUid();
+      final otherUid = await _otherUidFuture;
       // Keep participant order identical on both devices for this chat ID.
       final ordered = <MapEntry<String, String>>[
         MapEntry(widget.myName.trim().toLowerCase(), me.uid),
@@ -3086,7 +3139,32 @@ class _ChatScreenState extends State<ChatScreen> {
     return Scaffold(
       backgroundColor: const Color(0xFF101010),
       appBar: AppBar(
-        title: Text(widget.otherName),
+        title: FutureBuilder<String>(
+          future: _otherUidFuture,
+          builder: (context, uidSnapshot) {
+            if (!uidSnapshot.hasData) return Text(widget.otherName);
+            return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+              stream: FirebaseFirestore.instance.collection('publicProfiles')
+                  .doc(uidSnapshot.data!).snapshots(),
+              builder: (context, profileSnapshot) {
+                final profile = profileSnapshot.data?.data();
+                final lastSeen = profile?['lastSeen'];
+                final online = profile != null && profile['online'] == true &&
+                    lastSeen is Timestamp &&
+                    DateTime.now().difference(lastSeen.toDate()) <= const Duration(minutes: 2);
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(widget.otherName, style: const TextStyle(fontSize: 18)),
+                    Text(online ? 'Online' : 'Offline',
+                      style: TextStyle(fontSize: 11, color: online ? const Color(0xFFD4AF37) : Colors.white54)),
+                  ],
+                );
+              },
+            );
+          },
+        ),
         backgroundColor: const Color(0xFF101010),
         foregroundColor: const Color(0xFFD4AF37),
         actions: [
