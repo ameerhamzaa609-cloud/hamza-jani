@@ -2076,6 +2076,10 @@ class _HomeScreenState extends State<HomeScreen> {
       ])));
     }
     final query = _search.trim().toLowerCase();
+    // Searching an email goes directly to the secure server lookup and does
+    // not depend on contacts permission, saved phone numbers, or phone billing.
+    if (query.contains('@')) return _publicProfileSearchList();
+
     final digitsQuery = query.replaceAll(RegExp(r'[^0-9]'), '');
     final contacts = _savedPhoneContacts.where((contact) {
       final name = (contact['name'] ?? '').toString().toLowerCase();
