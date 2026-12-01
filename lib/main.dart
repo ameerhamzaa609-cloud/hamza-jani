@@ -2868,7 +2868,95 @@ class _StatusScreenState extends State<StatusScreen>{
    });
   })),
  ]);}
-class StatusViewer extends StatelessWidget{final Map<String,dynamic> data;const StatusViewer({super.key,required this.data});@override Widget build(BuildContext context){final image=data['type']=='image';return Scaffold(backgroundColor:Colors.black,appBar:AppBar(backgroundColor:Colors.black,foregroundColor:Colors.white,title:Text((data['displayName']??'Status').toString())),body:Center(child:image?InteractiveViewer(child:Image.network((data['mediaUrl']??'').toString(),fit:BoxFit.contain)):Padding(padding:const EdgeInsets.all(24),child:Text((data['text']??'').toString(),textAlign:TextAlign.center,style:const TextStyle(color:Colors.white,fontSize:26)))));}}
+class StatusViewer extends StatelessWidget {
+  final Map<String, dynamic> data;
+  const StatusViewer({super.key, required this.data});
+
+  Future<void> _messagePoster(BuildContext context) async {
+    final me = FirebaseAuth.instance.currentUser;
+    if (me == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please sign in to message this person.')),
+      );
+      return;
+    }
+    final ownerUid = (data['ownerUid'] ?? '').toString();
+    if (ownerUid.isNotEmpty && ownerUid == me.uid) return;
+
+    try {
+      var username = (data['owner'] ?? '').toString().trim();
+      if (ownerUid.isNotEmpty) {
+        final profile = await FirebaseFirestore.instance
+            .collection('publicProfiles').doc(ownerUid).get();
+        final verifiedUsername = profile.data()?['username']?.toString().trim();
+        if (verifiedUsername != null && verifiedUsername.isNotEmpty) {
+          username = verifiedUsername;
+        }
+      }
+      if (username.isEmpty) {
+        throw StateError('This status owner has no available chat username.');
+      }
+      final myName = me.displayName?.trim().isNotEmpty == true
+          ? me.displayName!.trim()
+          : (me.email?.split('@').first ?? me.uid);
+      if (!context.mounted) return;
+      await Navigator.push(context, MaterialPageRoute(
+        builder: (_) => ChatScreen(myName: myName, otherName: username),
+      ));
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not open chat: $e')),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final image = data['type'] == 'image';
+    final me = FirebaseAuth.instance.currentUser;
+    final ownerUid = (data['ownerUid'] ?? '').toString();
+    final isMine = (ownerUid.isNotEmpty && ownerUid == me?.uid) ||
+        (ownerUid.isEmpty && (data['owner'] ?? '') == me?.displayName);
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
+        title: Text((data['displayName'] ?? 'Status').toString()),
+      ),
+      body: Center(
+        child: image
+            ? InteractiveViewer(child: Image.network(
+                (data['mediaUrl'] ?? '').toString(), fit: BoxFit.contain))
+            : Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text((data['text'] ?? '').toString(),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.white, fontSize: 26)),
+              ),
+      ),
+      bottomNavigationBar: isMine
+          ? null
+          : SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                child: ElevatedButton.icon(
+                  onPressed: () => _messagePoster(context),
+                  icon: const Icon(Icons.chat_bubble_outline),
+                  label: const Text('Message'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFD4AF37),
+                    foregroundColor: Colors.black,
+                    minimumSize: const Size.fromHeight(48),
+                  ),
+                ),
+              ),
+            ),
+    );
+  }
+}
 // ===== CALL SCREEN =====
 class CallScreen extends StatefulWidget {
   final String callId; final String myName; final String otherName; final bool isCaller; final bool isVideo;
