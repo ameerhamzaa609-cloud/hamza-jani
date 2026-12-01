@@ -2711,6 +2711,7 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: const Color(0xFF101010),
       appBar: AppBar(
         title: Text(widget.otherName),
         backgroundColor: const Color(0xFF101010),
@@ -2720,7 +2721,9 @@ class _ChatScreenState extends State<ChatScreen> {
           IconButton(tooltip: 'Video call', icon: const Icon(Icons.videocam), onPressed: () => _startChatCall(true)),
         ],
       ),
-      body: Column(
+      body: ColoredBox(
+        color: const Color(0xFF101010),
+        child: Column(
         children: [
           if (_uploading) const LinearProgressIndicator(color: Color(0xFFD4AF37)),
           Expanded(
@@ -2743,13 +2746,34 @@ class _ChatScreenState extends State<ChatScreen> {
                 }
                 final msgs = List<QueryDocumentSnapshot>.from(s.data!.docs)
                   ..sort((a, b) {
-                    final aTime = (a.data() as Map<String, dynamic>)['createdAt'] as Timestamp?;
-                    final bTime = (b.data() as Map<String, dynamic>)['createdAt'] as Timestamp?;
+                    final aData = a.data() as Map<String, dynamic>;
+                    final bData = b.data() as Map<String, dynamic>;
+                    final aValue = aData['createdAt'];
+                    final bValue = bData['createdAt'];
+                    final aTime = aValue is Timestamp ? aValue : null;
+                    final bTime = bValue is Timestamp ? bValue : null;
                     if (aTime == null && bTime == null) return 0;
                     if (aTime == null) return -1;
                     if (bTime == null) return 1;
                     return aTime.compareTo(bTime);
                   });
+                if (msgs.isEmpty) {
+                  return const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(28),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.chat_bubble_outline, color: Color(0xFFD4AF37), size: 42),
+                          SizedBox(height: 12),
+                          Text('No messages yet', style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w600)),
+                          SizedBox(height: 6),
+                          Text('Send a message to start this conversation.', textAlign: TextAlign.center, style: TextStyle(color: Colors.white70)),
+                        ],
+                      ),
+                    ),
+                  );
+                }
                 for (final message in msgs) { unawaited(_markMessageRead(message)); }
                 return ListView.builder(
                   itemCount: msgs.length,
@@ -2845,6 +2869,7 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
           ),
         ],
+      ),
       ),
     );
   }
