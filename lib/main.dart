@@ -2263,7 +2263,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       }
                       if (!mounted) return;
                       await Navigator.push(context, MaterialPageRoute(
-                        builder: (_) => ChatScreen(myName: myUsername, otherName: username),
+                        builder: (_) => ChatScreen(myName: myUsername, otherName: username, otherUid: uid),
                       ));
                     } catch (e) {
                       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
@@ -2278,7 +2278,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   onPressed: username.isEmpty ? null : () async {
                     try {
                       await _saveEmailSearchResult(person);
-                      if (mounted) await _startCall(username, false);
+                      if (mounted) await _startCall(username, false, targetUid: uid);
                     } catch (e) {
                       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(content: Text('Could not start call: $e')),
@@ -2292,7 +2292,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   onPressed: username.isEmpty ? null : () async {
                     try {
                       await _saveEmailSearchResult(person);
-                      if (mounted) await _startCall(username, true);
+                      if (mounted) await _startCall(username, true, targetUid: uid);
                     } catch (e) {
                       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(content: Text('Could not start video call: $e')),
@@ -2555,12 +2555,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return uid;
   }
 
-  Future<void> _startCall(String other, bool isVideo) async {
+  Future<void> _startCall(String other, bool isVideo, {String? targetUid}) async {
     final callId = '${myName}_to_${other}_${DateTime.now().millisecondsSinceEpoch}';
     try {
       final me = FirebaseAuth.instance.currentUser;
       if (me == null) throw StateError('Please sign in again.');
-      final otherUid = await _resolveSavedContactUid(other);
+      final otherUid = targetUid?.trim().isNotEmpty == true
+          ? targetUid!.trim()
+          : await _resolveSavedContactUid(other);
+      if (otherUid == me.uid) throw StateError('You cannot call your own account.');
       await FirebaseFirestore.instance.collection('calls').doc(callId).set({
         'caller': myName, 'callee': other, 'participants': [myName, other],
         'callerUid': me.uid, 'calleeUid': otherUid, 'participantUids': [me.uid, otherUid],
@@ -2629,8 +2632,8 @@ class IncomingCallDialog extends StatelessWidget {
 
 // ===== CHAT =====
 class ChatScreen extends StatefulWidget {
-  final String myName; final String otherName;
-  const ChatScreen({super.key, required this.myName, required this.otherName});
+  final String myName; final String otherName; final String? otherUid;
+  const ChatScreen({super.key, required this.myName, required this.otherName, this.otherUid});
   @override
   State<ChatScreen> createState() => _ChatScreenState();
 }
@@ -2841,8 +2844,12 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<String> _resolveOtherUid() async {
     final me = FirebaseAuth.instance.currentUser;
     if (me == null) throw StateError('Please sign in again.');
-    // Read only this user's saved contacts. Querying publicProfiles by
-    // username is denied by the privacy rules and broke both chat and calls.
+    final directUid = widget.otherUid?.trim() ?? '';
+    if (directUid.isNotEmpty) {
+      if (directUid == me.uid) throw StateError('You cannot chat with your own account.');
+      return directUid;
+    }
+    // For phonebook contacts, resolve through this user's saved contacts.
     final saved = await FirebaseFirestore.instance
         .collection('savedContacts').doc(me.uid).collection('contacts')
         .where('username', isEqualTo: widget.otherName.trim().toLowerCase())
@@ -2862,7 +2869,8 @@ class _ChatScreenState extends State<ChatScreen> {
     try {
       final me = FirebaseAuth.instance.currentUser;
       if (me == null) throw StateError('Please sign in again.');
-      final otherUid = await _resolveOtherUid();
+      final otherUid = await _otherUidFuture;
+      if (otherUid == me.uid) throw StateError('You cannot call your own account.');
       await FirebaseFirestore.instance.collection('calls').doc(callId).set({
         'caller': widget.myName,
         'callee': widget.otherName,
