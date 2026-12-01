@@ -58,7 +58,17 @@ service cloud.firestore {
     }
 
     match /publicProfiles/{uid} {
-      allow read: if verifiedAccount();
+      // A profile is readable only by its owner or by a verified user who
+      // has this exact phone number saved in their own address book.
+      allow read: if (signedIn() && uid == request.auth.uid)
+        || (
+          verifiedAccount()
+          && resource.data.get('discoverableByPhone', false) == true
+          && resource.data.get('phoneSearch', '') is string
+          && resource.data.get('phoneSearch', '') != ''
+          && exists(/databases/$(database)/documents/savedContacts/$(request.auth.uid)/contacts/$(resource.data.phoneSearch))
+          && get(/databases/$(database)/documents/savedContacts/$(request.auth.uid)/contacts/$(resource.data.phoneSearch)).data.phoneSearch == resource.data.phoneSearch
+        );
       allow create, update: if verifiedAccount()
         && uid == request.auth.uid
         && request.resource.data.uid == request.auth.uid
