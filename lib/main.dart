@@ -1234,13 +1234,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _showAccount() async {
-    final user = FirebaseAuth.instance.currentUser;
-    await showDialog<void>(context: context, builder: (c) => AlertDialog(
-      backgroundColor: const Color(0xFF242424),
-      title: const Text('Account', style: TextStyle(color: Colors.white)),
-      content: Text('Signed in as ${user?.email ?? user?.phoneNumber ?? widget.myName}',
-        style: const TextStyle(color: Colors.white70)),
-      actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('CLOSE'))],
+    await Navigator.push(context, MaterialPageRoute(
+      builder: (_) => AccountSettingsScreen(myName: widget.myName),
     ));
   }
 
@@ -1354,6 +1349,95 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ],
         )),
       ])),
+    );
+  }
+}
+
+class AccountSettingsScreen extends StatelessWidget {
+  final String myName;
+  const AccountSettingsScreen({super.key, required this.myName});
+
+  void _message(BuildContext context, String title, String message) {
+    showDialog<void>(context: context, builder: (c) => AlertDialog(
+      backgroundColor: const Color(0xFF242424),
+      title: Text(title, style: const TextStyle(color: Colors.white)),
+      content: Text(message, style: const TextStyle(color: Colors.white70)),
+      actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('CLOSE'))],
+    ));
+  }
+
+  Widget _row(BuildContext context, String title, {VoidCallback? onTap, bool danger = false}) {
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+      title: Text(title, style: TextStyle(color: danger ? const Color(0xFFFF5267) : Colors.white, fontSize: 17, fontWeight: FontWeight.w500)),
+      trailing: danger ? null : const Icon(Icons.chevron_right, color: Colors.white60, size: 25),
+      onTap: onTap,
+    );
+  }
+
+  Widget _group(List<Widget> children) => Container(
+    decoration: BoxDecoration(color: const Color(0xFF242424), borderRadius: BorderRadius.circular(28)),
+    child: Column(mainAxisSize: MainAxisSize.min, children: children),
+  );
+
+  Widget _divider() => const Divider(height: 1, indent: 20, endIndent: 18, color: Color(0xFF414141));
+
+  @override
+  Widget build(BuildContext context) {
+    final user = FirebaseAuth.instance.currentUser;
+    final email = user?.email ?? 'No email address added';
+    final phone = user?.phoneNumber ?? 'No phone number linked';
+    return Scaffold(
+      backgroundColor: const Color(0xFF111111),
+      body: SafeArea(child: ListView(
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
+        children: [
+          Row(children: [
+            IconButton(
+              tooltip: 'Back', onPressed: () => Navigator.pop(context),
+              icon: const Icon(Icons.arrow_back_ios_new, color: Colors.white, size: 25),
+              style: IconButton.styleFrom(backgroundColor: const Color(0xFF303030), shape: const CircleBorder(), padding: const EdgeInsets.all(14)),
+            ),
+            const Expanded(child: Center(child: Text('Account', style: TextStyle(color: Colors.white, fontSize: 23, fontWeight: FontWeight.bold)))),
+            IconButton(
+              tooltip: 'More options', onPressed: () => _message(context, 'Account options', 'More account options will be available in a future update.'),
+              icon: const Icon(Icons.more_horiz, color: Colors.white, size: 27),
+              style: IconButton.styleFrom(backgroundColor: const Color(0xFF303030), shape: const CircleBorder(), padding: const EdgeInsets.all(14)),
+            ),
+          ]),
+          const SizedBox(height: 58),
+          _group([_row(context, 'Switch account', onTap: () => _message(context, 'Switch account', 'To use another account, log out first and sign in with the other account.'))]),
+          const SizedBox(height: 34),
+          const Padding(padding: EdgeInsets.only(left: 20, bottom: 16),
+            child: Text('Login and security', style: TextStyle(color: Colors.white60, fontSize: 17, fontWeight: FontWeight.bold))),
+          _group([
+            _row(context, 'Passkeys', onTap: () => _message(context, 'Passkeys', 'Passkey sign-in is not configured in Hamza Jani yet.')),
+            _divider(),
+            _row(context, 'Password', onTap: () => _message(context, 'Password', 'Hamza Jani uses your current sign-in provider. Password management is not available in this screen yet.')),
+            _divider(),
+            _row(context, 'Email address', onTap: () => _message(context, 'Email address', '$email\n\nVerification: ${user?.emailVerified == true ? 'Verified' : 'Not verified'}')),
+            _divider(),
+            _row(context, 'Two-step verification', onTap: () => _message(context, 'Two-step verification', 'Two-step verification is not implemented yet.')),
+            _divider(),
+            _row(context, 'Security notifications', onTap: () => _message(context, 'Security notifications', 'Security notification preferences are not implemented yet.')),
+          ]),
+          const SizedBox(height: 34),
+          const Padding(padding: EdgeInsets.only(left: 20, bottom: 16),
+            child: Text('Your account', style: TextStyle(color: Colors.white60, fontSize: 17, fontWeight: FontWeight.bold))),
+          _group([
+            _row(context, 'Username', onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ProfileScreen(myName: myName)))),
+            _divider(),
+            _row(context, 'Change phone number', onTap: () => _message(context, 'Change phone number', 'Current linked phone: $phone\n\nPhone number changing is not implemented yet.')),
+            _divider(),
+            _row(context, 'Ad preferences for Status & Channels', onTap: () => _message(context, 'Ad preferences', 'Ad preferences are not available yet.')),
+            _divider(),
+            _row(context, 'Log out', danger: true, onTap: () async {
+              try { await FirebaseAuth.instance.signOut(); }
+              catch (e) { if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not log out: $e'))); }
+            }),
+          ]),
+        ],
+      )),
     );
   }
 }
