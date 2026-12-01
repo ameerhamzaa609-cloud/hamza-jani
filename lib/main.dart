@@ -579,7 +579,7 @@ class _LoginScreenState extends State<LoginScreen> {
       setState(() => _message = 'Username must be 3–20 characters: lowercase letters, numbers or _.');
       return;
     }
-    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+.hasMatch(email)) {
+    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
       setState(() => _message = 'Enter a valid email address.');
       return;
     }
@@ -2778,7 +2778,7 @@ class _ProfileScreenState extends State<ProfileScreen>{
   }, SetOptions(merge: true));
   final user = FirebaseAuth.instance.currentUser;
   if (user == null) throw StateError('Please sign in again.');
-  final isPhoneUsername = widget.myName.startsWith('+') && RegExp(r'^\+[1-9][0-9]{7,14}.hasMatch(widget.myName) && widget.myName.length <= 16;
+  final isPhoneUsername = widget.myName.startsWith('+') && RegExp(r'^\+[1-9][0-9]{7,14}$').hasMatch(widget.myName) && widget.myName.length <= 16;
   final publicUsername = isPhoneUsername && !_discoverable ? 'user_' + user.uid.substring(0, 8) : widget.myName;
   await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid).set({
    'uid': user.uid,
