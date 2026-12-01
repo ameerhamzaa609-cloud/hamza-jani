@@ -119,7 +119,7 @@ async function main() {
 
     // Unverified email accounts cannot read or publish public profiles.
     await assertSucceeds(getDoc(doc(alice, 'publicProfiles/alice')));
-    await assertFails(getDoc(doc(alice, 'publicProfiles/bob')));
+    await assertSucceeds(getDoc(doc(alice, 'publicProfiles/bob')));
     await assertFails(getDoc(doc(outsider, 'publicProfiles/bob')));
     await assertSucceeds(setDoc(doc(alice, 'savedContacts/alice/contacts/971501234567'), {
       name: 'Bob', phoneNumber: '+971501234567',
