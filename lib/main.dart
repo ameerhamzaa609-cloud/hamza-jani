@@ -1268,24 +1268,18 @@ class SettingsScreen extends StatelessWidget {
           ListTile(
             leading: const Icon(Icons.logout, color: Colors.red), title: const Text('Log out'),
             onTap: () async {
-              // Sign-out must not depend on a Firestore presence update succeeding.
+              // Do not wait for a Firestore network write before signing out.
+              // AuthGate listens to userChanges() and returns to LoginScreen.
               try {
-                await userRef.set({'online': false}, SetOptions(merge: true));
+                await FirebaseAuth.instance.signOut();
               } catch (e) {
-                debugPrint('Could not update online status during logout: $e');
-              } finally {
-                try {
-                  await FirebaseAuth.instance.signOut();
-                } catch (e) {
-                  debugPrint('Firebase sign-out failed: $e');
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('Could not log out: $e')),
-                    );
-                  }
+                debugPrint('Firebase sign-out failed: $e');
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Could not log out: $e')),
+                  );
                 }
               }
-              if (context.mounted) Navigator.pop(context);
             },
           ),
           const ListTile(title: Text('Hamza Jani', style: TextStyle(color: Colors.grey)), subtitle: Text('Messaging and calling')),
@@ -1376,6 +1370,8 @@ class _HomeScreenState extends State<HomeScreen> {
   List<Map<String, dynamic>> _matchedContacts = [];
   List<Map<String, dynamic>> _savedPhoneContacts = [];
   Map<String, String> _contactNamesByUid = {};
+  Future<List<Map<String, dynamic>>>? _emailSearchFuture;
+  String? _emailSearchValue;
 
   String get myName {
     final user = FirebaseAuth.instance.currentUser;
@@ -1667,7 +1663,13 @@ class _HomeScreenState extends State<HomeScreen> {
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
               child: SizedBox(height: 46, child: TextField(
                 controller: _searchCtrl,
-                onChanged: (v) => setState(() => _search = v.trim().toLowerCase()),
+                onChanged: (v) => setState(() {
+                  _search = v.trim().toLowerCase();
+                  if (!_search.contains('@')) {
+                    _emailSearchFuture = null;
+                    _emailSearchValue = null;
+                  }
+                }),
                 style: const TextStyle(color: Colors.white),
                 decoration: InputDecoration(
                   hintText: isChats ? 'Search chats' : 'Search by email or saved contact',
@@ -2020,10 +2022,26 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _publicProfileSearchList() {
+    final query = _search.trim().toLowerCase();
+    // Reuse one request for the current address. Recreating the Future during
+    // unrelated widget rebuilds can restart the lookup and keep the spinner up.
+    if (_emailSearchFuture == null || _emailSearchValue != query) {
+      _emailSearchValue = query;
+      _emailSearchFuture = _searchPublicProfiles();
+    }
     return FutureBuilder<List<Map<String, dynamic>>>(
-      future: _searchPublicProfiles(),
+      future: _emailSearchFuture,
       builder: (context, snapshot) {
-        if (snapshot.hasError) return Center(child: Text('Search failed: ${snapshot.error}'));
+        if (snapshot.hasError) {
+          final error = snapshot.error;
+          final message = error is FirebaseFunctionsException
+              ? (error.message ?? 'Email search is temporarily unavailable.')
+              : 'Email search failed. Please try again.';
+          return Center(child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text(message, textAlign: TextAlign.center),
+          ));
+        }
         if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
         final people = snapshot.data!;
         if (people.isEmpty) return const Center(child: Text('No Hamza Jani users found.'));
