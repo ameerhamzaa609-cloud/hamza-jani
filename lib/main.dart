@@ -748,6 +748,41 @@ class SettingsScreen extends StatelessWidget {
           const Divider(),
           const ListTile(title: Text('CHATS', style: TextStyle(color: Color(0xFFD4AF37), fontWeight: FontWeight.bold))),
           const ListTile(leading: Icon(Icons.chat_outlined), title: Text('Chats'), subtitle: Text('Your conversations and message settings')),
+          ListTile(
+            leading: const Icon(Icons.translate, color: Color(0xFFD4AF37)),
+            title: const Text('Message translation'),
+            subtitle: const Text('Choose the language messages should be translated into'),
+            onTap: () async {
+              final current = await userRef.get();
+              final initial = (current.data()?['preferredLanguage'] ?? 'English').toString();
+              final controller = TextEditingController(text: initial);
+              final chosen = await showDialog<String>(
+                context: context,
+                builder: (dialogContext) => AlertDialog(
+                  backgroundColor: const Color(0xFF171717),
+                  title: const Text('Preferred language'),
+                  content: TextField(controller: controller, autofocus: true,
+                    decoration: const InputDecoration(labelText: 'Language name', hintText: 'e.g. Arabic, English, Hindi')),
+                  actions: [
+                    TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('CANCEL')),
+                    ElevatedButton(onPressed: () => Navigator.pop(dialogContext, controller.text.trim()), child: const Text('SAVE')),
+                  ],
+                ),
+              );
+              controller.dispose();
+              if (chosen == null || chosen.trim().isEmpty) return;
+              try {
+                await userRef.set({'preferredLanguage': chosen.trim()}, SetOptions(merge: true));
+                if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('Translation language set to ' + chosen.trim())),
+                );
+              } catch (e) {
+                if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('Could not save language: $e')),
+                );
+              }
+            },
+          ),
           const Divider(),
           const ListTile(title: Text('NOTIFICATIONS'), leading: Icon(Icons.notifications_outlined), subtitle: Text('Call and message alerts')),
           const Divider(),
@@ -1012,6 +1047,7 @@ class _HomeScreenState extends State<HomeScreen> {
         backgroundColor: const Color(0xFF101010),
         foregroundColor: Colors.white,
         actions: [
+          IconButton(icon: const Icon(Icons.auto_awesome, color: Color(0xFFD4AF37)), tooltip: 'Hamza AI', onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const HamzaAIChatScreen()))),
           IconButton(icon: const Icon(Icons.settings), tooltip: 'Settings', onPressed: _openSettings),
           IconButton(icon: const Icon(Icons.logout), tooltip: 'Log out', onPressed: () async {
             await FirebaseFirestore.instance.collection('users').doc(myName).set({'online': false}, SetOptions(merge: true));
@@ -1907,6 +1943,47 @@ class _ChatScreenState extends State<ChatScreen> {
     });
   }
 
+  Future<void> _translateMessage(QueryDocumentSnapshot message) async {
+    final data = message.data() as Map<String, dynamic>;
+    final original = (data['text'] ?? '').toString().trim();
+    if (original.isEmpty) return;
+    try {
+      final settings = await FirebaseFirestore.instance.collection('users').doc(widget.myName).get();
+      final language = (settings.data()?['preferredLanguage'] ?? 'English').toString();
+      final callable = FirebaseFunctions.instance.httpsCallable('translateMessage');
+      final result = await callable.call({'text': original, 'targetLanguage': language});
+      final response = result.data;
+      final translated = response is Map ? (response['translation'] ?? '').toString() : '';
+      if (translated.trim().isEmpty) throw StateError('No translation was returned.');
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          backgroundColor: const Color(0xFF171717),
+          title: Text('Translation • $language', style: const TextStyle(color: Color(0xFFD4AF37))),
+          content: SingleChildScrollView(child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('Original', style: TextStyle(color: Colors.white54, fontSize: 12)),
+              const SizedBox(height: 4),
+              SelectableText(original),
+              const Divider(height: 24),
+              const Text('Translated message', style: TextStyle(color: Color(0xFFD4AF37), fontSize: 12)),
+              const SizedBox(height: 4),
+              SelectableText(translated, style: const TextStyle(fontSize: 16)),
+            ],
+          )),
+          actions: [TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('CLOSE'))],
+        ),
+      );
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Translation is not ready: $e')),
+      );
+    }
+  }
+
   Future<void> _forwardMessage(QueryDocumentSnapshot message) async {
     final controller = TextEditingController();
     final target = await showDialog<String>(
@@ -2157,12 +2234,14 @@ class _ChatScreenState extends State<ChatScreen> {
                                   onSelected: (action) {
                                     if (action == 'reply') _setReply(m);
                                     if (action == 'forward') _forwardMessage(m);
+                                    if (action == 'translate') _translateMessage(m);
                                     if (action == 'edit') _editMessage(m);
                                     if (action == 'delete') _deleteMessage(m);
                                   },
                                   itemBuilder: (_) => [
                                     const PopupMenuItem(value: 'reply', child: Text('Reply')),
                                     const PopupMenuItem(value: 'forward', child: Text('Forward')),
+                                    if (type == 'text') const PopupMenuItem(value: 'translate', child: Text('Translate')),
                                     if (mine && type == 'text') const PopupMenuItem(value: 'edit', child: Text('Edit')),
                                     if (mine) const PopupMenuItem(value: 'delete', child: Text('Delete')),
                                   ],
@@ -2203,6 +2282,129 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
         ],
       ),
+    );
+  }
+}
+
+// ===== HAMZA AI ASSISTANT =====
+class HamzaAIChatScreen extends StatefulWidget {
+  const HamzaAIChatScreen({super.key});
+  @override State<HamzaAIChatScreen> createState() => _HamzaAIChatScreenState();
+}
+class _HamzaAIChatScreenState extends State<HamzaAIChatScreen> {
+  final _controller = TextEditingController();
+  final _scrollController = ScrollController();
+  final List<Map<String, String>> _messages = [];
+  bool _sending = false;
+
+  @override
+  void dispose() { _controller.dispose(); _scrollController.dispose(); super.dispose(); }
+
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scrollController.hasClients) {
+        _scrollController.animateTo(_scrollController.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 220), curve: Curves.easeOut);
+      }
+    });
+  }
+
+  Future<void> _sendMessage() async {
+    final prompt = _controller.text.trim();
+    if (prompt.isEmpty || _sending) return;
+    final previous = _messages.length > 10
+        ? _messages.sublist(_messages.length - 10)
+        : List<Map<String, String>>.from(_messages);
+    final history = previous.map((item) => {
+      'role': item['role'] == 'assistant' ? 'model' : 'user',
+      'text': item['text'] ?? '',
+    }).toList();
+    _controller.clear();
+    setState(() { _messages.add({'role': 'user', 'text': prompt}); _sending = true; });
+    _scrollToBottom();
+    try {
+      final callable = FirebaseFunctions.instance.httpsCallable('askHamzaAI');
+      final result = await callable.call({'message': prompt, 'history': history});
+      final data = result.data;
+      final reply = data is Map ? (data['reply'] ?? '').toString() : '';
+      if (reply.trim().isEmpty) throw StateError('Hamza AI returned an empty answer.');
+      if (!mounted) return;
+      setState(() => _messages.add({'role': 'assistant', 'text': reply}));
+    } catch (e) {
+      if (mounted) setState(() => _messages.add({
+        'role': 'assistant',
+        'text': 'Hamza AI is not ready yet. The app administrator may need to configure its secure AI service. Details: $e',
+      }));
+    } finally {
+      if (mounted) { setState(() => _sending = false); _scrollToBottom(); }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFF000000),
+      appBar: AppBar(title: const Text('Hamza AI', style: TextStyle(color: Color(0xFFD4AF37))), backgroundColor: const Color(0xFF101010)),
+      body: Column(children: [
+        Expanded(
+          child: _messages.isEmpty
+            ? const Center(child: Padding(
+                padding: EdgeInsets.all(28),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(Icons.auto_awesome, color: Color(0xFFD4AF37), size: 54),
+                  SizedBox(height: 14),
+                  Text('Hello! I’m Hamza AI.', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+                  SizedBox(height: 8),
+                  Text('Ask a question to get started.', style: TextStyle(color: Colors.white60)),
+                ]),
+              ))
+            : ListView.builder(
+                controller: _scrollController, padding: const EdgeInsets.all(14),
+                itemCount: _messages.length + (_sending ? 1 : 0),
+                itemBuilder: (context, index) {
+                  if (_sending && index == _messages.length) {
+                    return const Align(alignment: Alignment.centerLeft, child: Padding(
+                      padding: EdgeInsets.all(12), child: Text('Hamza AI is thinking…', style: TextStyle(color: Color(0xFFD4AF37))),
+                    ));
+                  }
+                  final item = _messages[index];
+                  final mine = item['role'] == 'user';
+                  return Align(
+                    alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+                    child: Container(
+                      constraints: const BoxConstraints(maxWidth: 320),
+                      margin: const EdgeInsets.symmetric(vertical: 5),
+                      padding: const EdgeInsets.all(13),
+                      decoration: BoxDecoration(
+                        color: mine ? const Color(0xFF332A16) : const Color(0xFF202020),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: mine ? const Color(0xFF8A6D1D) : const Color(0xFF333333)),
+                      ),
+                      child: SelectableText(item['text'] ?? ''),
+                    ),
+                  );
+                },
+              ),
+        ),
+        SafeArea(child: Padding(
+          padding: const EdgeInsets.fromLTRB(10, 6, 10, 10),
+          child: Row(children: [
+            Expanded(child: TextField(
+              controller: _controller, minLines: 1, maxLines: 4,
+              textInputAction: TextInputAction.send, onSubmitted: (_) => _sendMessage(),
+              decoration: InputDecoration(
+                hintText: 'Ask Hamza AI…', filled: true, fillColor: const Color(0xFF171717),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(24)),
+              ),
+            )),
+            const SizedBox(width: 8),
+            CircleAvatar(backgroundColor: const Color(0xFFD4AF37), child: IconButton(
+              onPressed: _sending ? null : _sendMessage,
+              icon: const Icon(Icons.send, color: Colors.black),
+            )),
+          ]),
+        )),
+      ]),
     );
   }
 }
