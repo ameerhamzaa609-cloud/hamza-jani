@@ -1870,15 +1870,19 @@ class _HomeScreenState extends State<HomeScreen> {
       if (!user.emailVerified) {
         throw StateError('Verify your email before adding contacts.');
       }
-      final directorySnapshot = await FirebaseFirestore.instance
-          .collection('emailDirectory').doc(email).get();
-      if (!directorySnapshot.exists) {
-        throw StateError('No verified Hamza Jani account was found. Ask them to open the updated app once.');
+      await user.getIdToken(true);
+      final lookup = FirebaseFunctions.instanceFor(region: 'us-central1')
+          .httpsCallable('findUserByEmail');
+      final lookupResponse = await lookup.call<Map<String, dynamic>>({'email': email});
+      final rawProfile = lookupResponse.data['profile'];
+      if (rawProfile is! Map) {
+        throw StateError('No verified Hamza Jani account was found for this email.');
       }
-      final profile = directorySnapshot.data() ?? {};
+      final profile = Map<String, dynamic>.from(rawProfile);
       final otherUid = (profile['uid'] ?? '').toString();
-      if (otherUid.isEmpty || otherUid == user.uid) {
-        throw StateError('This email does not belong to another Hamza Jani user.');
+      final username = (profile['username'] ?? '').toString().trim().toLowerCase();
+      if (otherUid.isEmpty || otherUid == user.uid || username.isEmpty) {
+        throw StateError('This email does not belong to another complete Hamza Jani account.');
       }
 
       await FirebaseFirestore.instance
@@ -1887,7 +1891,7 @@ class _HomeScreenState extends State<HomeScreen> {
         'contactType': 'email',
         'email': email,
         'uid': otherUid,
-        'username': (profile['username'] ?? '').toString().trim().toLowerCase(),
+        'username': username,
         'name': (profile['displayName'] ?? profile['username'] ?? email).toString(),
         'createdAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
