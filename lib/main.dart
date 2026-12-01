@@ -1677,7 +1677,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       appBar: null,
       body: SafeArea(
         child: Column(children: [
-          Padding(
+          if (_tab != 4) Padding(
             padding: const EdgeInsets.fromLTRB(18, 8, 18, 12),
             child: SizedBox(height: 54, child: Row(children: [
               if (isChats || _tab == 4)
