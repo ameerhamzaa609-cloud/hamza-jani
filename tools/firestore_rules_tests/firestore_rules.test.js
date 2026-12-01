@@ -29,6 +29,16 @@ async function main() {
         participants: ['alice', 'bob'],
         participantUids: ['alice', 'bob'],
       });
+      await setDoc(doc(db, 'chats/alice-legacy'), {
+        participants: ['alice', 'bob'],
+        lastMessage: 'old message',
+      });
+      await setDoc(doc(db, 'publicProfiles/alice'), {
+        uid: 'alice', username: 'alice', discoverableByPhone: false,
+      });
+      await setDoc(doc(db, 'publicProfiles/bob'), {
+        uid: 'bob', username: 'bob', discoverableByPhone: false,
+      });
       await setDoc(doc(db, 'calls/call-1'), {
         caller: 'alice',
         callee: 'bob',
@@ -100,6 +110,12 @@ async function main() {
     await assertFails(getDoc(doc(outsider, 'chats/alice-bob')));
     await assertFails(updateDoc(doc(alice, 'chats/alice-bob'), {
       participantUids: ['alice', 'outsider'],
+    }));
+    await assertSucceeds(updateDoc(doc(alice, 'chats/alice-legacy'), {
+      participantUids: ['alice', 'bob'],
+    }));
+    await assertFails(updateDoc(doc(outsider, 'chats/alice-legacy'), {
+      participantUids: ['outsider', 'bob'],
     }));
     await assertSucceeds(setDoc(doc(alice, 'chats/alice-bob/messages/message-1'), {
       senderUid: 'alice',
