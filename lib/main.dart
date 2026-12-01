@@ -3024,8 +3024,85 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Future<void> _sendPhoneOtp() async {
     if (_phoneBusy) return;
-    final number = _phoneController.text.trim().replaceAll(RegExp(r'[\\s()-]'), '');
-    if (!RegExp(r'^\\+[1-9][0-9]{7,14}    if (_saving) return;
+    final number = _phoneController.text.trim().replaceAll(RegExp(r'[\s()-]'), '');
+    if (!RegExp(r'^\+[1-9][0-9]{7,14}$').hasMatch(number)) {
+      setState(() => _phoneMessage = 'Enter the full number with country code, for example +971501234567.');
+      return;
+    }
+    final user = _user;
+    if (user == null) {
+      setState(() => _phoneMessage = 'Please sign in again.');
+      return;
+    }
+    setState(() { _phoneBusy = true; _phoneMessage = 'Sending verification code…'; });
+    try {
+      await FirebaseAuth.instance.verifyPhoneNumber(
+        phoneNumber: number,
+        timeout: const Duration(seconds: 60),
+        verificationCompleted: (credential) async {
+          try {
+            final linked = await user.linkWithCredential(credential);
+            await _storeLinkedPhone(linked.user!, number);
+            if (mounted) setState(() { _phoneBusy = false; _phoneMessage = 'Phone number linked and verified.'; });
+          } catch (e) {
+            if (mounted) setState(() { _phoneBusy = false; _phoneMessage = 'Could not link phone: $e'; });
+          }
+        },
+        verificationFailed: (error) {
+          if (mounted) setState(() { _phoneBusy = false; _phoneMessage = 'Phone verification failed: \${error.message ?? error.code}'; });
+        },
+        codeSent: (id, _) {
+          if (mounted) setState(() { _verificationId = id; _phoneBusy = false; _phoneMessage = 'Code sent. Enter the 6-digit code.'; });
+        },
+        codeAutoRetrievalTimeout: (id) { _verificationId = id; if (mounted) setState(() => _phoneBusy = false); },
+      );
+    } catch (e) {
+      if (mounted) setState(() { _phoneBusy = false; _phoneMessage = 'Could not send code: $e'; });
+    }
+  }
+
+  Future<void> _verifyAndLinkPhone() async {
+    final id = _verificationId;
+    final code = _otpController.text.trim();
+    final number = _phoneController.text.trim().replaceAll(RegExp(r'[\s()-]'), '');
+    if (id == null || code.length != 6) {
+      setState(() => _phoneMessage = 'Enter the 6-digit verification code.');
+      return;
+    }
+    final user = _user;
+    if (user == null) return;
+    setState(() => _phoneBusy = true);
+    try {
+      final credential = PhoneAuthProvider.credential(verificationId: id, smsCode: code);
+      final linked = await user.linkWithCredential(credential);
+      await _storeLinkedPhone(linked.user!, number);
+      if (mounted) setState(() { _verificationId = null; _otpController.clear(); _phoneBusy = false; _phoneMessage = 'Phone number linked and verified.'; });
+    } on FirebaseAuthException catch (e) {
+      if (mounted) setState(() { _phoneBusy = false; _phoneMessage = e.code == 'credential-already-in-use' ? 'This phone number is already linked to another account.' : (e.message ?? 'Phone verification failed.'); });
+    } catch (e) {
+      if (mounted) setState(() { _phoneBusy = false; _phoneMessage = 'Could not link phone: $e'; });
+    }
+  }
+
+  Future<void> _storeLinkedPhone(User user, String number) async {
+    _phone = number;
+    await FirebaseFirestore.instance.collection('privateUsers').doc(user.uid)
+        .set({'phoneNumber': number}, SetOptions(merge: true));
+    final digits = number.replaceAll(RegExp(r'[^0-9]'), '');
+    if (_discoverable) {
+      await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid)
+          .set({'phoneNumber': number, 'phoneSearch': digits, 'discoverableByPhone': true}, SetOptions(merge: true));
+      await _userRef.set({'phoneNumber': number, 'phoneSearch': digits, 'discoverableByPhone': true}, SetOptions(merge: true));
+    } else {
+      await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid)
+          .set({'phoneNumber': FieldValue.delete(), 'phoneSearch': FieldValue.delete(), 'discoverableByPhone': false}, SetOptions(merge: true));
+      await _userRef.set({'phoneNumber': FieldValue.delete(), 'phoneSearch': FieldValue.delete(), 'discoverableByPhone': false}, SetOptions(merge: true));
+    }
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
     final name = _name.text.trim();
     final user = _user;
     if (name.isEmpty || user == null) return;
@@ -3033,9 +3110,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
     try {
       final phoneDigits = _phone?.replaceAll(RegExp(r'[^0-9]'), '');
       final isPhoneUsername = widget.myName.startsWith('+') &&
-          RegExp(r'^\\+[1-9][0-9]{7,14}$').hasMatch(widget.myName);
+          RegExp(r'^\+[1-9][0-9]{7,14}$').hasMatch(widget.myName);
       final publicUsername = isPhoneUsername && !_discoverable
-          ? 'user_${user.uid.substring(0, 8)}'
+          ? 'user_\${user.uid.substring(0, 8)}'
           : widget.myName;
       await _userRef.set({
         'uid': user.uid,
@@ -3044,9 +3121,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
         'displayNameLower': name.toLowerCase(),
         'photoUrl': _photo,
         'discoverableByPhone': _discoverable,
-        if (_phone != null) 'phoneNumber': _phone,
+        if (_discoverable && _phone != null) 'phoneNumber': _phone,
         if (_discoverable && phoneDigits != null && phoneDigits.isNotEmpty)
           'phoneSearch': phoneDigits,
+        if (!_discoverable) 'phoneNumber': FieldValue.delete(),
         if (!_discoverable) 'phoneSearch': FieldValue.delete(),
       }, SetOptions(merge: true));
       await FirebaseFirestore.instance.collection('privateUsers').doc(user.uid)
