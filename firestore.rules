@@ -42,7 +42,7 @@ service cloud.firestore {
         && uid == request.auth.uid
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.keys().hasOnly([
-          'uid', 'username', 'displayName', 'photoUrl', 'online',
+          'uid', 'username', 'displayName', 'displayNameLower', 'photoUrl', 'online',
           'discoverableByPhone', 'phoneNumber', 'phoneSearch'
         ])
         && (
