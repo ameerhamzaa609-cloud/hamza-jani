@@ -530,6 +530,7 @@ Future<void> _publishVerifiedEmailProfile(User user) async {
       'username': (profile['username'] ?? '').toString(),
       'displayName': (profile['displayName'] ?? profile['username'] ?? '').toString(),
       'photoUrl': (profile['photoUrl'] ?? '').toString(),
+      'online': profile['online'] == true,
       'updatedAt': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
     return;
@@ -571,6 +572,7 @@ Future<void> _publishVerifiedEmailProfile(User user) async {
       'username': username,
       'displayName': displayName,
       'photoUrl': '',
+      'online': true,
       'updatedAt': FieldValue.serverTimestamp(),
     });
     transaction.set(privateRef, {
@@ -1437,6 +1439,7 @@ class _HomeScreenState extends State<HomeScreen> {
         'username': (profile['username'] ?? '').toString(),
         'displayName': (profile['displayName'] ?? profile['username'] ?? '').toString(),
         'photoUrl': (profile['photoUrl'] ?? '').toString(),
+        'online': profile['online'] == true,
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
     } catch (e) {
