@@ -1210,109 +1210,150 @@ class _CommunityChatScreenState extends State<CommunityChatScreen> {
 }
 
 // ===== SETTINGS =====
-class SettingsScreen extends StatelessWidget {
+class SettingsScreen extends StatefulWidget {
   final String myName;
   const SettingsScreen({super.key, required this.myName});
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  final TextEditingController _searchController = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _notReady(String feature) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('$feature settings are not available yet.')),
+    );
+  }
+
+  Future<void> _showAccount() async {
+    final user = FirebaseAuth.instance.currentUser;
+    await showDialog<void>(context: context, builder: (c) => AlertDialog(
+      backgroundColor: const Color(0xFF242424),
+      title: const Text('Account', style: TextStyle(color: Colors.white)),
+      content: Text('Signed in as ${user?.email ?? user?.phoneNumber ?? widget.myName}',
+        style: const TextStyle(color: Colors.white70)),
+      actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('CLOSE'))],
+    ));
+  }
+
+  Future<void> _invite() async {
+    await Clipboard.setData(ClipboardData(text: 'Join me on Hamza Jani! My username is @${widget.myName}.'));
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Invitation text copied.')),
+    );
+  }
+
+  Widget _tile(IconData icon, String title, {VoidCallback? onTap, String? subtitle, Widget? trailing}) {
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 3),
+      leading: Icon(icon, color: Colors.white, size: 25),
+      title: Text(title, style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w500)),
+      subtitle: subtitle == null ? null : Text(subtitle, style: const TextStyle(color: Colors.white54, height: 1.35)),
+      trailing: trailing ?? const Icon(Icons.chevron_right, color: Colors.white60, size: 25),
+      onTap: onTap,
+    );
+  }
+
+  Widget _group(List<Widget> children) => Container(
+    decoration: BoxDecoration(color: const Color(0xFF242424), borderRadius: BorderRadius.circular(28)),
+    child: Column(mainAxisSize: MainAxisSize.min, children: children),
+  );
+
+  Widget _divider() => const Divider(height: 1, indent: 70, endIndent: 18, color: Color(0xFF414141));
 
   @override
   Widget build(BuildContext context) {
-    final userRef = FirebaseFirestore.instance.collection('users').doc(myName);
+    final userRef = FirebaseFirestore.instance.collection('users').doc(widget.myName);
+    final sections = <Widget>[];
+    final q = _query.trim().toLowerCase();
+    bool show(String text) => q.isEmpty || text.toLowerCase().contains(q);
+
+    final primary = <Widget>[];
+    if (show('Account')) primary.add(_tile(Icons.key_outlined, 'Account', onTap: _showAccount));
+    if (show('Privacy')) primary.add(_tile(Icons.lock_outline, 'Privacy', onTap: () =>
+      Navigator.push(context, MaterialPageRoute(builder: (_) => PrivacySettingsScreen(myName: widget.myName)))));
+    if (show('Chats')) primary.add(_tile(Icons.chat_bubble_outline, 'Chats', onTap: () => _notReady('Chat preferences')));
+    if (show('Appearance')) primary.add(_tile(Icons.palette_outlined, 'Appearance', onTap: () => _notReady('Appearance')));
+    if (show('Notifications')) primary.add(_tile(Icons.notifications_outlined, 'Notifications', onTap: () => _notReady('Notifications')));
+    if (show('Storage and data')) primary.add(_tile(Icons.swap_vert, 'Storage and data', onTap: () => _notReady('Storage and data')));
+    if (show('Parental controls')) primary.add(_tile(Icons.shield_outlined, 'Parental controls', onTap: () => _notReady('Parental controls')));
+    if (primary.isNotEmpty) {
+      sections.add(_group([for (int i=0;i<primary.length;i++) ...[if(i>0)_divider(), primary[i]]]));
+    }
+    final help = <Widget>[];
+    if (show('Help and feedback')) help.add(_tile(Icons.help_outline, 'Help and feedback', onTap: () => showDialog<void>(
+      context: context, builder: (c) => AlertDialog(backgroundColor: const Color(0xFF242424),
+        title: const Text('Help and feedback', style: TextStyle(color: Colors.white)),
+        content: const Text('For help with Hamza Jani, contact the app support team.', style: TextStyle(color: Colors.white70)),
+        actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('CLOSE'))])));
+    if (show('Invite a friend')) help.add(_tile(Icons.favorite_border, 'Invite a friend', onTap: _invite));
+    if (help.isNotEmpty) sections.add(_group([for(int i=0;i<help.length;i++) ...[if(i>0)_divider(),help[i]]]));
+    if (show('Accounts Center')) sections.add(_group([_tile(Icons.all_inclusive, 'Accounts Center',
+      subtitle: 'Manage your Hamza Jani account details.', onTap: _showAccount)]));
+    if (q.isEmpty && sections.isNotEmpty) {
+      sections.add(const SizedBox(height: 24));
+      sections.add(_group([
+        const Padding(padding: EdgeInsets.fromLTRB(20,18,20,8), child: Align(alignment: Alignment.centerLeft,
+          child: Text('Hamza Jani', style: TextStyle(color: Colors.white70, fontSize: 15, fontWeight: FontWeight.w600)))),
+        _tile(Icons.logout, 'Log out', onTap: () async {
+          try { await FirebaseAuth.instance.signOut(); }
+          catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not log out: $e'))); }
+        }, trailing: const SizedBox.shrink()),
+      ]));
+    }
+
     return Scaffold(
-      appBar: AppBar(title: const Text('Settings'), backgroundColor: const Color(0xFFD4AF37), foregroundColor: Colors.white),
-      body: ListView(
-        children: [
-          StreamBuilder<DocumentSnapshot>(
-            stream: userRef.snapshots(),
-            builder: (context, snapshot) {
-              final data = snapshot.data?.data() as Map<String, dynamic>?;
-              final displayName = (data?['displayName'] ?? data?['username'] ?? myName).toString();
-              return ListTile(
-                leading: CircleAvatar(radius: 27, child: Text(displayName.isNotEmpty ? displayName[0].toUpperCase() : '?')),
-                title: Text(displayName, style: const TextStyle(fontWeight: FontWeight.bold)),
-                subtitle: const Text('Profile and personal information'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ProfileScreen(myName: myName))),
-              );
-            },
+      backgroundColor: const Color(0xFF111111),
+      body: SafeArea(child: Column(children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 14),
+          child: SizedBox(height: 58, child: Row(children: [
+            IconButton(
+              tooltip: 'Close settings', onPressed: () => Navigator.pop(context),
+              icon: const Icon(Icons.close, color: Colors.white, size: 30),
+              style: IconButton.styleFrom(backgroundColor: const Color(0xFF303030), shape: const CircleBorder(), padding: const EdgeInsets.all(13)),
+            ),
+            const Expanded(child: Center(child: Text('Settings', style: TextStyle(color: Colors.white, fontSize: 23, fontWeight: FontWeight.bold)))),
+            const SizedBox(width: 52),
+          ])),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 18),
+          child: TextField(
+            controller: _searchController,
+            onChanged: (v) => setState(() => _query = v),
+            style: const TextStyle(color: Colors.white, fontSize: 17),
+            decoration: InputDecoration(
+              hintText: 'Search', hintStyle: const TextStyle(color: Colors.white54, fontSize: 18),
+              prefixIcon: const Icon(Icons.search, color: Colors.white, size: 28),
+              filled: true, fillColor: const Color(0xFF242424),
+              contentPadding: const EdgeInsets.symmetric(vertical: 18),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(32), borderSide: BorderSide.none),
+            ),
           ),
-          const Divider(),
-          const ListTile(title: Text('ACCOUNT', style: TextStyle(color: Color(0xFFD4AF37), fontWeight: FontWeight.bold))),
-          ListTile(
-            leading: const Icon(Icons.person_outline), title: const Text('Account'),
-            subtitle: const Text('Your phone number and account details'),
-            onTap: () => showDialog<void>(context: context, builder: (c) => AlertDialog(
-              title: const Text('Account'), content: Text('Signed in as ${FirebaseAuth.instance.currentUser?.phoneNumber ?? myName}'),
-              actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('OK'))],
-            )),
-          ),
-          ListTile(
-            leading: const Icon(Icons.lock_outline), title: const Text('Privacy'),
-            subtitle: const Text('Control who can find you by phone number'),
-            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => PrivacySettingsScreen(myName: myName))),
-          ),
-          const Divider(),
-          const ListTile(title: Text('CHATS', style: TextStyle(color: Color(0xFFD4AF37), fontWeight: FontWeight.bold))),
-          const ListTile(leading: Icon(Icons.chat_outlined), title: Text('Chats'), subtitle: Text('Your conversations and message settings')),
-          ListTile(
-            leading: const Icon(Icons.translate, color: Color(0xFFD4AF37)),
-            title: const Text('Message translation'),
-            subtitle: const Text('Choose the language messages should be translated into'),
-            onTap: () async {
-              final current = await userRef.get();
-              final initial = (current.data()?['preferredLanguage'] ?? 'English').toString();
-              final controller = TextEditingController(text: initial);
-              final chosen = await showDialog<String>(
-                context: context,
-                builder: (dialogContext) => AlertDialog(
-                  backgroundColor: const Color(0xFF171717),
-                  title: const Text('Preferred language'),
-                  content: TextField(controller: controller, autofocus: true,
-                    decoration: const InputDecoration(labelText: 'Language name', hintText: 'e.g. Arabic, English, Hindi')),
-                  actions: [
-                    TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('CANCEL')),
-                    ElevatedButton(onPressed: () => Navigator.pop(dialogContext, controller.text.trim()), child: const Text('SAVE')),
-                  ],
-                ),
-              );
-              controller.dispose();
-              if (chosen == null || chosen.trim().isEmpty) return;
-              try {
-                await userRef.set({'preferredLanguage': chosen.trim()}, SetOptions(merge: true));
-                if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Translation language set to ' + chosen.trim())),
-                );
-              } catch (e) {
-                if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Could not save language: $e')),
-                );
-              }
-            },
-          ),
-          const Divider(),
-          const ListTile(title: Text('NOTIFICATIONS'), leading: Icon(Icons.notifications_outlined), subtitle: Text('Call and message alerts')),
-          const Divider(),
-          const ListTile(title: Text('STORAGE AND DATA'), leading: Icon(Icons.storage_outlined), subtitle: Text('Media and data usage')),
-          const Divider(),
-          ListTile(
-            leading: const Icon(Icons.logout, color: Colors.red), title: const Text('Log out'),
-            onTap: () async {
-              // Do not wait for a Firestore network write before signing out.
-              // AuthGate listens to userChanges() and returns to LoginScreen.
-              try {
-                await FirebaseAuth.instance.signOut();
-              } catch (e) {
-                debugPrint('Firebase sign-out failed: $e');
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Could not log out: $e')),
-                  );
-                }
-              }
-            },
-          ),
-          const ListTile(title: Text('Hamza Jani', style: TextStyle(color: Colors.grey)), subtitle: Text('Messaging and calling')),
-        ],
-      ),
+        ),
+        Expanded(child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
+          children: [
+            for (int i=0;i<sections.length;i++) ...[
+              if (i>0) const SizedBox(height: 28),
+              sections[i],
+            ],
+            if (sections.isEmpty) const Padding(
+              padding: EdgeInsets.only(top: 50),
+              child: Center(child: Text('No settings found', style: TextStyle(color: Colors.white60))),
+            ),
+          ],
+        )),
+      ])),
     );
   }
 }
