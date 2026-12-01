@@ -41,7 +41,7 @@ service cloud.firestore {
       allow read: if signedIn();
       allow create: if verifiedAccount()
         && request.resource.data.uid == request.auth.uid
-        && username.matches('^[a-z0-9_]+
+        && username.matches('^[a-z0-9_]+$')
         && username.size() >= 3
         && username.size() <= 20
         && !exists(/databases/$(database)/documents/usernameClaims/$(username));
