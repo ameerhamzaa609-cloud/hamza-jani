@@ -2265,6 +2265,24 @@ class _ChatScreenState extends State<ChatScreen> {
     _voiceCompleteSubscription = _voicePlayer.onPlayerComplete.listen((_) {
       if (mounted) setState(() { _playingVoiceId = null; _voicePaused = false; });
     });
+    // Create/upgrade the parent chat before subscribing to its messages.
+    // Firestore rules require participant UIDs on the parent document.
+    unawaited(_ensureChatReady());
+  }
+
+  Future<void> _ensureChatReady() async {
+    try {
+      final me = FirebaseAuth.instance.currentUser;
+      if (me == null) throw StateError('Please sign in again.');
+      final otherUid = await _resolveOtherUid();
+      await FirebaseFirestore.instance.collection('chats').doc(chatId).set({
+        'participants': [widget.myName, widget.otherName],
+        'participantUids': [me.uid, otherUid],
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+    } catch (e) {
+      debugPrint('Chat setup failed for $chatId: $e');
+    }
   }
 
   @override
@@ -2408,22 +2426,16 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<String> _resolveOtherUid() async {
     final me = FirebaseAuth.instance.currentUser;
     if (me == null) throw StateError('Please sign in again.');
-    // Existing chats already contain the trusted participant UIDs. Use them
-    // so a contact who hides their phone number can still receive a call.
-    final chat = await FirebaseFirestore.instance.collection('chats').doc(chatId).get();
-    final participantUids = (chat.data()?['participantUids'] as List?)
-        ?.map((value) => value.toString()).toList() ?? <String>[];
-    final existingOtherUid = participantUids.firstWhere(
-      (value) => value != me.uid,
-      orElse: () => '',
-    );
-    if (existingOtherUid.isNotEmpty) return existingOtherUid;
+    // Resolve the other account from its verified public profile first.
+    // Reading a missing/legacy chat document can itself be denied by rules.
     final matches = await FirebaseFirestore.instance.collection('publicProfiles')
         .where('username', isEqualTo: widget.otherName).limit(1).get();
     if (matches.docs.isEmpty) {
-      throw StateError('This contact has no verified account identity yet.');
+      throw StateError('Could not find this contact account. Check their exact username.');
     }
-    return matches.docs.first.id;
+    final otherUid = matches.docs.first.id;
+    if (otherUid == me.uid) throw StateError('You cannot start a chat with your own account.');
+    return otherUid;
   }
 
   Future<void> _startChatCall(bool isVideo) async {
