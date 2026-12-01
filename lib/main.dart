@@ -1593,33 +1593,22 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
-  // Backfill email discovery for existing verified users on first launch
-  // after this update, without Cloud Functions or Firebase billing.
+  // Publish pending registrations after verification, even when the user
+  // opens the verification link outside the app and never taps the old
+  // "I HAVE VERIFIED" button. Also backfill the directory for existing users.
   Future<void> _ensureEmailDirectoryEntry() async {
     try {
-      var user = FirebaseAuth.instance.currentUser;
+      final user = FirebaseAuth.instance.currentUser;
       if (user == null) return;
       await user.reload();
-      user = FirebaseAuth.instance.currentUser;
-      final email = (user?.email ?? '').trim().toLowerCase();
-      if (user == null || !user.emailVerified || email.isEmpty ||
-          email.endsWith('@hamzajani.app')) return;
-      await user.getIdToken(true);
-      final profileSnapshot = await FirebaseFirestore.instance
-          .collection('publicProfiles').doc(user.uid).get();
-      if (!profileSnapshot.exists) return;
-      final profile = profileSnapshot.data() ?? {};
-      await FirebaseFirestore.instance.collection('emailDirectory').doc(email).set({
-        'uid': user.uid,
-        'email': email,
-        'username': (profile['username'] ?? '').toString(),
-        'displayName': (profile['displayName'] ?? profile['username'] ?? '').toString(),
-        'photoUrl': (profile['photoUrl'] ?? '').toString(),
-        'online': profile['online'] == true,
-        'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
+      final refreshed = FirebaseAuth.instance.currentUser;
+      if (refreshed == null || !refreshed.emailVerified) return;
+      final email = (refreshed.email ?? '').trim().toLowerCase();
+      if (email.isEmpty || email.endsWith('@hamzajani.app')) return;
+      await refreshed.getIdToken(true);
+      await _publishVerifiedEmailProfile(refreshed);
     } catch (e) {
-      debugPrint('Email directory sync failed: $e');
+      debugPrint('Verified email profile publishing failed: $e');
     }
   }
 
