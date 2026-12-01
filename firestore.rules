@@ -90,30 +90,21 @@ service cloud.firestore {
         && request.resource.data.phoneSearch is string;
     }
 
-    function profileUsernameInNames(uid, names) {
-      return exists(/databases/$(database)/documents/publicProfiles/$(uid))
-        && get(/databases/$(database)/documents/publicProfiles/$(uid)).data.get('username', '') in names;
-    }
-
     function canUpgradeLegacyChat() {
+      // Map.get supplies safe defaults so old chat records can be evaluated
+      // without reading absent fields before the migration checks run.
+      let names = resource.data.get('participants', []);
+      let ids = request.resource.data.get('participantUids', []);
       return signedIn()
         && !('participantUids' in resource.data)
-        && resource.data.get('participants', []) is list
-        && resource.data.get('participants', []).size() == 2
-        && request.resource.data.get('participantUids', []) is list
-        && request.resource.data.get('participantUids', []).size() == 2
-        && request.auth.uid in request.resource.data.get('participantUids', [])
-        && request.resource.data.get('participants', []) == resource.data.get('participants', [])
-        && profileUsernameInNames(
-          request.auth.uid,
-          resource.data.get('participants', [])
-        )
-        && profileUsernameInNames(
-          request.resource.data.get('participantUids', [])[0] == request.auth.uid
-            ? request.resource.data.get('participantUids', [])[1]
-            : request.resource.data.get('participantUids', [])[0],
-          resource.data.get('participants', [])
-        )
+        && names is list
+        && names.size() == 2
+        && ids is list
+        && ids.size() == 2
+        && request.auth.uid in ids
+        && request.resource.data.get('participants', []) == names
+        && get(/databases/$(database)/documents/publicProfiles/$(request.auth.uid)).data.username in names
+        && get(/databases/$(database)/documents/publicProfiles/$(ids[0] == request.auth.uid ? ids[1] : ids[0])).data.username in names
         && request.resource.data.diff(resource.data).affectedKeys()
           .hasOnly(['participantUids', 'lastMessage', 'lastSender', 'lastSenderUid', 'updatedAt']);
     }
