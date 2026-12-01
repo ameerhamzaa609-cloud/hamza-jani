@@ -141,6 +141,13 @@ async function main() {
     }));
     await assertSucceeds(getDoc(doc(bob, 'communities/community-group/messages/group-message-1')));
     await assertFails(getDoc(doc(outsider, 'communities/community-group/messages/group-message-1')));
+    await assertSucceeds(updateDoc(doc(bob, 'communities/community-group'), {
+      lastMessage: 'Hello community',
+      lastMessageSenderUid: 'bob',
+    }));
+    await assertFails(updateDoc(doc(outsider, 'communities/community-group'), {
+      lastMessage: 'Intrusion',
+    }));
     await assertFails(setDoc(doc(alice, 'communities/community-group/messages/group-message-2'), {
       senderUid: 'bob',
       senderName: 'Bob',
