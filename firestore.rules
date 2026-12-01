@@ -7,6 +7,7 @@ service cloud.firestore {
 
     function isUidParticipant(data) {
       return signedIn()
+        && ('participantUids' in data)
         && data.participantUids is list
         && request.auth.uid in data.participantUids;
     }
@@ -19,8 +20,10 @@ service cloud.firestore {
     // discovery. Existing phone-auth accounts remain supported.
     function verifiedAccount() {
       return signedIn()
-        && (request.auth.token.email_verified == true
-          || request.auth.token.phone_number != null);
+        && (('email_verified' in request.auth.token
+              && request.auth.token.email_verified == true)
+          || ('phone_number' in request.auth.token
+              && request.auth.token.phone_number != null));
     }
 
     function canClaimLegacyUser(userId, data) {
