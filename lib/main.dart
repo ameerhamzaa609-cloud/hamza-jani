@@ -2253,6 +2253,8 @@ class _ChatScreenState extends State<ChatScreen> {
   final AudioPlayer _voicePlayer = AudioPlayer();
   late final StreamSubscription<void> _voiceCompleteSubscription;
   bool _uploading = false;
+  bool _chatReady = false;
+  String? _chatSetupError;
   bool _isRecordingVoice = false;
   bool _voicePaused = false;
   String? _playingVoiceId;
@@ -2280,8 +2282,20 @@ class _ChatScreenState extends State<ChatScreen> {
         'participantUids': [me.uid, otherUid],
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
+      if (mounted) {
+        setState(() {
+          _chatReady = true;
+          _chatSetupError = null;
+        });
+      }
     } catch (e) {
       debugPrint('Chat setup failed for $chatId: $e');
+      if (mounted) {
+        setState(() {
+          _chatReady = false;
+          _chatSetupError = e.toString().replaceFirst('Bad state: ', '');
+        });
+      }
     }
   }
 
@@ -2739,7 +2753,41 @@ class _ChatScreenState extends State<ChatScreen> {
         children: [
           if (_uploading) const LinearProgressIndicator(color: Color(0xFFD4AF37)),
           Expanded(
-            child: StreamBuilder<QuerySnapshot>(
+            child: !_chatReady
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (_chatSetupError == null)
+                            const CircularProgressIndicator(color: Color(0xFFD4AF37))
+                          else
+                            const Icon(Icons.cloud_off, color: Colors.orangeAccent, size: 36),
+                          const SizedBox(height: 12),
+                          Text(
+                            _chatSetupError == null
+                                ? 'Preparing your secure chat…'
+                                : 'Could not prepare this chat: $_chatSetupError',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(color: Colors.white70),
+                          ),
+                          if (_chatSetupError != null)
+                            TextButton(
+                              onPressed: () {
+                                setState(() {
+                                  _chatReady = false;
+                                  _chatSetupError = null;
+                                });
+                                unawaited(_ensureChatReady());
+                              },
+                              child: const Text('TRY AGAIN'),
+                            ),
+                        ],
+                      ),
+                    ),
+                  )
+                : StreamBuilder<QuerySnapshot>(
               stream: FirebaseFirestore.instance.collection('chats').doc(chatId).collection('messages').snapshots(),
               builder: (c, s) {
                 if (s.hasError) return Center(child: Padding(padding: const EdgeInsets.all(20), child: Text('Cannot load messages from Firebase: ${s.error}', textAlign: TextAlign.center)));
