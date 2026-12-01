@@ -400,141 +400,214 @@ class AuthGate extends StatelessWidget {
   }
 }
 
-// ===== LOGIN: PHONE OTP AND EXISTING ACCOUNTS =====
-class LoginScreen extends StatefulWidget { const LoginScreen({super.key}); @override State<LoginScreen> createState()=>_LoginScreenState(); }
-class _LoginScreenState extends State<LoginScreen>{
- final _phone=TextEditingController(),_otp=TextEditingController(),_user=TextEditingController(),_pass=TextEditingController();
- bool _phoneMode=true,_busy=false; String _message=''; String? _verificationId;
- String _countryCode='971'; String _countryName='United Arab Emirates'; String _countryFlag='🇦🇪';
- void _chooseCountry() {
-  showCountryPicker(
-   context: context,
-   showPhoneCode: true,
-   onSelect: (Country country) {
-    setState(() { _countryCode=country.phoneCode; _countryName=country.name; _countryFlag=country.flagEmoji; _message=''; });
-   },
-   countryListTheme: const CountryListThemeData(
-    backgroundColor: Color(0xFF171717),
-    textStyle: TextStyle(color: Colors.white),
-    searchTextStyle: TextStyle(color: Colors.white),
-    inputDecoration: InputDecoration(labelText: 'Search country', labelStyle: TextStyle(color: Color(0xFFB8860B)),
-     prefixIcon: Icon(Icons.search, color: Color(0xFFB8860B))),
-   ),
-  );
- }
- Future<void> _savePhone(User user) async {
-  final number=user.phoneNumber;if(number==null||number.isEmpty)throw StateError('Verified phone number missing.');
-  final ref=FirebaseFirestore.instance.collection('users').doc(number);final old=await ref.get();final data=old.data()??{};
-  await ref.set({'username':number,'phoneNumber':number,'phoneSearch':number.replaceAll(RegExp(r'[^0-9]'),''),'uid':user.uid,
-   'displayName':data['displayName']??'New User','discoverableByPhone':data['discoverableByPhone']!=false,
-   if(!old.exists)'createdAt':FieldValue.serverTimestamp(),'online':true},SetOptions(merge:true));
-  final discoverable=data['discoverableByPhone']!=false;
-  final publicUsername = discoverable ? number : 'user_' + user.uid.substring(0, 8);
-  await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid).set({
-   'uid':user.uid,'username':publicUsername,'displayName':data['displayName']??'New User',
-   'displayNameLower':(data['displayName']??'New User').toString().toLowerCase(),
-   'discoverableByPhone':discoverable,'online':true,
-   if(discoverable)...{'phoneNumber':number,'phoneSearch':number.replaceAll(RegExp(r'[^0-9]'), '')},
-   if(!discoverable)'phoneNumber':FieldValue.delete(),if(!discoverable)'phoneSearch':FieldValue.delete(),
-   if(data['photoUrl']!=null)'photoUrl':data['photoUrl']
-  },SetOptions(merge:true));
- }
- Future<void> _sendOtp() async {
-  if (_busy) return;
-  var nationalNumber = _phone.text.trim().replaceAll(RegExp(r'[^0-9]'), '');
-  if (nationalNumber.startsWith(_countryCode)) nationalNumber=nationalNumber.substring(_countryCode.length);
-  if (nationalNumber.startsWith('0')) nationalNumber=nationalNumber.substring(1);
-  final number = '+$_countryCode$nationalNumber';
-  if (!RegExp(r'^\+[1-9][0-9]{7,14}$').hasMatch(number)) {
-   setState(() => _message = 'Enter phone with country code, e.g. +971501234567');
-   return;
+// ===== ACCOUNT: EMAIL/PASSWORD, UNIQUE USERNAME, AND LEGACY PHONE OTP =====
+class LoginScreen extends StatefulWidget {
+  const LoginScreen({super.key});
+  @override State<LoginScreen> createState() => _LoginScreenState();
+}
+class _LoginScreenState extends State<LoginScreen> {
+  final _phone = TextEditingController(), _otp = TextEditingController();
+  final _email = TextEditingController(), _username = TextEditingController();
+  final _displayName = TextEditingController(), _password = TextEditingController();
+  final _legacyUsername = TextEditingController();
+  bool _registerMode = true, _phoneMode = false, _legacyMode = false, _busy = false;
+  String _message = '';
+  String? _verificationId;
+  String _countryCode = '971', _countryName = 'United Arab Emirates', _countryFlag = '🇦🇪';
+
+  void _chooseCountry() {
+    showCountryPicker(context: context, showPhoneCode: true, onSelect: (Country country) {
+      setState(() { _countryCode = country.phoneCode; _countryName = country.name; _countryFlag = country.flagEmoji; _message = ''; });
+    }, countryListTheme: const CountryListThemeData(
+      backgroundColor: Color(0xFF171717), textStyle: TextStyle(color: Colors.white),
+      searchTextStyle: TextStyle(color: Colors.white),
+      inputDecoration: InputDecoration(labelText: 'Search country', labelStyle: TextStyle(color: Color(0xFFD4AF37)), prefixIcon: Icon(Icons.search, color: Color(0xFFD4AF37))),
+    ));
   }
-  setState(() { _busy = true; _message = 'Requesting OTP…'; });
-  try {
-   await FirebaseAuth.instance.verifyPhoneNumber(
-    phoneNumber: number,
-    timeout: const Duration(seconds: 60),
-    verificationCompleted: (credential) async {
-     try {
+
+  Future<void> _registerWithEmail() async {
+    final email = _email.text.trim().toLowerCase();
+    final username = _username.text.trim().toLowerCase();
+    final displayName = _displayName.text.trim().isEmpty ? username : _displayName.text.trim();
+    final password = _password.text;
+    if (!RegExp(r'^[a-z0-9_]{3,20}$').hasMatch(username)) { setState(() => _message = 'Username must be 3–20 characters: lowercase letters, numbers or _.'); return; }
+    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) { setState(() => _message = 'Enter a valid email address.'); return; }
+    if (password.length < 8) { setState(() => _message = 'Password must be at least 8 characters.'); return; }
+    setState(() { _busy = true; _message = 'Creating your account…'; });
+    User? newUser;
+    try {
+      final credential = await FirebaseAuth.instance.createUserWithEmailAndPassword(email: email, password: password);
+      newUser = credential.user;
+      if (newUser == null) throw StateError('Firebase did not return a user.');
+      await newUser.updateDisplayName(username);
+      final db = FirebaseFirestore.instance;
+      final claimRef = db.collection('usernameClaims').doc(username);
+      final userRef = db.collection('users').doc(username);
+      final publicRef = db.collection('publicProfiles').doc(newUser.uid);
+      final privateRef = db.collection('privateUsers').doc(newUser.uid);
+      await db.runTransaction((transaction) async {
+        final claim = await transaction.get(claimRef);
+        if (claim.exists) throw StateError('That username is already taken. Choose another.');
+        transaction.set(claimRef, {'uid': newUser!.uid, 'createdAt': FieldValue.serverTimestamp()});
+        transaction.set(userRef, {'uid': newUser.uid, 'username': username, 'displayName': displayName, 'displayNameLower': displayName.toLowerCase(), 'online': true, 'discoverableByPhone': false, 'createdAt': FieldValue.serverTimestamp()});
+        transaction.set(publicRef, {'uid': newUser.uid, 'username': username, 'displayName': displayName, 'displayNameLower': displayName.toLowerCase(), 'online': true, 'discoverableByPhone': false});
+        transaction.set(privateRef, {'email': email, 'createdAt': FieldValue.serverTimestamp()}, SetOptions(merge: true));
+      });
+      if (mounted) setState(() => _message = 'Account created successfully.');
+    } on FirebaseAuthException catch (e) {
+      if (mounted) setState(() => _message = e.code == 'email-already-in-use' ? 'This email already has an account. Please log in.' : (e.message ?? 'Could not create account.'));
+    } catch (e) {
+      if (newUser != null) { try { await newUser.delete(); } catch (_) { await FirebaseAuth.instance.signOut(); } }
+      if (mounted) setState(() => _message = e.toString().replaceFirst('Bad state: ', ''));
+    } finally { if (mounted) setState(() => _busy = false); }
+  }
+
+  Future<void> _loginWithEmail() async {
+    final email = _email.text.trim().toLowerCase(), password = _password.text;
+    if (email.isEmpty || password.isEmpty) { setState(() => _message = 'Enter your email and password.'); return; }
+    setState(() { _busy = true; _message = 'Signing in…'; });
+    try {
+      final result = await FirebaseAuth.instance.signInWithEmailAndPassword(email: email, password: password);
+      final user = result.user!;
+      final profile = await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid).get();
+      final username = (profile.data()?['username'] ?? user.displayName ?? '').toString().trim().toLowerCase();
+      if (username.isNotEmpty) {
+        await user.updateDisplayName(username);
+        await FirebaseFirestore.instance.collection('users').doc(username).set({'uid': user.uid, 'username': username, 'online': true}, SetOptions(merge: true));
+      }
+    } on FirebaseAuthException catch (e) {
+      if (mounted) setState(() => _message = e.message ?? 'Login failed.');
+    } catch (e) {
+      if (mounted) setState(() => _message = 'Could not load your profile: $e');
+    } finally { if (mounted) setState(() => _busy = false); }
+  }
+
+  Future<void> _legacyLogin() async {
+    final name = _legacyUsername.text.trim().toLowerCase(), password = _password.text;
+    if (name.isEmpty || password.isEmpty) { setState(() => _message = 'Enter your old username and password.'); return; }
+    setState(() { _busy = true; _message = 'Signing in…'; });
+    try {
+      final result = await FirebaseAuth.instance.signInWithEmailAndPassword(email: '$name@hamzajani.app', password: password);
+      final user = result.user!;
+      await user.updateDisplayName(name);
+      await FirebaseFirestore.instance.collection('users').doc(name).set({'username': name, 'uid': user.uid, 'online': true}, SetOptions(merge: true));
+      await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid).set({'uid': user.uid, 'username': name, 'displayName': name, 'displayNameLower': name, 'online': true, 'discoverableByPhone': false}, SetOptions(merge: true));
+    } on FirebaseAuthException catch (e) {
+      if (mounted) setState(() => _message = e.message ?? 'Login failed.');
+    } finally { if (mounted) setState(() => _busy = false); }
+  }
+
+  Future<void> _savePhone(User user) async {
+    final number = user.phoneNumber;
+    if (number == null || number.isEmpty) throw StateError('Verified phone number missing.');
+    final ref = FirebaseFirestore.instance.collection('users').doc(number);
+    final old = await ref.get();
+    final data = old.data() ?? {};
+    await ref.set({'username': number, 'phoneNumber': number, 'phoneSearch': number.replaceAll(RegExp(r'[^0-9]'), ''), 'uid': user.uid, 'displayName': data['displayName'] ?? 'New User', 'discoverableByPhone': data['discoverableByPhone'] != false, if (!old.exists) 'createdAt': FieldValue.serverTimestamp(), 'online': true}, SetOptions(merge: true));
+    final discoverable = data['discoverableByPhone'] != false;
+    final publicUsername = discoverable ? number : 'user_' + user.uid.substring(0, 8);
+    await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid).set({
+      'uid': user.uid, 'username': publicUsername, 'displayName': data['displayName'] ?? 'New User',
+      'displayNameLower': (data['displayName'] ?? 'New User').toString().toLowerCase(),
+      'discoverableByPhone': discoverable, 'online': true,
+      if (discoverable) ...{'phoneNumber': number, 'phoneSearch': number.replaceAll(RegExp(r'[^0-9]'), '')},
+      if (!discoverable) 'phoneNumber': FieldValue.delete(), if (!discoverable) 'phoneSearch': FieldValue.delete(),
+      if (data['photoUrl'] != null) 'photoUrl': data['photoUrl'],
+    }, SetOptions(merge: true));
+  }
+
+  Future<void> _sendOtp() async {
+    if (_busy) return;
+    var national = _phone.text.trim().replaceAll(RegExp(r'[^0-9]'), '');
+    if (national.startsWith(_countryCode)) national = national.substring(_countryCode.length);
+    if (national.startsWith('0')) national = national.substring(1);
+    final number = '+$_countryCode$national';
+    if (!RegExp(r'^\+[1-9][0-9]{7,14}$').hasMatch(number)) { setState(() => _message = 'Enter a valid phone number.'); return; }
+    setState(() { _busy = true; _message = 'Requesting OTP…'; });
+    try {
+      await FirebaseAuth.instance.verifyPhoneNumber(
+        phoneNumber: number, timeout: const Duration(seconds: 60),
+        verificationCompleted: (credential) async {
+          try {
+            final result = await FirebaseAuth.instance.signInWithCredential(credential);
+            await _savePhone(result.user!);
+            if (mounted) setState(() { _busy = false; _message = 'Phone verified.'; });
+          } catch (e) { if (mounted) setState(() { _busy = false; _message = 'Sign-in failed: $e'; }); }
+        },
+        verificationFailed: (error) {
+          if (mounted) setState(() { _busy = false; _message = 'OTP failed (' + error.code + '): ' + (error.message ?? 'Try again.'); });
+        },
+        codeSent: (id, token) { if (mounted) setState(() { _verificationId = id; _busy = false; _message = 'OTP sent. Enter the 6-digit code.'; }); },
+        codeAutoRetrievalTimeout: (id) { _verificationId = id; if (mounted) setState(() => _busy = false); },
+      );
+    } catch (e) { if (mounted) setState(() { _busy = false; _message = 'Could not request OTP: $e'; }); }
+  }
+
+  Future<void> _verifyOtp() async {
+    if (_verificationId == null || _otp.text.trim().length != 6) { setState(() => _message = 'Enter the 6-digit OTP.'); return; }
+    setState(() => _busy = true);
+    try {
+      final credential = PhoneAuthProvider.credential(verificationId: _verificationId!, smsCode: _otp.text.trim());
       final result = await FirebaseAuth.instance.signInWithCredential(credential);
       await _savePhone(result.user!);
-      if (mounted) setState(() { _busy = false; _message = 'Phone verified'; });
-     } catch (e) {
-      if (mounted) setState(() { _busy = false; _message = 'Sign-in failed: $e'; });
-     }
-    },
-    verificationFailed: (error) {
-     if (mounted) setState(() {
-      _busy = false;
-      _message = 'OTP failed (${error.code}): ${error.message ?? 'Please try again'}';
-     });
-    },
-    codeSent: (id, token) {
-     if (mounted) setState(() {
-      _verificationId = id;
-      _busy = false;
-      _message = 'OTP sent. Enter the 6-digit code.';
-     });
-    },
-    codeAutoRetrievalTimeout: (id) {
-     _verificationId = id;
-     if (mounted) setState(() { _busy = false; });
-    },
-   );
-  } on FirebaseAuthException catch (e) {
-   if (mounted) setState(() { _busy = false; _message = 'Firebase: ${e.code} — ${e.message ?? 'OTP request failed'}'; });
-  } catch (e) {
-   if (mounted) setState(() { _busy = false; _message = 'Could not start OTP request: $e'; });
-  } finally {
-   if (mounted && _busy) setState(() { _busy = false; });
+    } on FirebaseAuthException catch (e) {
+      if (mounted) setState(() => _message = e.message ?? 'OTP verification failed.');
+    } catch (e) { if (mounted) setState(() => _message = '$e'); }
+    finally { if (mounted) setState(() => _busy = false); }
   }
- }
- Future<void> _verifyOtp() async {
-  if(_verificationId==null||_otp.text.trim().length!=6){setState(()=>_message='Enter the 6-digit OTP');return;}
-  setState(()=>_busy=true);
-  try{final c=PhoneAuthProvider.credential(verificationId:_verificationId!,smsCode:_otp.text.trim());final r=await FirebaseAuth.instance.signInWithCredential(c);await _savePhone(r.user!);}
-  on FirebaseAuthException catch(e){if(mounted)setState(()=>_message=e.message??'OTP verification failed');}
-  catch(e){if(mounted)setState(()=>_message='$e');}
-  finally{if(mounted)setState(()=>_busy=false);}
- }
- Future<void> _oldLogin() async {
-  final name=_user.text.trim().toLowerCase(),password=_pass.text;
-  if(name.isEmpty||password.isEmpty){setState(()=>_message='Enter username and password');return;}
-  setState(()=>_busy=true);
-  try{await FirebaseAuth.instance.signInWithEmailAndPassword(email:'$name@hamzajani.app',password:password);
-   await FirebaseFirestore.instance.collection('users').doc(name).set({'username':name,'uid':FirebaseAuth.instance.currentUser!.uid,'online':true},SetOptions(merge:true));
-   final signedInUser = FirebaseAuth.instance.currentUser!;
-   final isPhoneUsername = name.startsWith('+') && RegExp(r'^\\+[1-9][0-9]{7,14}').hasMatch(name) && name.length <= 16;
-   final publicUsername = isPhoneUsername ? 'user_' + signedInUser.uid.substring(0, 8) : name;
-   await FirebaseFirestore.instance.collection('publicProfiles').doc(signedInUser.uid).set({'uid':signedInUser.uid,'username':publicUsername,'displayName':name,'displayNameLower':name.toLowerCase(),'online':true,'discoverableByPhone':false},SetOptions(merge:true));}
-  on FirebaseAuthException catch(e){if(mounted)setState(()=>_message=e.message??'Login failed');}
-  finally{if(mounted)setState(()=>_busy=false);}
- }
- @override void dispose(){_phone.dispose();_otp.dispose();_user.dispose();_pass.dispose();super.dispose();}
- @override Widget build(BuildContext context)=>Scaffold(backgroundColor:const Color(0xFF000000),body:SafeArea(child:Center(child:SingleChildScrollView(padding:const EdgeInsets.all(24),child:Column(children:[
-  const HamzaJaniLogo(size:124),const SizedBox(height:16),const Text('HAMZA JANI',style:TextStyle(color:Colors.white,fontSize:32,fontWeight:FontWeight.bold)),const SizedBox(height:24),
-  Container(padding:const EdgeInsets.all(20),decoration:BoxDecoration(color:const Color(0xFF171717),border:Border.all(color:const Color(0xFF5A4A20)),borderRadius:BorderRadius.circular(20)),child:Column(children:[
-   Text(_phoneMode?'Register or sign in with phone':'Existing account login',style:const TextStyle(fontSize:18,fontWeight:FontWeight.bold)),
-   if(_phoneMode)...[
-    Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-     Expanded(flex: 4, child: OutlinedButton(onPressed: _busy ? null : _chooseCountry,
-      style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFFB8860B), side: const BorderSide(color: Color(0xFFB8860B)), padding: const EdgeInsets.symmetric(vertical: 16)),
-      child: Text('$_countryFlag +$_countryCode', style: const TextStyle(fontSize: 16)))),
-     const SizedBox(width: 10),
-     Expanded(flex: 6, child: TextField(controller:_phone,keyboardType:TextInputType.phone,
-      decoration: InputDecoration(labelText:'Phone number',hintText:'501234567', helperText:_countryName))),
-    ]),
-    if(_verificationId!=null)TextField(controller:_otp,keyboardType:TextInputType.number,maxLength:6,decoration:const InputDecoration(labelText:'6-digit OTP')),
-    ElevatedButton(onPressed:_busy?null:(_verificationId==null?_sendOtp:_verifyOtp),child:Text(_busy?'Please wait':(_verificationId==null?'SEND OTP':'VERIFY OTP'))),
-   ]else...[
-    TextField(controller:_user,decoration:const InputDecoration(labelText:'Username')),
-    TextField(controller:_pass,obscureText:true,decoration:const InputDecoration(labelText:'Password')),
-    ElevatedButton(onPressed:_busy?null:_oldLogin,child:const Text('LOGIN')),
-   ],
-   if(_message.isNotEmpty)Text(_message,style:const TextStyle(color:Colors.red),textAlign:TextAlign.center),
-   TextButton(onPressed:()=>setState((){_phoneMode=!_phoneMode;_verificationId=null;_message='';}),child:Text(_phoneMode?'Existing account? Login':'New user? Register with phone OTP')),
-  ]))
- ])))));
+
+  @override
+  void dispose() { _phone.dispose(); _otp.dispose(); _email.dispose(); _username.dispose(); _displayName.dispose(); _password.dispose(); _legacyUsername.dispose(); super.dispose(); }
+  InputDecoration _decoration(String label) => InputDecoration(labelText: label);
+
+  @override
+  Widget build(BuildContext context) {
+    final title = _phoneMode ? 'Phone verification' : _legacyMode ? 'Existing username login' : (_registerMode ? 'Create your account' : 'Welcome back');
+    return Scaffold(backgroundColor: const Color(0xFF000000), body: SafeArea(child: Center(child: SingleChildScrollView(
+      padding: const EdgeInsets.all(24), child: Column(children: [
+        const HamzaJaniLogo(size: 124), const SizedBox(height: 16),
+        const Text('HAMZA JANI', style: TextStyle(color: Colors.white, fontSize: 32, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 24),
+        Container(padding: const EdgeInsets.all(20), decoration: BoxDecoration(color: const Color(0xFF171717), border: Border.all(color: const Color(0xFF5A4A20)), borderRadius: BorderRadius.circular(20)),
+          child: Column(children: [
+            Text(title, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
+            if (_phoneMode) ...[
+              const SizedBox(height: 14),
+              Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                Expanded(flex: 4, child: OutlinedButton(onPressed: _busy ? null : _chooseCountry, style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFFD4AF37), side: const BorderSide(color: Color(0xFFD4AF37)), padding: const EdgeInsets.symmetric(vertical: 16)), child: Text('$_countryFlag +$_countryCode'))),
+                const SizedBox(width: 10),
+                Expanded(flex: 6, child: TextField(controller: _phone, keyboardType: TextInputType.phone, decoration: InputDecoration(labelText: 'Phone number', hintText: '501234567', helperText: _countryName))),
+              ]),
+              if (_verificationId != null) TextField(controller: _otp, keyboardType: TextInputType.number, maxLength: 6, decoration: _decoration('6-digit OTP')),
+              const SizedBox(height: 12),
+              ElevatedButton(onPressed: _busy ? null : (_verificationId == null ? _sendOtp : _verifyOtp), child: Text(_busy ? 'Please wait…' : (_verificationId == null ? 'SEND OTP' : 'VERIFY OTP'))),
+            ] else if (_legacyMode) ...[
+              TextField(controller: _legacyUsername, decoration: _decoration('Old username')),
+              TextField(controller: _password, obscureText: true, decoration: _decoration('Password')),
+              const SizedBox(height: 12),
+              ElevatedButton(onPressed: _busy ? null : _legacyLogin, child: Text(_busy ? 'Please wait…' : 'LOGIN')),
+            ] else ...[
+              if (_registerMode) ...[
+                TextField(controller: _username, autocorrect: false, textCapitalization: TextCapitalization.none, decoration: _decoration('Unique username (3–20 characters)')),
+                TextField(controller: _displayName, decoration: _decoration('Display name (optional)')),
+              ],
+              TextField(controller: _email, keyboardType: TextInputType.emailAddress, autocorrect: false, decoration: _decoration('Email address (private)')),
+              TextField(controller: _password, obscureText: true, decoration: _decoration('Password (at least 8 characters)')),
+              const SizedBox(height: 12),
+              ElevatedButton(onPressed: _busy ? null : (_registerMode ? _registerWithEmail : _loginWithEmail), child: Text(_busy ? 'Please wait…' : (_registerMode ? 'CREATE ACCOUNT' : 'LOGIN'))),
+              TextButton(onPressed: _busy ? null : () => setState(() { _registerMode = !_registerMode; _message = ''; }), child: Text(_registerMode ? 'Already have an account? Log in' : 'New to Hamza Jani? Create account')),
+            ],
+            if (_message.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 10), child: Text(_message, textAlign: TextAlign.center, style: TextStyle(color: _message.contains('successfully') ? Colors.green : Colors.orangeAccent))),
+            const Divider(height: 28),
+            Wrap(alignment: WrapAlignment.center, spacing: 8, children: [
+              TextButton(onPressed: _busy ? null : () => setState(() { _phoneMode = !_phoneMode; _legacyMode = false; _verificationId = null; _message = ''; }), child: Text(_phoneMode ? 'Use email account' : 'Use phone OTP')),
+              TextButton(onPressed: _busy ? null : () => setState(() { _legacyMode = !_legacyMode; _phoneMode = false; _message = ''; }), child: Text(_legacyMode ? 'Use new email login' : 'Old username login')),
+            ]),
+          ]),
+        ),
+      ]),
+    ))));
+  }
 }
 
 // ===== COMMUNITIES =====
@@ -776,9 +849,12 @@ class _HomeScreenState extends State<HomeScreen> {
   Map<String, String> _contactNamesByUid = {};
 
   String get myName {
-    final user=FirebaseAuth.instance.currentUser; final email=user?.email??'';
-    if(email.isNotEmpty)return email.replaceAll('@hamzajani.app','');
-    return user?.phoneNumber??user?.uid??'user';
+    final user = FirebaseAuth.instance.currentUser;
+    final publicName = user?.displayName?.trim();
+    if (publicName != null && publicName.isNotEmpty) return publicName;
+    final email = user?.email ?? '';
+    if (email.isNotEmpty) return email.replaceAll('@hamzajani.app', '').split('@').first;
+    return user?.phoneNumber ?? user?.uid ?? 'user';
   }
 
   @override
