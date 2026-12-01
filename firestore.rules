@@ -94,7 +94,7 @@ service cloud.firestore {
       let ids = request.resource.data.participantUids;
       let otherUid = ids[0] == request.auth.uid ? ids[1] : ids[0];
       return signedIn()
-        && !(resource.data.participantUids is list)
+        && !('participantUids' in resource.data)
         && names is list
         && names.size() == 2
         && ids is list
