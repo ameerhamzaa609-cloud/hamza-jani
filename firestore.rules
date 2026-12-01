@@ -133,7 +133,7 @@ service cloud.firestore {
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.email == email
         && request.resource.data.keys().hasOnly([
-          'uid', 'email', 'username', 'displayName', 'photoUrl', 'updatedAt'
+          'uid', 'email', 'username', 'displayName', 'photoUrl', 'online', 'updatedAt'
         ]);
       allow delete: if verifiedEmailAccount()
         && request.auth.token.get('email', '') == email
