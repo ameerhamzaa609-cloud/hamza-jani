@@ -3951,6 +3951,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
         if (!_discoverable) 'phoneNumber': FieldValue.delete(),
         if (!_discoverable) 'phoneSearch': FieldValue.delete(),
       }, SetOptions(merge: true));
+      final verifiedEmail = user.email?.trim().toLowerCase();
+      if (verifiedEmail != null && verifiedEmail.isNotEmpty && user.emailVerified) {
+        await FirebaseFirestore.instance.collection('emailDirectory').doc(verifiedEmail).set({
+          'uid': user.uid,
+          'email': verifiedEmail,
+          'username': publicUsername,
+          'displayName': name,
+          'photoUrl': _photo ?? '',
+          'updatedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      }
       await user.updateDisplayName(name);
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Profile saved successfully')),
@@ -3979,6 +3990,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
       await _userRef.set({'photoUrl': url}, SetOptions(merge: true));
       await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid)
           .set({'photoUrl': url}, SetOptions(merge: true));
+      final verifiedEmail = user.email?.trim().toLowerCase();
+      if (verifiedEmail != null && verifiedEmail.isNotEmpty && user.emailVerified) {
+        await FirebaseFirestore.instance.collection('emailDirectory').doc(verifiedEmail)
+            .set({'photoUrl': url, 'updatedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true));
+      }
       if (mounted) setState(() { _photo = url; _loading = false; });
     } catch (e) {
       if (mounted) {
