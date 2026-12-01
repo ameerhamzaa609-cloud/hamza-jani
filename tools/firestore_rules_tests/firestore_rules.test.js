@@ -21,6 +21,7 @@ async function main() {
     await env.withSecurityRulesDisabled(async (ctx) => {
       const db = ctx.firestore();
       await setDoc(doc(db, 'users/alice'), { uid: 'alice', username: 'alice' });
+      await setDoc(doc(db, 'users/bob'), { uid: 'bob', username: 'bob', phoneSearch: '971501234567' });
       await setDoc(doc(db, 'users/legacy-phone'), {
         username: '+971501234567',
         phoneNumber: '+971501234567',
@@ -39,7 +40,8 @@ async function main() {
         uid: 'alice', username: 'alice', discoverableByPhone: false,
       });
       await setDoc(doc(db, 'publicProfiles/bob'), {
-        uid: 'bob', username: 'bob', discoverableByPhone: false,
+        uid: 'bob', username: 'bob', discoverableByPhone: true,
+        phoneSearch: '971501234567',
       });
       await setDoc(doc(db, 'calls/call-1'), {
         caller: 'alice',
@@ -99,7 +101,14 @@ async function main() {
 
     // Unverified email accounts cannot read or publish public profiles.
     await assertSucceeds(getDoc(doc(alice, 'publicProfiles/alice')));
-    await assertFails(getDoc(doc(outsider, 'publicProfiles/alice')));
+    await assertFails(getDoc(doc(alice, 'publicProfiles/bob')));
+    await assertFails(getDoc(doc(outsider, 'publicProfiles/bob')));
+    await assertSucceeds(setDoc(doc(alice, 'savedContacts/alice/contacts/971501234567'), {
+      name: 'Bob', phoneNumber: '+971501234567',
+      phoneSearch: '971501234567', createdAt: new Date(),
+    }));
+    await assertSucceeds(getDoc(doc(alice, 'publicProfiles/bob')));
+    await assertFails(getDoc(doc(outsider, 'publicProfiles/bob')));
     await assertFails(setDoc(doc(outsider, 'publicProfiles/outsider'), {
       uid: 'outsider',
       username: 'outsider',
