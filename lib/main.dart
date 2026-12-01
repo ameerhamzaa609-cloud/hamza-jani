@@ -432,6 +432,7 @@ class _LoginScreenState extends State<LoginScreen>{
   final publicUsername = discoverable ? number : 'user_' + user.uid.substring(0, 8);
   await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid).set({
    'uid':user.uid,'username':publicUsername,'displayName':data['displayName']??'New User',
+   'displayNameLower':(data['displayName']??'New User').toString().toLowerCase(),
    'discoverableByPhone':discoverable,'online':true,
    if(discoverable)...{'phoneNumber':number,'phoneSearch':number.replaceAll(RegExp(r'[^0-9]'), '')},
    if(!discoverable)'phoneNumber':FieldValue.delete(),if(!discoverable)'phoneSearch':FieldValue.delete(),
@@ -505,7 +506,7 @@ class _LoginScreenState extends State<LoginScreen>{
    final signedInUser = FirebaseAuth.instance.currentUser!;
    final isPhoneUsername = name.startsWith('+') && RegExp(r'^\\+[1-9][0-9]{7,14}').hasMatch(name) && name.length <= 16;
    final publicUsername = isPhoneUsername ? 'user_' + signedInUser.uid.substring(0, 8) : name;
-   await FirebaseFirestore.instance.collection('publicProfiles').doc(signedInUser.uid).set({'uid':signedInUser.uid,'username':publicUsername,'displayName':name,'online':true,'discoverableByPhone':false},SetOptions(merge:true));}
+   await FirebaseFirestore.instance.collection('publicProfiles').doc(signedInUser.uid).set({'uid':signedInUser.uid,'username':publicUsername,'displayName':name,'displayNameLower':name.toLowerCase(),'online':true,'discoverableByPhone':false},SetOptions(merge:true));}
   on FirebaseAuthException catch(e){if(mounted)setState(()=>_message=e.message??'Login failed');}
   finally{if(mounted)setState(()=>_busy=false);}
  }
@@ -955,7 +956,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         controller: _searchCtrl,
                         onChanged: (v) => setState(() => _search = v.trim().toLowerCase()),
                         decoration: InputDecoration(
-                          hintText: _tab == 0 ? 'Search chats' : 'Search contacts by name or phone',
+                          hintText: _tab == 0 ? 'Search chats' : 'Search by username, name or phone',
                           prefixIcon: const Icon(Icons.search),
                           filled: true,
                           fillColor: Colors.grey.shade100,
@@ -1264,7 +1265,86 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  Future<List<Map<String, dynamic>>> _searchPublicProfiles() async {
+    final query = _search.trim().toLowerCase();
+    if (query.isEmpty) return [];
+    final profiles = FirebaseFirestore.instance.collection('publicProfiles');
+    final searches = <Future<QuerySnapshot<Map<String, dynamic>>>>[
+      profiles.where('username', isGreaterThanOrEqualTo: query)
+          .where('username', isLessThanOrEqualTo: '$query\uf8ff').limit(20).get(),
+      profiles.where('displayNameLower', isGreaterThanOrEqualTo: query)
+          .where('displayNameLower', isLessThanOrEqualTo: '$query\uf8ff').limit(20).get(),
+    ];
+    final digits = query.replaceAll(RegExp(r'[^0-9]'), '');
+    if (digits.length >= 3) {
+      searches.add(profiles.where('phoneSearch', isGreaterThanOrEqualTo: digits)
+          .where('phoneSearch', isLessThanOrEqualTo: '$digits\uf8ff').limit(20).get());
+    }
+    final results = await Future.wait(searches);
+    final found = <String, Map<String, dynamic>>{};
+    for (final result in results) {
+      for (final doc in result.docs) {
+        if (doc.id == FirebaseAuth.instance.currentUser?.uid) continue;
+        final data = doc.data();
+        found[doc.id] = {...data, 'uid': doc.id};
+      }
+    }
+    return found.values.toList()
+      ..sort((a, b) => (a['username'] ?? '').toString().compareTo((b['username'] ?? '').toString()));
+  }
+
+  Widget _publicProfileSearchList() {
+    return FutureBuilder<List<Map<String, dynamic>>>(
+      future: _searchPublicProfiles(),
+      builder: (context, snapshot) {
+        if (snapshot.hasError) return Center(child: Text('Search failed: ${snapshot.error}'));
+        if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
+        final people = snapshot.data!;
+        if (people.isEmpty) return const Center(child: Text('No Hamza Jani users found.'));
+        return ListView.builder(
+          itemCount: people.length,
+          itemBuilder: (context, index) {
+            final person = people[index];
+            final username = (person['username'] ?? '').toString();
+            final displayName = (person['displayName'] ?? username).toString();
+            final online = person['online'] == true;
+            return ListTile(
+              leading: CircleAvatar(
+                backgroundColor: const Color(0xFF332A16),
+                child: Text(displayName.isNotEmpty ? displayName[0].toUpperCase() : '?',
+                    style: const TextStyle(color: Color(0xFFD4AF37))),
+              ),
+              title: Text(displayName, style: const TextStyle(fontWeight: FontWeight.bold)),
+              subtitle: Text('@$username • ${online ? 'Online' : 'Offline'}',
+                  style: TextStyle(color: online ? const Color(0xFFD4AF37) : Colors.grey)),
+              trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                IconButton(
+                  tooltip: 'Message',
+                  icon: const Icon(Icons.chat, color: Color(0xFFD4AF37)),
+                  onPressed: username.isEmpty ? null : () => Navigator.push(context, MaterialPageRoute(
+                    builder: (_) => ChatScreen(myName: myName, otherName: username),
+                  )),
+                ),
+                IconButton(
+                  tooltip: 'Voice call',
+                  icon: const Icon(Icons.call, color: Color(0xFFD4AF37)),
+                  onPressed: username.isEmpty ? null : () => _startCall(username, false),
+                ),
+                IconButton(
+                  tooltip: 'Video call',
+                  icon: const Icon(Icons.videocam, color: Color(0xFFD4AF37)),
+                  onPressed: username.isEmpty ? null : () => _startCall(username, true),
+                ),
+              ]),
+            );
+          },
+        );
+      },
+    );
+  }
+
   Widget _usersList() {
+    if (_search.isNotEmpty) return _publicProfileSearchList();
     if (_contactsLoading) return const Center(child: CircularProgressIndicator());
     if (_contactsPermissionDenied) {
       return Center(child: Padding(
@@ -2063,6 +2143,7 @@ class _ProfileScreenState extends State<ProfileScreen>{
   if (n.isEmpty) return;
   await _ref.set({
    'displayName': n,
+   'displayNameLower': n.toLowerCase(),
    'discoverableByPhone': _discoverable,
    if (_phone != null) 'phoneNumber': _phone,
    if (_phone != null) 'phoneSearch': _phone!.replaceAll(RegExp(r'[^0-9]'), ''),
