@@ -1978,7 +1978,12 @@ class _HomeScreenState extends State<HomeScreen> {
           savedContacts.doc(entry.key), entry.value, SetOptions(merge: true)));
       }
       for (final doc in existing.docs) {
-        if (!desired.containsKey(doc.id)) {
+        final contactType = (doc.data()['contactType'] ?? '').toString();
+        final isEmailOrMatchedAccount =
+            contactType == 'email' || contactType == 'phone_match';
+        // Refreshing the phone book must never delete manually added email
+        // contacts or their private UID/username mapping.
+        if (!desired.containsKey(doc.id) && !isEmailOrMatchedAccount) {
           operations.add((batch) => batch.delete(doc.reference));
         }
       }
