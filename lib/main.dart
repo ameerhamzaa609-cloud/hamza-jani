@@ -141,6 +141,7 @@ Future<void> stopRingtone() async {
 
 // ===== NOTIFICATIONS =====
 final FlutterLocalNotificationsPlugin localNotif = FlutterLocalNotificationsPlugin();
+@pragma('vm:entry-point')
 Future<void> _firebaseBgHandler(RemoteMessage msg) async {
   await Firebase.initializeApp();
 }
