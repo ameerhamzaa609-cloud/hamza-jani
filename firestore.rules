@@ -89,14 +89,34 @@ service cloud.firestore {
         && request.resource.data.phoneSearch is string;
     }
 
+    function canUpgradeLegacyChat() {
+      let names = resource.data.participants;
+      let ids = request.resource.data.participantUids;
+      let otherUid = ids[0] == request.auth.uid ? ids[1] : ids[0];
+      return signedIn()
+        && !(resource.data.participantUids is list)
+        && names is list
+        && names.size() == 2
+        && ids is list
+        && ids.size() == 2
+        && request.auth.uid in ids
+        && request.resource.data.participants == resource.data.participants
+        && get(/databases/$(database)/documents/publicProfiles/$(request.auth.uid)).data.username in names
+        && get(/databases/$(database)/documents/publicProfiles/$(otherUid)).data.username in names
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['participantUids', 'lastMessage', 'lastSender', 'lastSenderUid', 'updatedAt']);
+    }
+
     match /chats/{chatId} {
       allow read: if isUidParticipant(resource.data);
       allow create: if isUidParticipant(request.resource.data)
         && request.resource.data.participantUids.size() == 2;
-      allow update: if isUidParticipant(resource.data)
-        && isUidParticipant(request.resource.data)
-        && request.resource.data.participantUids == resource.data.participantUids
-        && request.resource.data.participants == resource.data.participants;
+      allow update: if (
+          isUidParticipant(resource.data)
+          && isUidParticipant(request.resource.data)
+          && request.resource.data.participantUids == resource.data.participantUids
+          && request.resource.data.participants == resource.data.participants
+        ) || canUpgradeLegacyChat();
       allow delete: if isUidParticipant(resource.data);
 
       match /messages/{messageId} {
