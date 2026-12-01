@@ -836,7 +836,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         backgroundColor: const Color(0xFF171717),
-        title: const Text('Invite by username'),
+        title: const Text('Add member by username'),
         content: TextField(
           controller: controller,
           autofocus: true,
@@ -859,11 +859,11 @@ class _CommunityScreenState extends State<CommunityScreen> {
       await FirebaseFirestore.instance.collection('communities').doc(communityId)
           .update({'memberUids': FieldValue.arrayUnion([targetUid])});
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Invited @$username to the community.')),
+        SnackBar(content: Text('Added @$username to the community.')),
       );
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not invite member: $e')),
+        SnackBar(content: Text('Could not add member: $e')),
       );
     }
   }
@@ -905,7 +905,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                 ))),
                 trailing: data['createdByUid'] == uid
                     ? IconButton(
-                        tooltip: 'Invite member',
+                        tooltip: 'Add member',
                         icon: const Icon(Icons.person_add_alt_1, color: Color(0xFFD4AF37)),
                         onPressed: () => _inviteMember(doc.id),
                       )
@@ -3443,7 +3443,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         backgroundColor: const Color(0xFF171717),
-        title: const Text('Invite by username'),
+        title: const Text('Add member by username'),
         content: TextField(
           controller: controller,
           autofocus: true,
@@ -3466,11 +3466,11 @@ class _CommunityScreenState extends State<CommunityScreen> {
       await FirebaseFirestore.instance.collection('communities').doc(communityId)
           .update({'memberUids': FieldValue.arrayUnion([targetUid])});
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Invited @$username to the community.')),
+        SnackBar(content: Text('Added @$username to the community.')),
       );
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not invite member: $e')),
+        SnackBar(content: Text('Could not add member: $e')),
       );
     }
   }
@@ -3512,7 +3512,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                 ))),
                 trailing: data['createdByUid'] == uid
                     ? IconButton(
-                        tooltip: 'Invite member',
+                        tooltip: 'Add member',
                         icon: const Icon(Icons.person_add_alt_1, color: Color(0xFFD4AF37)),
                         onPressed: () => _inviteMember(doc.id),
                       )
@@ -6458,7 +6458,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         backgroundColor: const Color(0xFF171717),
-        title: const Text('Invite by username'),
+        title: const Text('Add member by username'),
         content: TextField(
           controller: controller,
           autofocus: true,
@@ -6481,11 +6481,11 @@ class _CommunityScreenState extends State<CommunityScreen> {
       await FirebaseFirestore.instance.collection('communities').doc(communityId)
           .update({'memberUids': FieldValue.arrayUnion([targetUid])});
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Invited @$username to the community.')),
+        SnackBar(content: Text('Added @$username to the community.')),
       );
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not invite member: $e')),
+        SnackBar(content: Text('Could not add member: $e')),
       );
     }
   }
@@ -6527,7 +6527,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                 ))),
                 trailing: data['createdByUid'] == uid
                     ? IconButton(
-                        tooltip: 'Invite member',
+                        tooltip: 'Add member',
                         icon: const Icon(Icons.person_add_alt_1, color: Color(0xFFD4AF37)),
                         onPressed: () => _inviteMember(doc.id),
                       )
