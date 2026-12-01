@@ -1654,7 +1654,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 onChanged: (v) => setState(() => _search = v.trim().toLowerCase()),
                 style: const TextStyle(color: Colors.white),
                 decoration: InputDecoration(
-                  hintText: isChats ? 'Search chats' : 'Search by username, name or phone',
+                  hintText: isChats ? 'Search chats' : 'Search saved contacts by name or username',
                   hintStyle: const TextStyle(color: Colors.white54),
                   prefixIcon: const Icon(Icons.search, color: Colors.white54),
                   filled: true, fillColor: const Color(0xFF171717),
@@ -1968,29 +1968,24 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<List<Map<String, dynamic>>> _searchPublicProfiles() async {
     final query = _search.trim().toLowerCase();
     if (query.isEmpty) return [];
-    final profiles = FirebaseFirestore.instance.collection('publicProfiles');
-    final searches = <Future<QuerySnapshot<Map<String, dynamic>>>>[
-      profiles.where('username', isGreaterThanOrEqualTo: query)
-          .where('username', isLessThanOrEqualTo: '$query\uf8ff').limit(20).get(),
-      profiles.where('displayNameLower', isGreaterThanOrEqualTo: query)
-          .where('displayNameLower', isLessThanOrEqualTo: '$query\uf8ff').limit(20).get(),
-    ];
-    final digits = query.replaceAll(RegExp(r'[^0-9]'), '');
-    if (digits.length >= 3) {
-      searches.add(profiles.where('phoneSearch', isGreaterThanOrEqualTo: digits)
-          .where('phoneSearch', isLessThanOrEqualTo: '$digits\uf8ff').limit(20).get());
-    }
-    final results = await Future.wait(searches);
-    final found = <String, Map<String, dynamic>>{};
-    for (final result in results) {
-      for (final doc in result.docs) {
-        if (doc.id == FirebaseAuth.instance.currentUser?.uid) continue;
-        final data = doc.data();
-        found[doc.id] = {...data, 'uid': doc.id};
-      }
-    }
-    return found.values.toList()
-      ..sort((a, b) => (a['username'] ?? '').toString().compareTo((b['username'] ?? '').toString()));
+
+    // Manual username/name search is intentionally restricted to profiles
+    // already matched against numbers in this device's saved phone contacts.
+    // Never query the publicProfiles collection by username or display name.
+    final found = _matchedContacts.where((profile) {
+      final uid = (profile['uid'] ?? '').toString();
+      if (uid.isEmpty || uid == FirebaseAuth.instance.currentUser?.uid) return false;
+      final localName = (_contactNamesByUid[uid] ?? '').toLowerCase();
+      final displayName = (profile['displayName'] ?? '').toString().toLowerCase();
+      final username = (profile['username'] ?? '').toString().toLowerCase();
+      return localName.contains(query) ||
+          displayName.contains(query) ||
+          username.contains(query);
+    }).toList();
+
+    return found
+      ..sort((a, b) => (a['username'] ?? '').toString().compareTo(
+        (b['username'] ?? '').toString()));
   }
 
   Widget _publicProfileSearchList() {
