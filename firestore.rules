@@ -116,22 +116,22 @@ service cloud.firestore {
             request.resource.data.keys().hasOnly([
               'contactType', 'email', 'uid', 'username', 'name', 'createdAt'
             ])
-            && request.resource.data.contactType == 'email'
-            && request.resource.data.email is string
-            && request.resource.data.uid is string
-            && request.resource.data.uid == contactId
+            && request.resource.data.get('contactType', '') == 'email'
+            && request.resource.data.get('email', '') is string
+            && request.resource.data.get('uid', '') is string
+            && request.resource.data.get('uid', '') == contactId
             && request.resource.data.get('username', '') is string
-            && request.resource.data.name is string
+            && request.resource.data.get('name', '') is string
           )
           || (
             request.resource.data.keys().hasOnly([
               'contactType', 'uid', 'username', 'name', 'createdAt'
             ])
-            && request.resource.data.contactType == 'phone_match'
-            && request.resource.data.uid is string
-            && request.resource.data.uid == contactId
-            && request.resource.data.username is string
-            && request.resource.data.name is string
+            && request.resource.data.get('contactType', '') == 'phone_match'
+            && request.resource.data.get('uid', '') is string
+            && request.resource.data.get('uid', '') == contactId
+            && request.resource.data.get('username', '') is string
+            && request.resource.data.get('name', '') is string
           )
         );
     }
