@@ -2096,6 +2096,30 @@ class _HomeScreenState extends State<HomeScreen> {
         (b['username'] ?? '').toString()));
   }
 
+  Future<void> _saveEmailSearchResult(Map<String, dynamic> person) async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) throw StateError('Please sign in again.');
+    if (!user.emailVerified) {
+      throw StateError('Verify your email before adding contacts.');
+    }
+    final uid = (person['uid'] ?? '').toString();
+    final username = (person['username'] ?? '').toString().trim().toLowerCase();
+    final email = _search.trim().toLowerCase();
+    if (uid.isEmpty || uid == user.uid || username.isEmpty || !email.contains('@')) {
+      throw StateError('This account does not have a complete public profile yet.');
+    }
+    await FirebaseFirestore.instance
+        .collection('savedContacts').doc(user.uid).collection('contacts')
+        .doc(uid).set({
+      'contactType': 'email',
+      'email': email,
+      'uid': uid,
+      'username': username,
+      'name': (person['displayName'] ?? username).toString(),
+      'createdAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+  }
+
   Widget _publicProfileSearchList() {
     final query = _search.trim().toLowerCase();
     // Reuse one request for the current address. Recreating the Future during
@@ -2121,7 +2145,7 @@ class _HomeScreenState extends State<HomeScreen> {
         }
         if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
         final people = snapshot.data!;
-        if (people.isEmpty) return const Center(child: Text('No Hamza Jani users found.'));
+        if (people.isEmpty) return const Center(child: Padding(padding: EdgeInsets.all(24), child: Text('No account found for this email. The other person must verify their email and open the updated Hamza Jani app once before they can be found.', textAlign: TextAlign.center)));
         return ListView.builder(
           itemCount: people.length,
           itemBuilder: (context, index) {
@@ -2140,21 +2164,65 @@ class _HomeScreenState extends State<HomeScreen> {
                   style: TextStyle(color: online ? const Color(0xFFD4AF37) : Colors.grey)),
               trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                 IconButton(
+                  tooltip: 'Add contact',
+                  icon: const Icon(Icons.person_add_alt_1, color: Color(0xFFD4AF37)),
+                  onPressed: username.isEmpty ? null : () async {
+                    try {
+                      await _saveEmailSearchResult(person);
+                      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Contact added. You can now message or call this person.')),
+                      );
+                    } catch (e) {
+                      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Could not add contact: $e')),
+                      );
+                    }
+                  },
+                ),
+                IconButton(
                   tooltip: 'Message',
                   icon: const Icon(Icons.chat, color: Color(0xFFD4AF37)),
-                  onPressed: username.isEmpty ? null : () => Navigator.push(context, MaterialPageRoute(
-                    builder: (_) => ChatScreen(myName: myName, otherName: username),
-                  )),
+                  onPressed: username.isEmpty ? null : () async {
+                    try {
+                      await _saveEmailSearchResult(person);
+                      if (!mounted) return;
+                      await Navigator.push(context, MaterialPageRoute(
+                        builder: (_) => ChatScreen(myName: myName, otherName: username),
+                      ));
+                    } catch (e) {
+                      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Could not open chat: $e')),
+                      );
+                    }
+                  },
                 ),
                 IconButton(
                   tooltip: 'Voice call',
                   icon: const Icon(Icons.call, color: Color(0xFFD4AF37)),
-                  onPressed: username.isEmpty ? null : () => _startCall(username, false),
+                  onPressed: username.isEmpty ? null : () async {
+                    try {
+                      await _saveEmailSearchResult(person);
+                      if (mounted) await _startCall(username, false);
+                    } catch (e) {
+                      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Could not start call: $e')),
+                      );
+                    }
+                  },
                 ),
                 IconButton(
                   tooltip: 'Video call',
                   icon: const Icon(Icons.videocam, color: Color(0xFFD4AF37)),
-                  onPressed: username.isEmpty ? null : () => _startCall(username, true),
+                  onPressed: username.isEmpty ? null : () async {
+                    try {
+                      await _saveEmailSearchResult(person);
+                      if (mounted) await _startCall(username, true);
+                    } catch (e) {
+                      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Could not start video call: $e')),
+                      );
+                    }
+                  },
                 ),
               ]),
             );
