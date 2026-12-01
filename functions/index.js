@@ -187,13 +187,16 @@ exports.findUserByEmail = onCall(
     const username = typeof profile.username === "string" ? profile.username : "";
     if (!username) return { profile: null };
 
+    const lastSeen = profile.lastSeen?.toDate?.();
+    const isRecentlyActive = lastSeen instanceof Date &&
+      Date.now() - lastSeen.getTime() <= 2 * 60 * 1000;
     return {
       profile: {
         uid: target.uid,
         username,
         displayName: typeof profile.displayName === "string" ? profile.displayName : username,
         photoUrl: typeof profile.photoUrl === "string" ? profile.photoUrl : "",
-        online: profile.online === true,
+        online: profile.online === true && isRecentlyActive,
       },
     };
   }
