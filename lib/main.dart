@@ -1873,7 +1873,7 @@ class _HomeScreenState extends State<HomeScreen> {
       final directorySnapshot = await FirebaseFirestore.instance
           .collection('emailDirectory').doc(email).get();
       if (!directorySnapshot.exists) {
-        throw StateError('No verified Hamza Jani account was found for this email.');
+        throw StateError('No verified Hamza Jani account was found. Ask them to open the updated app once.');
       }
       final profile = directorySnapshot.data() ?? {};
       final otherUid = (profile['uid'] ?? '').toString();
@@ -2091,7 +2091,9 @@ class _HomeScreenState extends State<HomeScreen> {
           final error = snapshot.error;
           final message = error is FirebaseFunctionsException
               ? (error.message ?? 'Email search is temporarily unavailable.')
-              : 'Email search failed. Please try again.';
+              : error is FirebaseException
+                  ? (error.message ?? 'Email search is temporarily unavailable.')
+                  : error.toString().replaceFirst('Bad state: ', '');
           return Center(child: Padding(
             padding: const EdgeInsets.all(24),
             child: Text(message, textAlign: TextAlign.center),
