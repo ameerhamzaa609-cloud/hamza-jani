@@ -406,7 +406,7 @@ Future<void> _publishVerifiedEmailProfile(User user) async {
   await db.runTransaction((transaction) async {
     final claim = await transaction.get(claimRef);
     if (claim.exists && claim.data()?['uid'] != verifiedUser.uid) {
-      throw StateError('That username has already been taken. Please contact support before choosing another.');
+      throw StateError('That username was just taken. Please create the account again with a different username.');
     }
     transaction.set(claimRef, {
       'uid': verifiedUser.uid,
@@ -579,7 +579,7 @@ class _LoginScreenState extends State<LoginScreen> {
       setState(() => _message = 'Username must be 3–20 characters: lowercase letters, numbers or _.');
       return;
     }
-    if (!RegExp(r'^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$').hasMatch(email)) {
+    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
       setState(() => _message = 'Enter a valid email address.');
       return;
     }
@@ -598,6 +598,14 @@ class _LoginScreenState extends State<LoginScreen> {
       newUser = credential.user;
       if (newUser == null) throw StateError('Firebase did not return a user.');
       await newUser.updateDisplayName(username);
+
+      // Check availability while signed in, before sending the verification
+      // email. The username is claimed again transactionally after verification.
+      final existingClaim = await FirebaseFirestore.instance
+          .collection('usernameClaims').doc(username).get();
+      if (existingClaim.exists) {
+        throw StateError('That username is already taken. Please choose a different username.');
+      }
 
       // Keep registration details private until the user verifies their email.
       // No username claim or public profile is created at this stage.
