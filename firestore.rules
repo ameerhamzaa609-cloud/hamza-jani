@@ -24,6 +24,12 @@ service cloud.firestore {
           || request.auth.token.get('phone_number', '') != '');
     }
 
+    function verifiedEmailAccount() {
+      return signedIn()
+        && request.auth.token.get('email_verified', false) == true
+        && request.auth.token.get('email', '') != '';
+    }
+
     function canClaimLegacyUser(userId, data) {
       return signedIn()
         && !('uid' in data)
@@ -120,16 +126,16 @@ service cloud.firestore {
     // Email lookup supports one exact address at a time. Verified users may
     // GET a known email document but cannot list or enumerate the directory.
     match /emailDirectory/{email} {
-      allow get: if verifiedAccount();
+      allow get: if verifiedEmailAccount();
       allow list: if false;
-      allow create, update: if verifiedAccount()
+      allow create, update: if verifiedEmailAccount()
         && request.auth.token.get('email', '') == email
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.email == email
         && request.resource.data.keys().hasOnly([
           'uid', 'email', 'username', 'displayName', 'photoUrl', 'updatedAt'
         ]);
-      allow delete: if verifiedAccount()
+      allow delete: if verifiedEmailAccount()
         && request.auth.token.get('email', '') == email
         && resource.data.uid == request.auth.uid;
     }
