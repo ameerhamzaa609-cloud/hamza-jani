@@ -1655,7 +1655,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 onChanged: (v) => setState(() => _search = v.trim().toLowerCase()),
                 style: const TextStyle(color: Colors.white),
                 decoration: InputDecoration(
-                  hintText: isChats ? 'Search chats' : 'Search saved contacts by name or username',
+                  hintText: isChats ? 'Search chats' : 'Search by email or saved contact',
                   hintStyle: const TextStyle(color: Colors.white54),
                   prefixIcon: const Icon(Icons.search, color: Colors.white54),
                   filled: true, fillColor: const Color(0xFF171717),
@@ -1973,9 +1973,21 @@ class _HomeScreenState extends State<HomeScreen> {
     final query = _search.trim().toLowerCase();
     if (query.isEmpty) return [];
 
-    // Manual username/name search is intentionally restricted to profiles
-    // already matched against numbers in this device's saved phone contacts.
-    // Never query the publicProfiles collection by username or display name.
+    // Email lookup is performed by an authenticated callable. The server
+    // resolves the exact address and returns only that user's public profile;
+    // the app never downloads or exposes a directory of email addresses.
+    if (query.contains('@')) {
+      final callable = FirebaseFunctions.instanceFor(region: 'us-central1')
+          .httpsCallable('findUserByEmail');
+      final response = await callable.call({'email': query});
+      final data = Map<String, dynamic>.from(response.data as Map);
+      final profile = data['profile'];
+      if (profile is! Map) return [];
+      return [Map<String, dynamic>.from(profile)];
+    }
+
+    // Name/username search remains limited to profiles matched from saved
+    // phone contacts; email search does not require phonebook permission.
     final found = _matchedContacts.where((profile) {
       final uid = (profile['uid'] ?? '').toString();
       if (uid.isEmpty || uid == FirebaseAuth.instance.currentUser?.uid) return false;
