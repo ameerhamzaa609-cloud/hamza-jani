@@ -49,8 +49,8 @@ async function main() {
       });
     });
 
-    const alice = env.authenticatedContext('alice').firestore();
-    const bob = env.authenticatedContext('bob').firestore();
+    const alice = env.authenticatedContext('alice', { email_verified: true }).firestore();
+    const bob = env.authenticatedContext('bob', { email_verified: true }).firestore();
     const outsider = env.authenticatedContext('outsider').firestore();
     const phoneUser = env.authenticatedContext('phone-user', {
       phone_number: '+971501234567',
@@ -79,6 +79,16 @@ async function main() {
       username: 'user_alice12',
       discoverableByPhone: false,
       phoneNumber: '+971501234567',
+    }));
+
+    // Unverified email accounts cannot read or publish public profiles.
+    await assertSucceeds(getDoc(doc(alice, 'publicProfiles/alice')));
+    await assertFails(getDoc(doc(outsider, 'publicProfiles/alice')));
+    await assertFails(setDoc(doc(outsider, 'publicProfiles/outsider'), {
+      uid: 'outsider',
+      username: 'outsider',
+      displayName: 'Unverified',
+      discoverableByPhone: false,
     }));
 
     // Chats and messages: only the two recorded UIDs can access them.
