@@ -1413,6 +1413,37 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     _setupPush();
     _listenIncoming();
+    unawaited(_ensureEmailDirectoryEntry());
+  }
+
+  // Backfill exact-email discovery for existing verified users when they open
+  // the app after this update. New registrations publish this in the
+  // verification flow above.
+  Future<void> _ensureEmailDirectoryEntry() async {
+    try {
+      var user = FirebaseAuth.instance.currentUser;
+      if (user == null) return;
+      await user.reload();
+      user = FirebaseAuth.instance.currentUser;
+      final email = (user?.email ?? '').trim().toLowerCase();
+      if (user == null || !user.emailVerified || email.isEmpty ||
+          email.endsWith('@hamzajani.app')) return;
+      await user.getIdToken(true);
+      final profileSnapshot = await FirebaseFirestore.instance
+          .collection('publicProfiles').doc(user.uid).get();
+      if (!profileSnapshot.exists) return;
+      final profile = profileSnapshot.data() ?? {};
+      await FirebaseFirestore.instance.collection('emailDirectory').doc(email).set({
+        'uid': user.uid,
+        'email': email,
+        'username': (profile['username'] ?? '').toString(),
+        'displayName': (profile['displayName'] ?? profile['username'] ?? '').toString(),
+        'photoUrl': (profile['photoUrl'] ?? '').toString(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+    } catch (e) {
+      debugPrint('Email directory sync failed: $e');
+    }
   }
 
   Future<void> _setupPush() async {
