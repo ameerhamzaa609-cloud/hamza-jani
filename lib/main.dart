@@ -2036,14 +2036,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         throw StateError('Verify your email before adding contacts.');
       }
       await user.getIdToken(true);
-      final lookup = FirebaseFunctions.instanceFor(region: 'us-central1')
-          .httpsCallable('findUserByEmail');
-      final lookupResponse = await lookup.call<Map<String, dynamic>>({'email': email});
-      final rawProfile = lookupResponse.data['profile'];
-      if (rawProfile is! Map) {
+      final directorySnapshot = await FirebaseFirestore.instance
+          .collection('emailDirectory').doc(email).get();
+      if (!directorySnapshot.exists) {
         throw StateError('No verified Hamza Jani account was found for this email.');
       }
-      final profile = Map<String, dynamic>.from(rawProfile);
+      final profile = directorySnapshot.data() ?? <String, dynamic>{};
       final otherUid = (profile['uid'] ?? '').toString();
       final username = (profile['username'] ?? '').toString().trim().toLowerCase();
       if (otherUid.isEmpty || otherUid == user.uid || username.isEmpty) {
@@ -2242,11 +2240,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         throw StateError('Verify your email before searching for users.');
       }
       await user.getIdToken(true);
-      final callable = FirebaseFunctions.instanceFor(region: 'us-central1')
-          .httpsCallable('findUserByEmail');
-      final response = await callable.call<Map<String, dynamic>>({'email': query});
-      final profile = response.data['profile'];
-      if (profile is! Map) return [];
+      final directorySnapshot = await FirebaseFirestore.instance
+          .collection('emailDirectory').doc(query).get();
+      if (!directorySnapshot.exists) return [];
+      final profile = directorySnapshot.data() ?? <String, dynamic>{};
       final uid = (profile['uid'] ?? '').toString();
       final username = (profile['username'] ?? '').toString().trim().toLowerCase();
       if (uid.isEmpty || uid == user.uid || username.isEmpty) return [];
@@ -2907,8 +2904,6 @@ class _ChatScreenState extends State<ChatScreen> {
       final otherUid = await _resolveOtherUid();
       final chatRef = FirebaseFirestore.instance.collection('chats').doc(chatId);
       await chatRef.set({
-        'participants': [widget.myName, widget.otherName],
-        'participantUids': [me.uid, otherUid],
         'lastMessage': 'Voice message',
         'lastSender': widget.myName,
         'lastSenderUid': me.uid,
@@ -3035,7 +3030,7 @@ class _ChatScreenState extends State<ChatScreen> {
       if (me == null) throw StateError('Please sign in again.');
       final otherUid = await _resolveOtherUid();
       final chatRef=FirebaseFirestore.instance.collection('chats').doc(chatId);
-      await chatRef.set({'participants':[widget.myName,widget.otherName],'participantUids':[me.uid,otherUid],'lastMessage':t,'lastSender':widget.myName,'lastSenderUid':me.uid,'updatedAt':FieldValue.serverTimestamp()},SetOptions(merge:true));
+      await chatRef.set({'lastMessage':t,'lastSender':widget.myName,'lastSenderUid':me.uid,'updatedAt':FieldValue.serverTimestamp()},SetOptions(merge:true));
       final messageRef = await chatRef.collection('messages').add({'from':widget.myName,'to':widget.otherName,'senderUid':me.uid,'recipientUid':otherUid,'type':'text','text':t,'url':'','createdAt':FieldValue.serverTimestamp(),if (_replyTo != null) 'replyTo': _replyTo,'replyToId': _replyToId});
       await _notifyNewMessage(chatId, messageRef.id);
       if(mounted) setState(() { _msgCtrl.clear(); _replyTo = null; _replyToId = null; });
@@ -3130,9 +3125,13 @@ class _ChatScreenState extends State<ChatScreen> {
       final destination = FirebaseFirestore.instance.collection('chats').doc(destinationId);
       final data = message.data() as Map<String, dynamic>;
       final type = (data['type'] ?? 'text').toString();
+      final orderedForwardParticipants = <MapEntry<String, String>>[
+        MapEntry(widget.myName.trim().toLowerCase(), me.uid),
+        MapEntry(target.trim().toLowerCase(), recipient.id),
+      ]..sort((a, b) => a.key.compareTo(b.key));
       await destination.set({
-        'participants': [widget.myName, target],
-        'participantUids': [me.uid, recipient.id],
+        'participants': orderedForwardParticipants.map((entry) => entry.key).toList(),
+        'participantUids': orderedForwardParticipants.map((entry) => entry.value).toList(),
         'lastMessage': type == 'text' ? (data['text'] ?? '') : 'Forwarded ${type}',
         'lastSender': widget.myName,
         'lastSenderUid': me.uid,
@@ -3246,8 +3245,6 @@ class _ChatScreenState extends State<ChatScreen> {
       final chatRef = FirebaseFirestore.instance.collection('chats').doc(chatId);
       final label = kind == 'image' ? 'Photo' : 'Video';
       await chatRef.set({
-        'participants': [widget.myName, widget.otherName],
-        'participantUids': [me.uid, otherUid],
         'lastMessage': label,
         'lastSender': widget.myName,
         'lastSenderUid': me.uid,
