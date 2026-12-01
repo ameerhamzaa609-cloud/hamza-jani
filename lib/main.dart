@@ -217,6 +217,17 @@ class _HamzaJaniAppState extends State<HamzaJaniApp> {
             .resolvePlatformSpecificImplementation<
                 AndroidFlutterLocalNotificationsPlugin>()
             ?.createNotificationChannel(channel);
+        const messageChannel = AndroidNotificationChannel(
+          'hamza_messages',
+          'Hamza Jani Messages',
+          description: 'New chat messages',
+          importance: Importance.high,
+          playSound: true,
+        );
+        await localNotif
+            .resolvePlatformSpecificImplementation<
+                AndroidFlutterLocalNotificationsPlugin>()
+            ?.createNotificationChannel(messageChannel);
       } catch (e) {
         debugPrint('Notification initialization skipped: $e');
       }
@@ -1281,9 +1292,34 @@ class _HomeScreenState extends State<HomeScreen> {
       });
 
       FirebaseMessaging.onMessage.listen((msg) {
-        // App open but in background tab - show incoming screen
         if (msg.data['type'] == 'call') {
           _showIncoming(msg.data['callId'] ?? '', msg.data['caller'] ?? 'Unknown', msg.data['isVideo'] == 'true');
+        } else if (msg.data['type'] == 'message') {
+          // FCM notification payloads are displayed by Android in the
+          // background; show an in-app notification while Hamza Jani is open.
+          unawaited(() async {
+            try {
+              final title = msg.notification?.title ?? msg.data['senderName'] ?? 'New message';
+              final body = msg.notification?.body ?? 'You received a message';
+              await localNotif.show(
+                (msg.data['messageId'] ?? DateTime.now().millisecondsSinceEpoch.toString()).hashCode,
+                title,
+                body,
+                const NotificationDetails(
+                  android: AndroidNotificationDetails(
+                    'hamza_messages',
+                    'Hamza Jani Messages',
+                    channelDescription: 'New chat messages',
+                    importance: Importance.high,
+                    priority: Priority.high,
+                    playSound: true,
+                  ),
+                ),
+              );
+            } catch (e) {
+              debugPrint('Message notification failed: $e');
+            }
+          }());
         }
       });
       FirebaseMessaging.onMessageOpenedApp.listen((msg) {
