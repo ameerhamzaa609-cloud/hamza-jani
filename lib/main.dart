@@ -44,7 +44,7 @@ Future<void> playMessageTone() async {
 Uint8List _makeMessageToneWav() {
   const sampleRate = 16000;
   const seconds = 0.85;
-  const sampleCount = (sampleRate * seconds).round();
+  const sampleCount = 13600;
   const dataLength = sampleCount * 2;
   final bytes = Uint8List(44 + dataLength);
   final header = ByteData.sublistView(bytes);
