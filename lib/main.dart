@@ -2061,23 +2061,30 @@ class _HomeScreenState extends State<HomeScreen> {
     final query = _search.trim().toLowerCase();
     if (query.isEmpty) return [];
 
-    // Exact email lookup: verified users can GET one known email document,
-    // while Firestore rules prohibit listing the directory.
+    // Resolve exact email through the trusted callable, checking Firebase
+    // Authentication directly instead of relying on a client-synced directory.
     if (query.contains('@')) {
-      final user = FirebaseAuth.instance.currentUser;
-      if (user == null || !user.emailVerified) {
+      var user = FirebaseAuth.instance.currentUser;
+      if (user == null) throw StateError('Please sign in again.');
+      await user.reload();
+      user = FirebaseAuth.instance.currentUser;
+      if (user == null) throw StateError('Please sign in again.');
+      if (!user.emailVerified) {
         throw StateError('Verify your email before searching for users.');
       }
-      final result = await FirebaseFirestore.instance
-          .collection('emailDirectory').doc(query).get();
-      if (!result.exists) return [];
-      final profile = result.data() ?? {};
+      await user.getIdToken(true);
+      final callable = FirebaseFunctions.instanceFor(region: 'us-central1')
+          .httpsCallable('findUserByEmail');
+      final response = await callable.call<Map<String, dynamic>>({'email': query});
+      final profile = response.data['profile'];
+      if (profile is! Map) return [];
       final uid = (profile['uid'] ?? '').toString();
-      if (uid.isEmpty || uid == user.uid) return [];
+      final username = (profile['username'] ?? '').toString().trim().toLowerCase();
+      if (uid.isEmpty || uid == user.uid || username.isEmpty) return [];
       return [{
         'uid': uid,
-        'username': (profile['username'] ?? '').toString(),
-        'displayName': (profile['displayName'] ?? profile['username'] ?? '').toString(),
+        'username': username,
+        'displayName': (profile['displayName'] ?? username).toString(),
         'photoUrl': (profile['photoUrl'] ?? '').toString(),
         'online': profile['online'] == true,
       }];
@@ -2190,9 +2197,18 @@ class _HomeScreenState extends State<HomeScreen> {
                   onPressed: username.isEmpty ? null : () async {
                     try {
                       await _saveEmailSearchResult(person);
+                      final currentUser = FirebaseAuth.instance.currentUser;
+                      if (currentUser == null) throw StateError('Please sign in again.');
+                      final ownProfile = await FirebaseFirestore.instance
+                          .collection('publicProfiles').doc(currentUser.uid).get();
+                      final myUsername = (ownProfile.data()?['username'] ?? '')
+                          .toString().trim().toLowerCase();
+                      if (myUsername.isEmpty) {
+                        throw StateError('Complete your username in your profile before starting a chat.');
+                      }
                       if (!mounted) return;
                       await Navigator.push(context, MaterialPageRoute(
-                        builder: (_) => ChatScreen(myName: myName, otherName: username),
+                        builder: (_) => ChatScreen(myName: myUsername, otherName: username),
                       ));
                     } catch (e) {
                       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
@@ -2595,9 +2611,14 @@ class _ChatScreenState extends State<ChatScreen> {
       final me = FirebaseAuth.instance.currentUser;
       if (me == null) throw StateError('Please sign in again.');
       final otherUid = await _resolveOtherUid();
+      // Keep participant order identical on both devices for this chat ID.
+      final ordered = <MapEntry<String, String>>[
+        MapEntry(widget.myName.trim().toLowerCase(), me.uid),
+        MapEntry(widget.otherName.trim().toLowerCase(), otherUid),
+      ]..sort((a, b) => a.key.compareTo(b.key));
       await FirebaseFirestore.instance.collection('chats').doc(chatId).set({
-        'participants': [widget.myName, widget.otherName],
-        'participantUids': [me.uid, otherUid],
+        'participants': ordered.map((entry) => entry.key).toList(),
+        'participantUids': ordered.map((entry) => entry.value).toList(),
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
       if (mounted) {
