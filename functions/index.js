@@ -2,6 +2,7 @@ const { onDocumentCreated } = require("firebase-functions/v2/firestore");
 const { initializeApp } = require("firebase-admin/app");
 const { getFirestore } = require("firebase-admin/firestore");
 const { getMessaging } = require("firebase-admin/messaging");
+const { getAuth } = require("firebase-admin/auth");
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { defineSecret } = require("firebase-functions/params");
 
@@ -142,6 +143,61 @@ exports.notifyNewMessage = onDocumentCreated(
   }
 );
 
+
+
+/**
+ * Find exactly one verified Hamza Jani account by email.
+ * Only authenticated, email-verified callers may use this lookup. The email
+ * is never returned and no user directory is exposed to the client.
+ */
+exports.findUserByEmail = onCall(
+  { region: "us-central1", maxInstances: 10 },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Please sign in to search for users.");
+    }
+    if (request.auth.token.email_verified !== true) {
+      throw new HttpsError("permission-denied", "Verify your email before searching for users.");
+    }
+
+    const email = typeof request.data?.email === "string"
+      ? request.data.email.trim().toLowerCase()
+      : "";
+    if (!email || email.length > 254 ||
+        !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
+      throw new HttpsError("invalid-argument", "Enter a valid email address.");
+    }
+
+    let target;
+    try {
+      target = await getAuth().getUserByEmail(email);
+    } catch (error) {
+      if (error?.code === "auth/user-not-found") return { profile: null };
+      console.error("Email user lookup failed:", error);
+      throw new HttpsError("unavailable", "User search is temporarily unavailable.");
+    }
+    if (!target.emailVerified || target.uid === request.auth.uid) {
+      return { profile: null };
+    }
+
+    const profileDoc = await getFirestore()
+      .collection("publicProfiles").doc(target.uid).get();
+    if (!profileDoc.exists) return { profile: null };
+    const profile = profileDoc.data() || {};
+    const username = typeof profile.username === "string" ? profile.username : "";
+    if (!username) return { profile: null };
+
+    return {
+      profile: {
+        uid: target.uid,
+        username,
+        displayName: typeof profile.displayName === "string" ? profile.displayName : username,
+        photoUrl: typeof profile.photoUrl === "string" ? profile.photoUrl : "",
+        online: profile.online === true,
+      },
+    };
+  }
+);
 
 /**
  * Match a caller's own address-book numbers without exposing the public
