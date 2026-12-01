@@ -47,6 +47,10 @@ async function main() {
         createdByUid: 'alice',
         memberUids: ['alice'],
       });
+      await setDoc(doc(db, 'communities/community-group'), {
+        createdByUid: 'alice',
+        memberUids: ['alice', 'bob'],
+      });
     });
 
     const alice = env.authenticatedContext('alice', { email_verified: true }).firestore();
@@ -129,6 +133,20 @@ async function main() {
     await assertSucceeds(getDoc(doc(bob, 'statuses/status-1')));
     await assertSucceeds(getDoc(doc(alice, 'communities/community-1')));
     await assertFails(getDoc(doc(bob, 'communities/community-1')));
+    await assertSucceeds(setDoc(doc(alice, 'communities/community-group/messages/group-message-1'), {
+      senderUid: 'alice',
+      senderName: 'Alice',
+      text: 'Hello community',
+      createdAt: new Date(),
+    }));
+    await assertSucceeds(getDoc(doc(bob, 'communities/community-group/messages/group-message-1')));
+    await assertFails(getDoc(doc(outsider, 'communities/community-group/messages/group-message-1')));
+    await assertFails(setDoc(doc(alice, 'communities/community-group/messages/group-message-2'), {
+      senderUid: 'bob',
+      senderName: 'Bob',
+      text: 'Spoofed group message',
+      createdAt: new Date(),
+    }));
 
     console.log('PASS: Firestore security rules tests completed.');
   } finally {
