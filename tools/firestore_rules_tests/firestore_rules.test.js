@@ -30,7 +30,9 @@ async function main() {
         participantUids: ['alice', 'bob'],
       });
       await setDoc(doc(db, 'chats/alice-legacy'), {
-        participants: ['alice', 'bob'],
+        // Alice's public profile is changed to user_alice12 below before
+        // the legacy migration is exercised.
+        participants: ['user_alice12', 'bob'],
         lastMessage: 'old message',
       });
       await setDoc(doc(db, 'publicProfiles/alice'), {
