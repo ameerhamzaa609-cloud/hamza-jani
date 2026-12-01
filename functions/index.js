@@ -3,6 +3,7 @@ const { initializeApp } = require("firebase-admin/app");
 const { getFirestore } = require("firebase-admin/firestore");
 const { getMessaging } = require("firebase-admin/messaging");
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
+const { defineSecret } = require("firebase-functions/params");
 
 initializeApp();
 
@@ -135,5 +136,117 @@ exports.findContactsOnHamzaJani = onCall(
     }
 
     return { matches };
+  }
+);
+
+
+// Gemini is used only from trusted server-side functions. The API key is stored
+// in Firebase Secret Manager and is never shipped inside the Android app.
+const GEMINI_API_KEY = defineSecret("GEMINI_API_KEY");
+
+async function generateHamzaText(contents, maxOutputTokens = 1200) {
+  const apiKey = GEMINI_API_KEY.value();
+  if (!apiKey) {
+    throw new HttpsError("failed-precondition", "Hamza AI is not configured by the app administrator yet.");
+  }
+
+  const response = await fetch(
+    "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": apiKey,
+      },
+      body: JSON.stringify({
+        contents,
+        generationConfig: {
+          temperature: 0.35,
+          maxOutputTokens,
+        },
+      }),
+    }
+  );
+
+  if (!response.ok) {
+    console.error("Gemini request failed with HTTP status:", response.status);
+    if (response.status === 429) {
+      throw new HttpsError("resource-exhausted", "The AI service is busy. Please try again shortly.");
+    }
+    throw new HttpsError("unavailable", "The AI service is temporarily unavailable.");
+  }
+
+  const result = await response.json();
+  const answer = (result.candidates?.[0]?.content?.parts || [])
+    .map((part) => typeof part.text === "string" ? part.text : "")
+    .join("")
+    .trim();
+
+  if (!answer) {
+    throw new HttpsError("unavailable", "The AI service returned an empty answer.");
+  }
+  return answer;
+}
+
+exports.translateMessage = onCall(
+  { region: "us-central1", secrets: [GEMINI_API_KEY], maxInstances: 10 },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Please sign in to translate messages.");
+    }
+    const text = typeof request.data?.text === "string" ? request.data.text.trim() : "";
+    const targetLanguage = typeof request.data?.targetLanguage === "string"
+      ? request.data.targetLanguage.trim()
+      : "";
+    if (!text || text.length > 5000 || !targetLanguage || targetLanguage.length > 80) {
+      throw new HttpsError("invalid-argument", "Provide a message (up to 5,000 characters) and a target language.");
+    }
+
+    const translation = await generateHamzaText([{
+      role: "user",
+      parts: [{
+        text: "Translate the following message into " + targetLanguage +
+          ". Preserve the original meaning, names, numbers, emojis, and tone. " +
+          "Return only the translation, without explanations or quotation marks.\\n\\n" + text,
+      }],
+    }], 1400);
+
+    return { translation, targetLanguage };
+  }
+);
+
+exports.askHamzaAI = onCall(
+  { region: "us-central1", secrets: [GEMINI_API_KEY], maxInstances: 10 },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Please sign in to use Hamza AI.");
+    }
+    const message = typeof request.data?.message === "string" ? request.data.message.trim() : "";
+    if (!message || message.length > 4000) {
+      throw new HttpsError("invalid-argument", "Enter a message of up to 4,000 characters.");
+    }
+
+    const suppliedHistory = Array.isArray(request.data?.history) ? request.data.history.slice(-10) : [];
+    const contents = [];
+    for (const item of suppliedHistory) {
+      if (!item || !["user", "model"].includes(item.role) ||
+          typeof item.text !== "string" || !item.text.trim() || item.text.length > 4000) {
+        continue;
+      }
+      contents.push({ role: item.role, parts: [{ text: item.text.trim() }] });
+    }
+    contents.push({
+      role: "user",
+      parts: [{
+        text: "You are Hamza AI, the helpful assistant inside the Hamza Jani messaging app. " +
+          "Be clear, respectful, and concise. Do not claim to access a user's private chats, contacts, " +
+          "files, or account unless that information is explicitly included in this request. " +
+          "If asked to perform an app action, explain what the user can do in the app; do not claim " +
+          "an action was completed. User message: " + message,
+      }],
+    });
+
+    const reply = await generateHamzaText(contents, 1400);
+    return { reply };
   }
 );
