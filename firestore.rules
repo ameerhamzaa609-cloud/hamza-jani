@@ -91,21 +91,26 @@ service cloud.firestore {
     }
 
     function canUpgradeLegacyChat() {
+      // Use a two-item fallback before indexing so malformed legacy updates
+      // are rejected safely instead of causing missing-field evaluation errors.
+      let rawIds = request.resource.data.get('participantUids', ['__missing__', '__missing__']);
+      let ids = rawIds is list && rawIds.size() == 2
+        ? rawIds
+        : ['__missing__', '__missing__'];
+      let names = resource.data.get('participants', []);
+      let otherUid = ids[0] == request.auth.uid ? ids[1] : ids[0];
       return signedIn()
         && !('participantUids' in resource.data)
         && 'participants' in resource.data
-        && resource.data.participants is list
-        && resource.data.participants.size() == 2
+        && names is list
+        && names.size() == 2
         && 'participantUids' in request.resource.data
-        && request.resource.data.participantUids is list
-        && request.resource.data.participantUids.size() == 2
-        && request.auth.uid in request.resource.data.participantUids
-        && request.resource.data.participants == resource.data.participants
-        // Both UIDs must map to the two legacy usernames before migration.
-        && exists(/databases/$(database)/documents/publicProfiles/$(request.resource.data.participantUids[0]))
-        && exists(/databases/$(database)/documents/publicProfiles/$(request.resource.data.participantUids[1]))
-        && get(/databases/$(database)/documents/publicProfiles/$(request.resource.data.participantUids[0])).data.username in resource.data.participants
-        && get(/databases/$(database)/documents/publicProfiles/$(request.resource.data.participantUids[1])).data.username in resource.data.participants
+        && rawIds is list
+        && rawIds.size() == 2
+        && request.auth.uid in ids
+        && request.resource.data.participants == names
+        && get(/databases/$(database)/documents/publicProfiles/$(request.auth.uid)).data.username in names
+        && get(/databases/$(database)/documents/publicProfiles/$(otherUid)).data.username in names
         && request.resource.data.diff(resource.data).affectedKeys()
           .hasOnly(['participantUids', 'lastMessage', 'lastSender', 'lastSenderUid', 'updatedAt']);
     }
