@@ -77,48 +77,47 @@ jobs:
           if not gradle_files:
               raise SystemExit("ERROR: No Android plugin Gradle files found in pub cache.")
 
-          def upgrade_line(line):
-              # Handles: compileSdk 34, compileSdk = 34,
-              # compileSdkVersion 34, compileSdkVersion = 34,
-              # and compileSdkVersion(34), without relying on regex escaping.
+          def sdk_version(line):
               end = len(line.rstrip())
-              suffix = ""
               if end > 0 and line[end - 1] == ")":
-                  suffix = ")"
                   end -= 1
               start = end
               while start > 0 and line[start - 1].isdigit():
                   start -= 1
               if start == end or "compileSdk" not in line[:start]:
-                  return line, None
+                  return None
               try:
-                  version = int(line[start:end])
+                  return start, end, int(line[start:end])
               except ValueError:
-                  return line, None
-              if 33 <= version <= 35:
-                  return line[:start] + "36" + line[end:], version
+                  return None
+
+          def upgrade_line(line):
+              match = sdk_version(line)
+              if match is None:
+                  return line
+              start, end, version = match
               if version < 36:
-                  return line, version
-              return line, None
+                  return line[:start] + "36" + line[end:]
+              return line
 
           changed = []
-          remaining = []
           for gradle_file in gradle_files:
               original = gradle_file.read_text()
-              output = []
-              for number, line in enumerate(original.splitlines(keepends=True), start=1):
-                  updated, version = upgrade_line(line)
-                  output.append(updated)
-                  if version is not None and version < 36:
-                      remaining.append(f"{gradle_file}:{number}: {line.strip()}")
-              updated_text = "".join(output)
-              if updated_text != original:
-                  gradle_file.write_text(updated_text)
+              updated = "".join(upgrade_line(line) for line in original.splitlines(keepends=True))
+              if updated != original:
+                  gradle_file.write_text(updated)
                   changed.append(str(gradle_file))
 
           print(f"Updated {len(changed)} Android plugin Gradle files to compile SDK 36.")
           for path in changed:
               print(path)
+
+          remaining = []
+          for gradle_file in gradle_files:
+              for number, line in enumerate(gradle_file.read_text().splitlines(), start=1):
+                  match = sdk_version(line)
+                  if match is not None and match[2] < 36:
+                      remaining.append(f"{gradle_file}:{number}: {line.strip()}")
           if remaining:
               raise SystemExit("ERROR: Android plugins still declare compile SDK below 36:\\n" + "\\n".join(remaining))
           print("Verified: all numeric Android plugin compile SDK declarations are 36 or newer.")
