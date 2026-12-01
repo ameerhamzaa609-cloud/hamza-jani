@@ -3049,7 +3049,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           }
         },
         verificationFailed: (error) {
-          if (mounted) setState(() { _phoneBusy = false; _phoneMessage = 'Phone verification failed: \${error.message ?? error.code}'; });
+          if (mounted) setState(() { _phoneBusy = false; _phoneMessage = 'Phone verification failed: ${error.message ?? error.code}'; });
         },
         codeSent: (id, _) {
           if (mounted) setState(() { _verificationId = id; _phoneBusy = false; _phoneMessage = 'Code sent. Enter the 6-digit code.'; });
@@ -3112,7 +3112,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       final isPhoneUsername = widget.myName.startsWith('+') &&
           RegExp(r'^\+[1-9][0-9]{7,14}$').hasMatch(widget.myName);
       final publicUsername = isPhoneUsername && !_discoverable
-          ? 'user_\${user.uid.substring(0, 8)}'
+          ? 'user_${user.uid.substring(0, 8)}'
           : widget.myName;
       await _userRef.set({
         'uid': user.uid,
