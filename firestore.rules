@@ -166,6 +166,22 @@ service cloud.firestore {
         && request.resource.data.createdByUid == request.auth.uid;
       allow delete: if signedIn()
         && resource.data.createdByUid == request.auth.uid;
+
+      match /messages/{messageId} {
+        function parentCommunity() {
+          return get(/databases/$(database)/documents/communities/$(communityId)).data;
+        }
+        allow read: if signedIn()
+          && request.auth.uid in parentCommunity().memberUids;
+        allow create: if signedIn()
+          && request.auth.uid in parentCommunity().memberUids
+          && request.resource.data.senderUid == request.auth.uid
+          && request.resource.data.keys().hasOnly(['senderUid', 'senderName', 'text', 'createdAt'])
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 4000;
+        allow update, delete: if false;
+      }
     }
   }
 }
