@@ -2151,6 +2151,34 @@ class _ChatScreenState extends State<ChatScreen> {
     super.dispose();
   }
 
+  Future<void> _notifyNewMessage(String targetChatId, String messageId) async {
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null) return;
+      final firebaseIdToken = await user.getIdToken();
+      if (firebaseIdToken == null || firebaseIdToken.isEmpty) return;
+
+      final response = await http.post(
+        Uri.parse('https://sqbbyxeocapubkjhtojj.supabase.co/functions/v1/swift-service'),
+        headers: {
+          'Authorization': 'Bearer $firebaseIdToken',
+          'apikey': 'sb_publishable_FzcCZURrUIy0CifPCJgp1w_I45k2CMP',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({
+          'chatId': targetChatId,
+          'messageId': messageId,
+        }),
+      );
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        debugPrint('Push notification request failed (${response.statusCode}): ${response.body}');
+      }
+    } catch (e) {
+      // The message is already saved; a notification failure must not undo sending.
+      debugPrint('Push notification request error: $e');
+    }
+  }
+
   Future<void> _startVoiceRecording() async {
     if (_uploading || _isRecordingVoice) return;
     try {
@@ -2197,7 +2225,7 @@ class _ChatScreenState extends State<ChatScreen> {
         'lastSenderUid': me.uid,
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
-      await chatRef.collection('messages').add({
+      final messageRef = await chatRef.collection('messages').add({
         'from': widget.myName,
         'to': widget.otherName,
         'senderUid': me.uid,
@@ -2208,6 +2236,7 @@ class _ChatScreenState extends State<ChatScreen> {
         'fileName': p.basename(path),
         'createdAt': FieldValue.serverTimestamp(),
       });
+      await _notifyNewMessage(chatId, messageRef.id);
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Could not send voice message: $e')),
@@ -2315,7 +2344,8 @@ class _ChatScreenState extends State<ChatScreen> {
       final otherUid = await _resolveOtherUid();
       final chatRef=FirebaseFirestore.instance.collection('chats').doc(chatId);
       await chatRef.set({'participants':[widget.myName,widget.otherName],'participantUids':[me.uid,otherUid],'lastMessage':t,'lastSender':widget.myName,'lastSenderUid':me.uid,'updatedAt':FieldValue.serverTimestamp()},SetOptions(merge:true));
-      await chatRef.collection('messages').add({'from':widget.myName,'to':widget.otherName,'senderUid':me.uid,'recipientUid':otherUid,'type':'text','text':t,'url':'','createdAt':FieldValue.serverTimestamp(),if (_replyTo != null) 'replyTo': _replyTo,'replyToId': _replyToId});
+      final messageRef = await chatRef.collection('messages').add({'from':widget.myName,'to':widget.otherName,'senderUid':me.uid,'recipientUid':otherUid,'type':'text','text':t,'url':'','createdAt':FieldValue.serverTimestamp(),if (_replyTo != null) 'replyTo': _replyTo,'replyToId': _replyToId});
+      await _notifyNewMessage(chatId, messageRef.id);
       if(mounted) setState(() { _msgCtrl.clear(); _replyTo = null; _replyToId = null; });
     } catch (e) {
       debugPrint('Message send failed for $chatId: $e');
@@ -2416,7 +2446,7 @@ class _ChatScreenState extends State<ChatScreen> {
         'lastSenderUid': me.uid,
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
-      await destination.collection('messages').add({
+      final forwardedRef = await destination.collection('messages').add({
         'from': widget.myName,
         'to': target,
         'senderUid': me.uid,
@@ -2428,6 +2458,7 @@ class _ChatScreenState extends State<ChatScreen> {
         'forwarded': true,
         'createdAt': FieldValue.serverTimestamp(),
       });
+      await _notifyNewMessage(destinationId, forwardedRef.id);
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Message forwarded.')));
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Forward failed: $e')));
@@ -2530,7 +2561,7 @@ class _ChatScreenState extends State<ChatScreen> {
         'lastSenderUid': me.uid,
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
-      await chatRef.collection('messages').add({
+      final messageRef = await chatRef.collection('messages').add({
         'from': widget.myName,
         'to': widget.otherName,
         'senderUid': me.uid,
@@ -2541,6 +2572,7 @@ class _ChatScreenState extends State<ChatScreen> {
         'fileName': p.basename(file.path),
         'createdAt': FieldValue.serverTimestamp(),
       });
+      await _notifyNewMessage(chatId, messageRef.id);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
