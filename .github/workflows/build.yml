@@ -75,26 +75,20 @@ jobs:
               set(cache.glob("**/android/build.gradle"))
               | set(cache.glob("**/android/build.gradle.kts"))
           )
+          if not gradle_files:
+              raise SystemExit("ERROR: No Android plugin Gradle files found in pub cache.")
 
           def patch_compile_sdk(text):
-              # Groovy: compileSdk 33 / compileSdkVersion 33
-              # Groovy/Kotlin DSL: compileSdk = 33
-              # Also accept the parenthesized compileSdkVersion(33) form.
-              text = re.sub(
-                  r'(?m)^(\s*compileSdkVersion)\s*(?:=\s*)?\(?\s*33\s*\)?\s*$',
-                  r'\1 36',
-                  text,
-              )
-              text = re.sub(
-                  r'(?m)^(\s*compileSdk)\s*=\s*33\s*$',
-                  r'\1 = 36',
-                  text,
-              )
-              text = re.sub(
-                  r'(?m)^(\s*compileSdk)\s+33\s*$',
-                  r'\1 36',
-                  text,
-              )
+              # Support Groovy and Kotlin DSL forms, including versions 33, 34 and 35.
+              patterns = [
+                  (r'(?m)^(\\s*compileSdkVersion)\\s*\\(\\s*3[0-5]\\s*\\)\\s*$', r'\\1(36)'),
+                  (r'(?m)^(\\s*compileSdkVersion)\\s*=\\s*3[0-5]\\s*$', r'\\1 = 36'),
+                  (r'(?m)^(\\s*compileSdkVersion)\\s+3[0-5]\\s*$', r'\\1 36'),
+                  (r'(?m)^(\\s*compileSdk)\\s*=\\s*3[0-5]\\s*$', r'\\1 = 36'),
+                  (r'(?m)^(\\s*compileSdk)\\s+3[0-5]\\s*$', r'\\1 36'),
+              ]
+              for pattern, replacement in patterns:
+                  text = re.sub(pattern, replacement, text)
               return text
 
           changed = []
@@ -109,26 +103,21 @@ jobs:
           for path in changed:
               print(path)
 
-          firebase_auth_files = sorted(
-              set(cache.glob("**/firebase_auth-*/android/build.gradle"))
-              | set(cache.glob("**/firebase_auth-*/android/build.gradle.kts"))
+          # Fail early if any plugin still declares a numeric compile SDK below 36.
+          low_sdk = re.compile(
+              r'^\\s*compileSdk(?:Version)?\\s*(?:=\\s*)?(?:\\(\\s*)?(3[0-5])\\b',
+              re.MULTILINE,
           )
-          if not firebase_auth_files:
-              raise SystemExit("ERROR: firebase_auth Android Gradle file was not found.")
+          failures = []
+          for gradle_file in gradle_files:
+              content = gradle_file.read_text()
+              for match in low_sdk.finditer(content):
+                  line = content.count("\\n", 0, match.start()) + 1
+                  failures.append(f"{gradle_file}:{line}: {content.splitlines()[line-1].strip()}")
+          if failures:
+              raise SystemExit("ERROR: Android plugins still declare compile SDK below 36:\\n" + "\\n".join(failures))
 
-          for path in firebase_auth_files:
-              content = path.read_text()
-              print(f"===== firebase_auth Gradle file after patch: {path} =====")
-              print(content)
-              if re.search(
-                  r'(?m)^\s*compileSdk(?:Version)?\s*(?:=\s*)?(?:\(\s*)?33\b',
-                  content,
-              ):
-                  raise SystemExit(
-                      f"ERROR: firebase_auth still contains compileSdk 33: {path}"
-                  )
-
-          print("Verified: firebase_auth no longer contains compileSdk 33; proceeding to APK build.")
+          print("Verified: all numeric Android plugin compile SDK declarations are 36 or newer.")
           PY
 
       - name: Build Release APK
