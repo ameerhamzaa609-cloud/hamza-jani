@@ -144,6 +144,64 @@ final FlutterLocalNotificationsPlugin localNotif = FlutterLocalNotificationsPlug
 @pragma('vm:entry-point')
 Future<void> _firebaseBgHandler(RemoteMessage msg) async {
   await Firebase.initializeApp();
+
+  // Data-only FCM messages do not display themselves in Android's tray.
+  // Render them locally when the app is in the background or terminated.
+  if (msg.notification != null) return; // Android displays notification payloads.
+  final data = msg.data;
+  final type = (data['type'] ?? '').toString();
+  final isMessage = type == 'message' || data.containsKey('messageId');
+  final isCall = type == 'call' || data.containsKey('callId');
+  if (!isMessage && !isCall) return;
+
+  const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+  await localNotif.initialize(
+    const InitializationSettings(android: androidInit),
+  );
+  const channel = AndroidNotificationChannel(
+    'hamza_messages',
+    'Hamza Jani Messages',
+    description: 'New chat messages',
+    importance: Importance.high,
+    playSound: true,
+  );
+  await localNotif
+      .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+      ?.createNotificationChannel(channel);
+  const callsChannel = AndroidNotificationChannel(
+    'hamza_calls',
+    'Hamza Jani Calls',
+    description: 'Incoming calls',
+    importance: Importance.max,
+    playSound: true,
+  );
+  await localNotif
+      .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+      ?.createNotificationChannel(callsChannel);
+
+  final title = isCall
+      ? 'Hamza Jani - Incoming Call'
+      : (data['senderName'] ?? data['title'] ?? 'New message').toString();
+  final body = isCall
+      ? '${data['caller'] ?? data['senderName'] ?? 'Someone'} is calling you'
+      : (data['body'] ?? data['text'] ?? 'You received a message').toString();
+  final idSource = (data['messageId'] ?? data['callId'] ??
+      DateTime.now().millisecondsSinceEpoch).toString();
+  await localNotif.show(
+    idSource.hashCode & 0x7fffffff,
+    title,
+    body,
+    NotificationDetails(
+      android: AndroidNotificationDetails(
+        isCall ? 'hamza_calls' : 'hamza_messages',
+        isCall ? 'Hamza Jani Calls' : 'Hamza Jani Messages',
+        importance: isCall ? Importance.max : Importance.high,
+        priority: isCall ? Priority.max : Priority.high,
+        playSound: true,
+      ),
+    ),
+    payload: jsonEncode(data),
+  );
 }
 
 Future<String?> uploadToCloudinary(File file, String type) async {
@@ -1271,13 +1329,21 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _setupPush() async {
     try {
-      await FirebaseMessaging.instance.requestPermission(alert: true, badge: true, sound: true);
-      String? token = await FirebaseMessaging.instance.getToken();
-      if (token != null) {
-        final uid = FirebaseAuth.instance.currentUser?.uid;
-        if (uid != null) {
-          await FirebaseFirestore.instance.collection('privateUsers').doc(uid).set({'fcmToken': token}, SetOptions(merge: true));
-        }
+      await FirebaseMessaging.instance.setAutoInitEnabled(true);
+      final permission = await FirebaseMessaging.instance.requestPermission(
+        alert: true, badge: true, sound: true,
+      );
+      debugPrint('Notification permission: ${permission.authorizationStatus}');
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      final token = await FirebaseMessaging.instance.getToken();
+      if (token == null || token.isEmpty) {
+        debugPrint('FCM token is not available on this device yet.');
+      } else if (uid != null) {
+        await FirebaseFirestore.instance.collection('privateUsers').doc(uid)
+            .set({'fcmToken': token}, SetOptions(merge: true));
+        debugPrint('FCM token saved for signed-in user.');
+      } else {
+        debugPrint('Cannot save FCM token: no signed-in Firebase user.');
       }
 
       // Keep the server-side call destination current when FCM rotates a token.
