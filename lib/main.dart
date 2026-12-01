@@ -1284,11 +1284,31 @@ class _SettingsScreenState extends State<SettingsScreen> {
       sections.add(_group([for (int i=0;i<primary.length;i++) ...[if(i>0)_divider(), primary[i]]]));
     }
     final help = <Widget>[];
-    if (show('Help and feedback')) help.add(_tile(Icons.help_outline, 'Help and feedback', onTap: () => showDialog<void>(
-      context: context, builder: (c) => AlertDialog(backgroundColor: const Color(0xFF242424),
-        title: const Text('Help and feedback', style: TextStyle(color: Colors.white)),
-        content: const Text('For help with Hamza Jani, contact the app support team.', style: TextStyle(color: Colors.white70)),
-        actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('CLOSE'))])));
+    if (show('Help and feedback')) {
+      help.add(_tile(
+        Icons.help_outline,
+        'Help and feedback',
+        onTap: () {
+          showDialog<void>(
+            context: context,
+            builder: (dialogContext) => AlertDialog(
+              backgroundColor: const Color(0xFF242424),
+              title: const Text('Help and feedback', style: TextStyle(color: Colors.white)),
+              content: const Text(
+                'For help with Hamza Jani, contact the app support team.',
+                style: TextStyle(color: Colors.white70),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext),
+                  child: const Text('CLOSE'),
+                ),
+              ],
+            ),
+          );
+        },
+      ));
+    }
     if (show('Invite a friend')) help.add(_tile(Icons.favorite_border, 'Invite a friend', onTap: _invite));
     if (help.isNotEmpty) sections.add(_group([for(int i=0;i<help.length;i++) ...[if(i>0)_divider(),help[i]]]));
     if (show('Accounts Center')) sections.add(_group([_tile(Icons.all_inclusive, 'Accounts Center',
