@@ -1350,6 +1350,7 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   int _tab = 0;
   bool _showHistory = false;
+  String _chatFilter = 'All';
   final _searchCtrl = TextEditingController();
   String _search = '';
   StreamSubscription? _incomingSub;
@@ -1558,113 +1559,180 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    const bg = Color(0xFF050505);
+    const gold = Color(0xFFD4AF37);
+    final isChats = _tab == 0;
+    final isContacts = _tab == 3 && !_showHistory;
+    final title = _tab == 0 ? 'Chats' : _tab == 1 ? 'Updates' : _tab == 2 ? 'Tools' : (_showHistory ? 'Calls' : 'Contacts');
     return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          const ['Chats', 'Updates', 'Communities', 'Calls'][_tab],
-          style: const TextStyle(color: Color(0xFFD4AF37), fontWeight: FontWeight.w600),
-        ),
-        backgroundColor: const Color(0xFF101010),
-        foregroundColor: Colors.white,
-        actions: [
-          IconButton(icon: const Icon(Icons.auto_awesome, color: Color(0xFFD4AF37)), tooltip: 'Hamza AI', onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const HamzaAIChatScreen()))),
-          IconButton(icon: const Icon(Icons.settings), tooltip: 'Settings', onPressed: _openSettings),
-          IconButton(icon: const Icon(Icons.logout), tooltip: 'Log out', onPressed: () async {
-            await FirebaseFirestore.instance.collection('users').doc(myName).set({'online': false}, SetOptions(merge: true));
-            await FirebaseFirestore.instance.collection('publicProfiles').doc(FirebaseAuth.instance.currentUser!.uid).set({'online':false},SetOptions(merge:true));
-            await FirebaseAuth.instance.signOut();
-          }),
-        ],
+      backgroundColor: bg,
+      appBar: null,
+      body: SafeArea(
+        child: Column(children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 8, 18, 12),
+            child: SizedBox(height: 54, child: Row(children: [
+              if (isChats)
+                IconButton(
+                  tooltip: 'More options',
+                  onPressed: _openSettings,
+                  icon: const Icon(Icons.more_horiz, size: 30, color: Colors.white),
+                  style: IconButton.styleFrom(backgroundColor: const Color(0xFF202020), shape: const CircleBorder()),
+                )
+              else
+                IconButton(
+                  tooltip: 'Back to chats',
+                  onPressed: () => setState(() { _tab = 0; _showHistory = false; }),
+                  icon: const Icon(Icons.arrow_back, color: Colors.white),
+                ),
+              Expanded(child: Center(child: Text(title, style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w700)))),
+              if (isChats) ...[
+                IconButton(
+                  tooltip: 'Camera',
+                  onPressed: () => setState(() => _tab = 1),
+                  icon: const Icon(Icons.camera_alt, color: Colors.white, size: 25),
+                  style: IconButton.styleFrom(backgroundColor: const Color(0xFF202020), shape: const CircleBorder()),
+                ),
+                const SizedBox(width: 8),
+                IconButton(
+                  tooltip: 'New chat',
+                  onPressed: () => setState(() { _tab = 3; _showHistory = false; _search = ''; _searchCtrl.clear(); }),
+                  icon: const Icon(Icons.add, color: Colors.black, size: 30),
+                  style: IconButton.styleFrom(backgroundColor: Colors.white, shape: const CircleBorder()),
+                ),
+              ] else
+                IconButton(
+                  tooltip: 'Hamza AI',
+                  onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const HamzaAIChatScreen())),
+                  icon: const Icon(Icons.auto_awesome, color: gold),
+                ),
+            ])),
+          ),
+          if (isChats) ...[
+            SizedBox(height: 48, child: ListView(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              scrollDirection: Axis.horizontal,
+              children: [
+                for (final filter in ['All', 'Unread', 'Favorites', 'Groups'])
+                  Padding(
+                    padding: const EdgeInsets.only(right: 9),
+                    child: ChoiceChip(
+                      label: Text(filter),
+                      selected: _chatFilter == filter,
+                      onSelected: (_) => setState(() => _chatFilter = filter),
+                      selectedColor: const Color(0xFF3A3322),
+                      backgroundColor: const Color(0xFF151515),
+                      side: BorderSide(color: _chatFilter == filter ? gold : const Color(0xFF333333)),
+                      labelStyle: TextStyle(color: _chatFilter == filter ? Colors.white : Colors.white70, fontWeight: FontWeight.w600),
+                      showCheckmark: false,
+                    ),
+                  ),
+                ActionChip(
+                  label: const Icon(Icons.add, color: Colors.white),
+                  backgroundColor: const Color(0xFF151515),
+                  side: const BorderSide(color: Color(0xFF333333)),
+                  onPressed: () => setState(() { _tab = 3; _showHistory = false; }),
+                ),
+              ],
+            )),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(22, 16, 22, 8),
+              child: Row(children: [
+                const Icon(Icons.archive_outlined, color: Colors.white60, size: 22),
+                const SizedBox(width: 22),
+                const Expanded(child: Text('Archived', style: TextStyle(color: Colors.white70, fontWeight: FontWeight.w600, fontSize: 16))),
+                TextButton(onPressed: () => setState(() => _chatFilter = _chatFilter == 'Archived' ? 'All' : 'Archived'),
+                  child: Text(_chatFilter == 'Archived' ? 'Show all' : 'View', style: const TextStyle(color: gold))),
+              ]),
+            ),
+          ],
+          if (isChats || isContacts)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: SizedBox(height: 46, child: TextField(
+                controller: _searchCtrl,
+                onChanged: (v) => setState(() => _search = v.trim().toLowerCase()),
+                style: const TextStyle(color: Colors.white),
+                decoration: InputDecoration(
+                  hintText: isChats ? 'Search chats' : 'Search by username, name or phone',
+                  hintStyle: const TextStyle(color: Colors.white54),
+                  prefixIcon: const Icon(Icons.search, color: Colors.white54),
+                  filled: true, fillColor: const Color(0xFF171717),
+                  contentPadding: EdgeInsets.zero,
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
+                ),
+              )),
+            ),
+          if (isContacts)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+              child: Row(children: [
+                Expanded(child: OutlinedButton.icon(onPressed: _contactsLoading ? null : _loadDeviceContacts,
+                  icon: const Icon(Icons.sync), label: const Text('Sync phonebook'),
+                  style: OutlinedButton.styleFrom(foregroundColor: gold, side: const BorderSide(color: gold)))),
+                const SizedBox(width: 8),
+                Expanded(child: OutlinedButton.icon(onPressed: _addContact,
+                  icon: const Icon(Icons.person_add_alt_1), label: const Text('Add contact'),
+                  style: OutlinedButton.styleFrom(foregroundColor: gold, side: const BorderSide(color: gold)))),
+              ]),
+            ),
+          Expanded(
+            child: _tab == 1
+                ? StatusScreen(myName: myName)
+                : _tab == 2
+                    ? CommunityScreen(myName: myName)
+                    : _tab == 3
+                        ? (_showHistory ? _historyList() : _usersList())
+                        : _chatsList(),
+          ),
+        ]),
       ),
-      body: _tab == 1
-          ? StatusScreen(myName: myName)
-          : _tab == 2
-              ? CommunityScreen(myName: myName)
-              : Column(children: [
-                  if (_tab == 0 || _tab == 3)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
-                      child: TextField(
-                        controller: _searchCtrl,
-                        onChanged: (v) => setState(() => _search = v.trim().toLowerCase()),
-                        decoration: InputDecoration(
-                          hintText: _tab == 0 ? 'Search chats' : 'Search by username, name or phone',
-                          prefixIcon: const Icon(Icons.search),
-                          filled: true,
-                          fillColor: Colors.grey.shade100,
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(28), borderSide: BorderSide.none),
-                        ),
-                      ),
-                    ),
-                  if (_tab == 3) ...[
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
-                      child: Row(children: [
-                        Expanded(
-                          child: ElevatedButton.icon(
-                            onPressed: _contactsLoading ? null : _loadDeviceContacts,
-                            icon: const Icon(Icons.sync),
-                            label: const Text('Sync Phonebook'),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: const Color(0xFFB8860B),
-                              foregroundColor: Colors.black,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed: _addContact,
-                            icon: const Icon(Icons.person_add_alt_1),
-                            label: const Text('Add Contact'),
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: const Color(0xFFD4AF37),
-                              side: const BorderSide(color: Color(0xFFB8860B)),
-                            ),
-                          ),
-                        ),
-                      ]),
-                    ),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton.icon(
-                        onPressed: () => setState(() => _showHistory = !_showHistory),
-                        icon: const Icon(Icons.history),
-                        label: Text(_showHistory ? 'Show contacts' : 'Call history'),
-                      ),
-                    ),
-                  ],
-                  Expanded(child: _tab == 0 ? _chatsList() : (_showHistory ? _historyList() : _usersList())),
-                ]),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tab,
-        onDestinationSelected: (i) {
-          setState(() {
-            _tab = i; _search = ''; _searchCtrl.clear(); _showHistory = false;
-          });
-          if (i == 3) unawaited(_loadDeviceContacts());
-        },
-        backgroundColor: const Color(0xFF101010),
-        indicatorColor: const Color(0xFF332A16),
-        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-        labelTextStyle: WidgetStateProperty.resolveWith<TextStyle>((states) {
-          final selected = states.contains(WidgetState.selected);
-          return TextStyle(
-            color: selected ? const Color(0xFFD4AF37) : Colors.white60,
-            fontSize: 11,
-            fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-          );
-        }),
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.chat_bubble_outline), selectedIcon: Icon(Icons.chat_bubble), label: 'Chats'),
-          NavigationDestination(icon: Icon(Icons.circle_outlined), selectedIcon: Icon(Icons.circle), label: 'Updates'),
-          NavigationDestination(icon: Icon(Icons.groups_outlined), selectedIcon: Icon(Icons.groups), label: 'Communities'),
-          NavigationDestination(icon: Icon(Icons.contacts_outlined), selectedIcon: Icon(Icons.contacts), label: 'Contacts'),
-        ],
+      bottomNavigationBar: Container(
+        margin: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+        decoration: BoxDecoration(
+          color: const Color(0xFF191919),
+          borderRadius: BorderRadius.circular(38),
+          border: Border.all(color: const Color(0xFF303030)),
+          boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 16, offset: Offset(0, 4))],
+        ),
+        child: SafeArea(top: false, child: SizedBox(height: 68, child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceAround,
+          children: [
+            _bottomItem(Icons.circle_outlined, 'Updates', 1, _tab == 1),
+            _bottomItem(Icons.call_outlined, 'Calls', 3, _tab == 3 && _showHistory, onTap: () => setState(() { _tab = 3; _showHistory = true; _search = ''; _searchCtrl.clear(); })),
+            _bottomItem(Icons.storefront_outlined, 'Tools', 2, _tab == 2),
+            _bottomItem(Icons.chat_bubble_outline, 'Chats', 0, _tab == 0),
+            _bottomItem(Icons.settings_outlined, 'Settings', 4, false, onTap: _openSettings),
+          ],
+        ))),
       ),
     );
   }
 
+  Widget _bottomItem(IconData icon, String label, int destination, bool selected, {VoidCallback? onTap}) {
+    final color = selected ? Colors.white : Colors.white70;
+    return Expanded(child: InkWell(
+      borderRadius: BorderRadius.circular(30),
+      onTap: onTap ?? () => setState(() {
+        _tab = destination;
+        _showHistory = destination == 3;
+        _search = '';
+        _searchCtrl.clear();
+      }),
+      child: Container(
+        margin: const EdgeInsets.symmetric(horizontal: 3, vertical: 5),
+        decoration: BoxDecoration(
+          color: selected ? const Color(0xFF090909) : Colors.transparent,
+          borderRadius: BorderRadius.circular(28),
+        ),
+        child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+          Icon(icon, color: selected ? const Color(0xFFD4AF37) : color, size: 25),
+          const SizedBox(height: 3),
+          Text(label, maxLines: 1, style: TextStyle(color: selected ? Colors.white : Colors.white70, fontSize: 10, fontWeight: selected ? FontWeight.w700 : FontWeight.w500)),
+        ]),
+      ),
+    ));
+  }
 
   Future<void> _addContact() async {
     final nameController = TextEditingController();
@@ -2083,6 +2151,11 @@ class _HomeScreenState extends State<HomeScreen> {
           final other = myIndex >= 0 && myIndex < names.length
               ? names[myIndex == 0 ? 1 : 0]
               : names.firstWhere((name) => name != myName, orElse: () => '');
+          if (_chatFilter == 'Archived' && data['archived'] != true) return false;
+          if (_chatFilter != 'Archived' && data['archived'] == true) return false;
+          if (_chatFilter == 'Groups' && data['isGroup'] != true) return false;
+          if (_chatFilter == 'Favorites' && data['isFavorite'] != true) return false;
+          if (_chatFilter == 'Unread' && ((data['unreadCount'] is num ? data['unreadCount'] as num : 0) <= 0)) return false;
           if (_search.isEmpty) return true;
           return other.toLowerCase().contains(_search) ||
               (data['lastMessage'] ?? '').toString().toLowerCase().contains(_search);
@@ -2107,12 +2180,50 @@ class _HomeScreenState extends State<HomeScreen> {
           final other = myIndex >= 0 && myIndex < names.length
               ? names[myIndex == 0 ? 1 : 0]
               : names.firstWhere((name) => name != myName, orElse: () => 'Contact');
-          return ListTile(
-            leading: CircleAvatar(child: Text(other.isNotEmpty ? other[0].toUpperCase() : '?')),
-            title: Text(other),
-            subtitle: Text((data['lastMessage'] ?? 'Tap to open chat').toString(), maxLines: 1, overflow: TextOverflow.ellipsis),
-            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ChatScreen(myName: myName, otherName: other))),
-          );
+          final unread = (data['unreadCount'] is num ? data['unreadCount'] as num : 0).toInt();
+          final preview = (data['lastMessage'] ?? 'Tap to open chat').toString();
+          final updated = data['updatedAt'] as Timestamp?;
+          final time = updated == null ? '' : TimeOfDay.fromDateTime(updated.toDate()).format(context);
+          final otherUid = uids.firstWhere((value) => value != uid, orElse: () => '');
+          return Column(children: [
+            ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+              minVerticalPadding: 8,
+              leading: FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                future: otherUid.isEmpty ? null : FirebaseFirestore.instance.collection('publicProfiles').doc(otherUid).get(),
+                builder: (context, profile) {
+                  final p = profile.data?.data() ?? <String, dynamic>{};
+                  final photo = (p['photoURL'] ?? p['photoUrl'] ?? p['avatarUrl'] ?? '').toString();
+                  return CircleAvatar(
+                    radius: 29,
+                    backgroundColor: const Color(0xFF332A16),
+                    backgroundImage: photo.startsWith('http') ? NetworkImage(photo) : null,
+                    child: photo.startsWith('http') ? null : Text(other.isNotEmpty ? other[0].toUpperCase() : '?',
+                      style: const TextStyle(color: Color(0xFFD4AF37), fontSize: 21, fontWeight: FontWeight.bold)),
+                  );
+                },
+              ),
+              title: Row(children: [
+                Expanded(child: Text(other, maxLines: 1, overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: Colors.white, fontWeight: unread > 0 ? FontWeight.w800 : FontWeight.w600, fontSize: 16))),
+                if (time.isNotEmpty) Text(time, style: TextStyle(color: unread > 0 ? const Color(0xFF25D366) : Colors.white54, fontSize: 12)),
+              ]),
+              subtitle: Padding(
+                padding: const EdgeInsets.only(top: 5),
+                child: Row(children: [
+                  Expanded(child: Text(preview, maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: unread > 0 ? Colors.white70 : Colors.white54, fontSize: 14))),
+                  if (unread > 0) Container(
+                    padding: const EdgeInsets.all(5),
+                    decoration: const BoxDecoration(color: Color(0xFF25D366), shape: BoxShape.circle),
+                    child: Text('$unread', style: const TextStyle(color: Colors.black, fontSize: 11, fontWeight: FontWeight.bold)),
+                  ),
+                ]),
+              ),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ChatScreen(myName: myName, otherName: other))),
+            ),
+            const Divider(height: 1, indent: 88, endIndent: 14, color: Color(0xFF252525)),
+          ]);
         });
       },
     );
