@@ -108,8 +108,8 @@ async function main() {
     await assertSucceeds(getDoc(doc(alice, 'emailDirectory/alice@example.com')));
     await assertFails(getDoc(doc(outsider, 'emailDirectory/alice@example.com')));
     await assertFails(getDocs(collection(alice, 'emailDirectory')));
-    await assertSucceeds(setDoc(doc(alice, 'emailDirectory/alice2@example.com'), {
-      uid: 'alice', email: 'alice2@example.com', username: 'alice',
+    await assertSucceeds(setDoc(doc(alice, 'emailDirectory/alice@example.com'), {
+      uid: 'alice', email: 'alice@example.com', username: 'alice',
       displayName: 'Alice', photoUrl: '', updatedAt: new Date(),
     }));
     await assertFails(setDoc(doc(alice, 'emailDirectory/bob@example.com'), {
