@@ -81,11 +81,11 @@ jobs:
           def patch_compile_sdk(text):
               # Support Groovy and Kotlin DSL forms, including versions 33, 34 and 35.
               patterns = [
-                  (r'(?m)^(\\s*compileSdkVersion)\\s*\\(\\s*3[0-5]\\s*\\)\\s*$', r'\\1(36)'),
-                  (r'(?m)^(\\s*compileSdkVersion)\\s*=\\s*3[0-5]\\s*$', r'\\1 = 36'),
-                  (r'(?m)^(\\s*compileSdkVersion)\\s+3[0-5]\\s*$', r'\\1 36'),
-                  (r'(?m)^(\\s*compileSdk)\\s*=\\s*3[0-5]\\s*$', r'\\1 = 36'),
-                  (r'(?m)^(\\s*compileSdk)\\s+3[0-5]\\s*$', r'\\1 36'),
+                  (r'(?m)^(\s*compileSdkVersion)\s*\(\s*3[0-5]\s*\)\s*$', r'\1(36)'),
+                  (r'(?m)^(\s*compileSdkVersion)\s*=\s*3[0-5]\s*$', r'\1 = 36'),
+                  (r'(?m)^(\s*compileSdkVersion)\s+3[0-5]\s*$', r'\1 36'),
+                  (r'(?m)^(\s*compileSdk)\s*=\s*3[0-5]\s*$', r'\1 = 36'),
+                  (r'(?m)^(\s*compileSdk)\s+3[0-5]\s*$', r'\1 36'),
               ]
               for pattern, replacement in patterns:
                   text = re.sub(pattern, replacement, text)
@@ -105,17 +105,17 @@ jobs:
 
           # Fail early if any plugin still declares a numeric compile SDK below 36.
           low_sdk = re.compile(
-              r'^\\s*compileSdk(?:Version)?\\s*(?:=\\s*)?(?:\\(\\s*)?(3[0-5])\\b',
+              r'^\s*compileSdk(?:Version)?\s*(?:=\s*)?(?:\(\s*)?(3[0-5])\b',
               re.MULTILINE,
           )
           failures = []
           for gradle_file in gradle_files:
               content = gradle_file.read_text()
               for match in low_sdk.finditer(content):
-                  line = content.count("\\n", 0, match.start()) + 1
+                  line = content.count("\n", 0, match.start()) + 1
                   failures.append(f"{gradle_file}:{line}: {content.splitlines()[line-1].strip()}")
           if failures:
-              raise SystemExit("ERROR: Android plugins still declare compile SDK below 36:\\n" + "\\n".join(failures))
+              raise SystemExit("ERROR: Android plugins still declare compile SDK below 36:\n" + "\n".join(failures))
 
           print("Verified: all numeric Android plugin compile SDK declarations are 36 or newer.")
           PY
