@@ -112,9 +112,13 @@ async function main() {
     await assertFails(getDoc(doc(alice, 'publicProfiles/bob')));
     await assertSucceeds(setDoc(doc(alice, 'savedContacts/alice/contacts/bob'), {
       contactType: 'email', email: 'bob@example.com', uid: 'bob',
-      name: 'Bob', createdAt: new Date(),
+      username: 'bob', name: 'Bob', createdAt: new Date(),
     }));
     await assertSucceeds(getDoc(doc(alice, 'publicProfiles/bob')));
+    await assertSucceeds(setDoc(doc(alice, 'savedContacts/alice/contacts/carol'), {
+      contactType: 'phone_match', uid: 'carol', username: 'carol',
+      name: 'Carol', createdAt: new Date(),
+    }));
     await assertSucceeds(setDoc(doc(alice, 'emailDirectory/alice@example.com'), {
       uid: 'alice', email: 'alice@example.com', username: 'alice',
       displayName: 'Alice', photoUrl: '', updatedAt: new Date(),
