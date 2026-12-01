@@ -2728,7 +2728,19 @@ class _ChatScreenState extends State<ChatScreen> {
               stream: FirebaseFirestore.instance.collection('chats').doc(chatId).collection('messages').snapshots(),
               builder: (c, s) {
                 if (s.hasError) return Center(child: Padding(padding: const EdgeInsets.all(20), child: Text('Cannot load messages from Firebase: ${s.error}', textAlign: TextAlign.center)));
-                if (s.connectionState == ConnectionState.waiting && !s.hasData) return const Center(child: CircularProgressIndicator());
+                if (s.connectionState == ConnectionState.waiting && !s.hasData) {
+                  return const Center(child: CircularProgressIndicator(color: Color(0xFFD4AF37)));
+                }
+                if (!s.hasData) {
+                  return const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(24),
+                      child: Text('Messages are not available yet. Check your connection and try again.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: Colors.white70)),
+                    ),
+                  );
+                }
                 final msgs = List<QueryDocumentSnapshot>.from(s.data!.docs)
                   ..sort((a, b) {
                     final aTime = (a.data() as Map<String, dynamic>)['createdAt'] as Timestamp?;
