@@ -1692,21 +1692,30 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   // Startup profile publication is asynchronous, so tapping a chat immediately
   // after launch must not race it and show "username is not ready".
   Future<String> _ensureOwnChatUsername() async {
-    final initialUser = FirebaseAuth.instance.currentUser;
-    if (initialUser == null) throw StateError('Please sign in again.');
-    await initialUser.reload();
-    final user = FirebaseAuth.instance.currentUser ?? initialUser;
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) throw StateError('Please sign in again.');
     final db = FirebaseFirestore.instance;
-    var profile = await db.collection('publicProfiles').doc(user.uid).get();
+    DocumentSnapshot<Map<String, dynamic>> profile;
+    try {
+      profile = await db.collection('publicProfiles').doc(user.uid).get()
+          .timeout(const Duration(seconds: 10));
+    } on TimeoutException {
+      throw StateError('Could not load your chat profile. Check your connection and try again.');
+    }
     var username = (profile.data()?['username'] ?? '').toString().trim().toLowerCase();
 
     final email = (user.email ?? '').trim().toLowerCase();
     if (username.isEmpty && user.emailVerified &&
         email.isNotEmpty && !email.endsWith('@hamzajani.app')) {
-      await user.getIdToken(true);
-      await _publishVerifiedEmailProfile(user);
-      profile = await db.collection('publicProfiles').doc(user.uid).get();
-      username = (profile.data()?['username'] ?? '').toString().trim().toLowerCase();
+      try {
+        await user.getIdToken(true).timeout(const Duration(seconds: 10));
+        await _publishVerifiedEmailProfile(user).timeout(const Duration(seconds: 10));
+        profile = await db.collection('publicProfiles').doc(user.uid).get()
+            .timeout(const Duration(seconds: 10));
+        username = (profile.data()?['username'] ?? '').toString().trim().toLowerCase();
+      } on TimeoutException {
+        throw StateError('Your chat profile is still syncing. Please try again in a moment.');
+      }
     }
 
     if (username.isEmpty) {
@@ -1815,9 +1824,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _incomingSub = FirebaseFirestore.instance.collection('calls')
         .where('participantUids', arrayContains: uid)
         .snapshots().listen((snap) {
+      final now = DateTime.now();
       for (final doc in snap.docs) {
         final data = doc.data();
-        if (data['calleeUid'] == uid && data['status'] == 'calling') {
+        final callerUid = (data['callerUid'] ?? '').toString();
+        final createdAt = data['createdAt'];
+        // Ignore stale "calling" documents left behind by a previous session.
+        // Only a recent call explicitly addressed to this signed-in UID can ring.
+        final isRecent = createdAt is Timestamp &&
+            now.difference(createdAt.toDate()).abs() <= const Duration(minutes: 2);
+        if (data['calleeUid'] == uid &&
+            callerUid.isNotEmpty && callerUid != uid &&
+            data['status'] == 'calling' && isRecent) {
           _showIncoming(doc.id, (data['caller'] ?? 'Unknown').toString(), data['isVideo'] == true);
         }
       }
