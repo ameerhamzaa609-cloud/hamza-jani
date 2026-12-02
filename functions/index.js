@@ -203,13 +203,15 @@ exports.findUserByEmail = onCall(
     ).trim().toLowerCase();
     if (!username) return { profile: null };
 
-    const displayName = String(
-      profile.displayName ||
-      legacyUser.displayName ||
-      privateData.pendingDisplayName ||
-      target.displayName ||
-      username
-    ).trim() || username;
+    const storedDisplayName = String(profile.displayName || legacyUser.displayName || "").trim();
+    const pendingDisplayName = String(privateData.pendingDisplayName || "").trim();
+    // Older account records sometimes stored the Firebase UID in displayName.
+    // Never show a raw UID as a person's name; recover the name captured at signup.
+    const storedNameIsUid = storedDisplayName === target.uid ||
+      storedDisplayName === "user_" + target.uid.substring(0, 8);
+    const displayName = (storedNameIsUid || !storedDisplayName
+      ? (pendingDisplayName || target.displayName || username)
+      : storedDisplayName).trim() || username;
 
     // Backfill the public profile so chat/call flows can resolve this account.
     await db.collection("publicProfiles").doc(target.uid).set({
