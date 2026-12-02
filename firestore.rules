@@ -153,6 +153,21 @@ service cloud.firestore {
         && resource.data.uid == request.auth.uid;
     }
 
+    // Public user IDs remain discoverable by exact lookup, matching the
+    // original app behavior. Listing the directory is always forbidden.
+    match /usernameDirectory/{username} {
+      allow get: if verifiedAccount();
+      allow list: if false;
+      allow create, update: if verifiedAccount()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.username == username
+        && request.resource.data.keys().hasOnly([
+          'uid', 'username', 'displayName', 'photoUrl', 'online', 'updatedAt'
+        ]);
+      allow delete: if verifiedAccount()
+        && resource.data.uid == request.auth.uid;
+    }
+
     function canUpgradeLegacyChat() {
       // Use a two-item fallback before indexing so malformed legacy updates
       // are rejected safely instead of causing missing-field evaluation errors.
