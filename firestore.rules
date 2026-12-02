@@ -203,7 +203,11 @@ service cloud.firestore {
     }
 
     match /chats/{chatId} {
-      allow read: if isChatParticipant(resource.data);
+      // Direct reads may support legacy username-based chats. Collection
+      // queries must prove UID membership so Firestore can safely authorize
+      // the entire result set for participantUids array-contains queries.
+      allow get: if isChatParticipant(resource.data);
+      allow list: if isUidParticipant(resource.data);
       allow create: if isUidParticipant(request.resource.data)
         && request.resource.data.participantUids.size() == 2;
       allow update: if (
