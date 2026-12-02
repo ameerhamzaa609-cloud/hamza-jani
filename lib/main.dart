@@ -3581,11 +3581,14 @@ class _ChatScreenState extends State<ChatScreen> {
                   );
                 }
                 for (final message in msgs) { unawaited(_markMessageRead(message)); }
-                return ListView.builder(
+                return ColoredBox(
+                  color: const Color(0xFF101010),
+                  child: ListView.builder(
                   itemCount: msgs.length,
                   itemBuilder: (c, i) {
+                    try {
                     final m = msgs[i];
-                    final mine = m['from'] == widget.myName;
+                    final mine = m.data() is Map && (m.data() as Map)['from'] == widget.myName;
                     final type = m['type'] ?? 'text';
                     return Align(
                       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
@@ -3646,7 +3649,25 @@ class _ChatScreenState extends State<ChatScreen> {
                         ),
                       ),
                     );
+                    } catch (e, stack) {
+                      debugPrint('Chat message render failed at index $i: $e');
+                      debugPrintStack(stackTrace: stack);
+                      return Container(
+                        margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF242424),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: Colors.white12),
+                        ),
+                        child: const Text(
+                          'This message could not be displayed.',
+                          style: TextStyle(color: Colors.white70),
+                        ),
+                      );
+                    }
                   },
+                  ),
                 );
               },
             ),
