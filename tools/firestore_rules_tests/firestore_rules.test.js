@@ -5,7 +5,7 @@ const {
   assertSucceeds,
   assertFails,
 } = require('@firebase/rules-unit-testing');
-const { collection, doc, getDoc, getDocs, setDoc, updateDoc } = require('firebase/firestore');
+const { collection, doc, getDoc, getDocs, query, where, setDoc, updateDoc } = require('firebase/firestore');
 
 const projectId = 'demo-hamza-jani';
 const rules = fs.readFileSync(path.resolve(__dirname, '../../firestore.rules'), 'utf8');
@@ -146,6 +146,15 @@ async function main() {
     }));
 
     // Chats and messages: only the two recorded UIDs can access them.
+    // The participant UID query used by the app must be authorized as a list.
+    await assertSucceeds(getDocs(query(
+      collection(alice, 'chats'),
+      where('participantUids', 'array-contains', 'alice'),
+    )));
+    await assertFails(getDocs(query(
+      collection(outsider, 'chats'),
+      where('participantUids', 'array-contains', 'alice'),
+    )));
     await assertSucceeds(getDoc(doc(alice, 'chats/alice-bob')));
     await assertFails(getDoc(doc(outsider, 'chats/alice-bob')));
     await assertFails(updateDoc(doc(alice, 'chats/alice-bob'), {
