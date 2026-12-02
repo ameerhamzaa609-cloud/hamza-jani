@@ -102,7 +102,7 @@ service cloud.firestore {
           || (
             !('phoneNumber' in request.resource.data)
             && !('phoneSearch' in request.resource.data)
-            && !request.resource.data.username.matches('^\\\\+[1-9][0-9]{7,14}.*')
+            && !request.resource.data.username.matches('^\\+[1-9][0-9]{7,14}.*')
           )
         );
       allow delete: if signedIn() && uid == request.auth.uid;
