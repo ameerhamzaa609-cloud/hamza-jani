@@ -4559,6 +4559,13 @@ class _CallScreenState extends State<CallScreen> {
   bool _handlingAnswer = false;
   bool _ending = false;
   final List<RTCIceCandidate> _pendingCandidates = [];
+  final TextEditingController _inCallMsgController = TextEditingController();
+  bool _showInCallChat = false;
+  bool _inCallChatLoading = false;
+  bool _sendingInCallMessage = false;
+  String? _inCallChatId;
+  String? _inCallOtherUid;
+  String? _inCallChatError;
 
   @override
   void initState() {
@@ -4799,6 +4806,191 @@ class _CallScreenState extends State<CallScreen> {
       );
     }
   }
+  Future<void> _openInCallChat() async {
+    if (_showInCallChat) {
+      if (mounted) setState(() => _showInCallChat = false);
+      return;
+    }
+    if (_inCallChatId != null) {
+      if (mounted) setState(() => _showInCallChat = true);
+      return;
+    }
+    if (mounted) setState(() { _inCallChatLoading = true; _inCallChatError = null; });
+    try {
+      final me = FirebaseAuth.instance.currentUser;
+      if (me == null) throw StateError('Please sign in again.');
+      final call = await FirebaseFirestore.instance.collection('calls').doc(widget.callId).get();
+      final data = call.data();
+      if (!call.exists || data == null) throw StateError('Call details are unavailable.');
+      final callerUid = (data['callerUid'] ?? '').toString();
+      final calleeUid = (data['calleeUid'] ?? '').toString();
+      if (me.uid != callerUid && me.uid != calleeUid) {
+        throw StateError('You are not a participant in this call.');
+      }
+      final otherUid = me.uid == callerUid ? calleeUid : callerUid;
+      if (otherUid.isEmpty || otherUid == me.uid) throw StateError('The other caller account could not be identified.');
+      final pairs = <MapEntry<String, String>>[
+        MapEntry(widget.myName.trim().toLowerCase(), me.uid),
+        MapEntry(widget.otherName.trim().toLowerCase(), otherUid),
+      ]..sort((a, b) => a.key.compareTo(b.key));
+      final chatId = '${pairs[0].key}_${pairs[1].key}';
+      final chatRef = FirebaseFirestore.instance.collection('chats').doc(chatId);
+      await chatRef.set({
+        'participants': pairs.map((p) => p.key).toList(),
+        'participantUids': pairs.map((p) => p.value).toList(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      if (mounted) setState(() {
+        _inCallChatId = chatId;
+        _inCallOtherUid = otherUid;
+        _showInCallChat = true;
+      });
+    } catch (e) {
+      if (mounted) setState(() => _inCallChatError = e.toString().replaceFirst('Bad state: ', ''));
+    } finally {
+      if (mounted) setState(() => _inCallChatLoading = false);
+    }
+  }
+
+  Future<void> _sendInCallMessage() async {
+    final text = _inCallMsgController.text.trim();
+    if (text.isEmpty || _sendingInCallMessage || _inCallChatId == null || _inCallOtherUid == null) return;
+    final me = FirebaseAuth.instance.currentUser;
+    if (me == null) return;
+    setState(() => _sendingInCallMessage = true);
+    try {
+      final chatRef = FirebaseFirestore.instance.collection('chats').doc(_inCallChatId);
+      await chatRef.collection('messages').add({
+        'from': widget.myName,
+        'to': widget.otherName,
+        'senderUid': me.uid,
+        'recipientUid': _inCallOtherUid,
+        'type': 'text',
+        'text': text,
+        'url': '',
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      await chatRef.set({
+        'lastMessage': text,
+        'lastSender': widget.myName,
+        'lastSenderUid': me.uid,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      if (mounted) _inCallMsgController.clear();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Message not sent: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _sendingInCallMessage = false);
+    }
+  }
+
+  Widget _buildInCallChatPanel() {
+    final user = FirebaseAuth.instance.currentUser;
+    if (_inCallChatError != null) {
+      return Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(color: const Color(0xFF171717), borderRadius: BorderRadius.circular(16)),
+        child: Text(_inCallChatError!, style: const TextStyle(color: Colors.white)),
+      );
+    }
+    if (_inCallChatId == null || user == null) {
+      return const Center(child: CircularProgressIndicator(color: Color(0xFFD4AF37)));
+    }
+    final stream = FirebaseFirestore.instance.collection('chats').doc(_inCallChatId)
+        .collection('messages').orderBy('createdAt').snapshots();
+    return Container(
+      decoration: BoxDecoration(
+        color: const Color(0xFF171717),
+        border: Border.all(color: const Color(0xFF80651F)),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          child: Row(children: [
+            const Icon(Icons.chat_bubble_outline, color: Color(0xFFD4AF37), size: 18),
+            const SizedBox(width: 8),
+            const Expanded(child: Text('In-call messages', style: TextStyle(color: Color(0xFFD4AF37), fontWeight: FontWeight.bold))),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              onPressed: () => setState(() => _showInCallChat = false),
+              icon: const Icon(Icons.keyboard_arrow_down, color: Colors.white),
+            ),
+          ]),
+        ),
+        Expanded(
+          child: StreamBuilder<QuerySnapshot>(
+            stream: stream,
+            builder: (context, snapshot) {
+              if (snapshot.hasError) return Center(child: Text('Could not load messages: ${snapshot.error}', style: const TextStyle(color: Colors.white70, fontSize: 12)));
+              if (!snapshot.hasData) return const Center(child: CircularProgressIndicator(color: Color(0xFFD4AF37)));
+              final docs = snapshot.data!.docs;
+              if (docs.isEmpty) return const Center(child: Text('Say hello while you talk.', style: TextStyle(color: Colors.white54)));
+              return ListView.builder(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                itemCount: docs.length,
+                itemBuilder: (context, index) {
+                  final data = docs[index].data() as Map<String, dynamic>;
+                  final mine = data['senderUid'] == user.uid;
+                  final created = data['createdAt'];
+                  final time = created is Timestamp
+                      ? TimeOfDay.fromDateTime(created.toDate()).format(context)
+                      : 'Sending…';
+                  return Align(
+                    alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+                    child: Container(
+                      constraints: const BoxConstraints(maxWidth: 250),
+                      margin: const EdgeInsets.symmetric(vertical: 3),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                      decoration: BoxDecoration(
+                        color: mine ? const Color(0xFF493A16) : const Color(0xFF292929),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                        Align(alignment: Alignment.centerLeft, child: Text((data['text'] ?? '').toString(), style: const TextStyle(color: Colors.white))),
+                        Text(time, style: const TextStyle(color: Colors.white54, fontSize: 10)),
+                      ]),
+                    ),
+                  );
+                },
+              );
+            },
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+          child: Row(children: [
+            Expanded(child: TextField(
+              controller: _inCallMsgController,
+              style: const TextStyle(color: Colors.white),
+              minLines: 1,
+              maxLines: 2,
+              textInputAction: TextInputAction.send,
+              onSubmitted: (_) => _sendInCallMessage(),
+              decoration: InputDecoration(
+                hintText: 'Message…',
+                hintStyle: const TextStyle(color: Colors.white54),
+                isDense: true,
+                filled: true,
+                fillColor: const Color(0xFF292929),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(22), borderSide: BorderSide.none),
+              ),
+            )),
+            IconButton(
+              onPressed: _sendingInCallMessage ? null : _sendInCallMessage,
+              icon: _sendingInCallMessage
+                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFFD4AF37)))
+                  : const Icon(Icons.send, color: Color(0xFFD4AF37)),
+            ),
+          ]),
+        ),
+      ]),
+    );
+  }
+
   Future<void> _endCall() async {
     await stopRingtone();
     await FirebaseFirestore.instance.collection('calls').doc(widget.callId).set({'status': 'ended'}, SetOptions(merge: true));
@@ -4819,6 +5011,7 @@ class _CallScreenState extends State<CallScreen> {
     _callTimeout?.cancel();
     _callSub?.cancel(); _candSub?.cancel();
     _pc?.close(); _localStream?.dispose(); _local.dispose(); _remote.dispose();
+    _inCallMsgController.dispose();
     super.dispose();
   }
   @override
@@ -4885,7 +5078,20 @@ class _CallScreenState extends State<CallScreen> {
                 child: Text(_callStatus, style: const TextStyle(color: Colors.white, fontSize: 12)),
               ),
             ),
+            if (_showInCallChat)
+              Positioned(
+                left: 12, right: 12, bottom: 104, height: 260,
+                child: _buildInCallChatPanel(),
+              ),
             Positioned(bottom: 30, left: 0, right: 0, child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+              FloatingActionButton(
+                heroTag: 'in_call_chat_${widget.callId}',
+                backgroundColor: _showInCallChat ? const Color(0xFFD4AF37) : Colors.grey.shade800,
+                onPressed: _inCallChatLoading ? null : _openInCallChat,
+                child: _inCallChatLoading
+                    ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black))
+                    : Icon(_showInCallChat ? Icons.chat : Icons.chat_bubble_outline, color: _showInCallChat ? Colors.black : Colors.white),
+              ),
               FloatingActionButton(backgroundColor: _muted ? Colors.white : Colors.grey.shade800, onPressed: _toggleMute, child: Icon(_muted ? Icons.mic_off : Icons.mic, color: _muted ? Colors.black : Colors.white)),
               FloatingActionButton(backgroundColor: _speaker ? Colors.white : Colors.grey.shade800, onPressed: _toggleSpeaker, child: Icon(Icons.volume_up, color: _speaker ? Colors.black : Colors.white)),
               if (widget.isVideo) FloatingActionButton(backgroundColor: Colors.grey.shade800, onPressed: _switchCamera, child: const Icon(Icons.switch_camera, color: Colors.white)),
