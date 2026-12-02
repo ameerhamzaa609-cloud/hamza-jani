@@ -2344,14 +2344,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         throw StateError('Verify your email before searching for users.');
       }
       await user.getIdToken(true);
-      // Read only the exact email document. Firestore rules deny listing
-      // emailDirectory, so this cannot enumerate other users' addresses.
-      final directoryDoc = await FirebaseFirestore.instance
-          .collection('emailDirectory').doc(query.trim().toLowerCase()).get();
-      if (!directoryDoc.exists) return [];
-      final profile = directoryDoc.data() ?? <String, dynamic>{};
-      if ((profile['email'] ?? '').toString().trim().toLowerCase() !=
-          query.trim().toLowerCase()) return [];
+      // Resolve the exact address against Firebase Authentication on the
+      // trusted server. This also repairs older verified accounts whose
+      // emailDirectory document was never created by a previous app build.
+      final lookup = FirebaseFunctions.instanceFor(region: 'us-central1')
+          .httpsCallable('findUserByEmail');
+      final response = await lookup.call({'email': query.trim().toLowerCase()});
+      final payload = response.data;
+      final rawProfile = payload is Map ? payload['profile'] : null;
+      if (rawProfile is! Map) return [];
+      final profile = Map<String, dynamic>.from(rawProfile);
       final uid = (profile['uid'] ?? '').toString();
       final username = (profile['username'] ?? '').toString().trim().toLowerCase();
       if (uid.isEmpty || uid == user.uid || username.isEmpty) return [];
