@@ -616,6 +616,30 @@ Future<void> _publishVerifiedEmailProfile(User user) async {
   });
 }
 
+// Publish a verified account before signing out, then reveal the AuthGate's
+// sign-in screen instead of leaving a pushed Settings/verification page open.
+Future<void> _signOutAndReturnToLogin(BuildContext context) async {
+  final user = FirebaseAuth.instance.currentUser;
+  if (user != null) {
+    try {
+      await user.reload();
+      final refreshed = FirebaseAuth.instance.currentUser;
+      if (refreshed != null && refreshed.emailVerified &&
+          !(refreshed.email ?? '').toLowerCase().endsWith('@hamzajani.app')) {
+        await refreshed.getIdToken(true);
+        await _publishVerifiedEmailProfile(refreshed);
+      }
+    } catch (e) {
+      // A directory sync failure must never prevent the user from signing out.
+      debugPrint('Pre-logout profile sync skipped: $e');
+    }
+  }
+  await FirebaseAuth.instance.signOut();
+  if (context.mounted) {
+    Navigator.of(context, rootNavigator: true).popUntil((route) => route.isFirst);
+  }
+}
+
 class AuthGate extends StatelessWidget {
   const AuthGate({super.key});
   @override
@@ -712,7 +736,7 @@ class _EmailVerificationScreenState extends State<EmailVerificationScreen> {
                   child: Text(_busy ? 'PLEASE WAIT…' : 'I HAVE VERIFIED'),
                 )),
                 TextButton(onPressed: _busy ? null : _resend, child: const Text('RESEND VERIFICATION EMAIL')),
-                TextButton(onPressed: _busy ? null : () async => FirebaseAuth.instance.signOut(), child: const Text('LOG OUT')),
+                TextButton(onPressed: _busy ? null : () => _signOutAndReturnToLogin(context), child: const Text('LOG OUT')),
               ],
             ),
           ),
@@ -1349,7 +1373,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         const Padding(padding: EdgeInsets.fromLTRB(20,18,20,8), child: Align(alignment: Alignment.centerLeft,
           child: Text('Hamza Jani', style: TextStyle(color: Colors.white70, fontSize: 15, fontWeight: FontWeight.w600)))),
         _tile(Icons.logout, 'Log out', onTap: () async {
-          try { await FirebaseAuth.instance.signOut(); }
+          try { await _signOutAndReturnToLogin(context); }
           catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not log out: $e'))); }
         }, trailing: const SizedBox.shrink()),
       ]));
