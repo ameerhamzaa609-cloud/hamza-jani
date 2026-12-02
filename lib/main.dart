@@ -653,24 +653,9 @@ Future<void> _publishVerifiedEmailProfile(User user) async {
   });
 }
 
-// Publish a verified account before signing out, then reveal the AuthGate's
-// sign-in screen instead of leaving a pushed Settings/verification page open.
+// Sign out immediately. Profile/directory sync must never block logout;
+// AuthGate listens to userChanges() and switches to LoginScreen after signOut.
 Future<void> _signOutAndReturnToLogin(BuildContext context) async {
-  final user = FirebaseAuth.instance.currentUser;
-  if (user != null) {
-    try {
-      await user.reload();
-      final refreshed = FirebaseAuth.instance.currentUser;
-      if (refreshed != null && refreshed.emailVerified &&
-          !(refreshed.email ?? '').toLowerCase().endsWith('@hamzajani.app')) {
-        await refreshed.getIdToken(true);
-        await _publishVerifiedEmailProfile(refreshed);
-      }
-    } catch (e) {
-      // A directory sync failure must never prevent the user from signing out.
-      debugPrint('Pre-logout profile sync skipped: $e');
-    }
-  }
   await FirebaseAuth.instance.signOut();
   if (context.mounted) {
     Navigator.of(context, rootNavigator: true).popUntil((route) => route.isFirst);
@@ -1543,7 +1528,7 @@ class AccountSettingsScreen extends StatelessWidget {
             _row(context, 'Ad preferences for Status & Channels', onTap: () => _message(context, 'Ad preferences', 'Ad preferences are not available yet.')),
             _divider(),
             _row(context, 'Log out', danger: true, onTap: () async {
-              try { await FirebaseAuth.instance.signOut(); }
+              try { await _signOutAndReturnToLogin(context); }
               catch (e) { if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not log out: $e'))); }
             }),
           ]),
