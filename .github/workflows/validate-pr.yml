@@ -1,0 +1,39 @@
+name: Validate Hamza Jani changes
+
+on:
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Check Cloud Functions JavaScript syntax
+        working-directory: functions
+        run: node --check index.js
+
+      - name: Setup Java for Firebase Emulator
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Test Firestore security rules
+        working-directory: tools/firestore_rules_tests
+        run: |
+          node --check firestore_rules.test.js
+          npm install --no-audit --no-fund
+          npm test
