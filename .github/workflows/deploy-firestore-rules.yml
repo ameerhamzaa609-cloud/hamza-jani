@@ -25,6 +25,12 @@ jobs:
         with:
           node-version: '20'
 
+      - name: Test Firestore security rules in Emulator
+        working-directory: tools/firestore_rules_tests
+        run: |
+          npm install --no-audit --no-fund
+          npm test
+
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@v2
         with:
