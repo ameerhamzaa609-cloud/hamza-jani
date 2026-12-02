@@ -2366,13 +2366,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
     // Restore exact public user-ID lookup without requiring phone contacts.
     // Firestore rules allow GET by username but deny directory listing.
+    final currentUid = FirebaseAuth.instance.currentUser?.uid;
     final usernameDoc = await FirebaseFirestore.instance
         .collection('usernameDirectory').doc(query).get();
     if (usernameDoc.exists) {
       final profile = usernameDoc.data() ?? <String, dynamic>{};
       final uid = (profile['uid'] ?? '').toString();
       final username = (profile['username'] ?? '').toString().trim().toLowerCase();
-      if (uid.isNotEmpty && uid != user.uid && username.isNotEmpty) {
+      if (uid.isNotEmpty && uid != currentUid && username.isNotEmpty) {
         return [{
           'uid': uid,
           'username': username,
