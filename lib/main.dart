@@ -2099,14 +2099,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         throw StateError('Verify your email before adding contacts.');
       }
       await user.getIdToken(true);
-      // Read the caller-authorized exact email directory document directly.
-      // Firestore rules permit a verified account to GET one exact email key,
-      // while blocking directory enumeration. This does not depend on deploying
-      // a Cloud Function before email search can work.
-      final directoryDoc = await FirebaseFirestore.instance
-          .collection('emailDirectory').doc(email).get();
-      final profile = directoryDoc.exists
-          ? Map<String, dynamic>.from(directoryDoc.data() ?? const {})
+      // Resolve the target against Firebase Authentication on the trusted
+      // server. This works even when the target has not opened the app again
+      // to publish an emailDirectory document.
+      final lookup = await FirebaseFunctions.instanceFor(region: 'us-central1')
+          .httpsCallable('findUserByEmail').call({'email': email});
+      final response = Map<String, dynamic>.from(lookup.data as Map);
+      final rawProfile = response['profile'];
+      final profile = rawProfile is Map
+          ? Map<String, dynamic>.from(rawProfile)
           : <String, dynamic>{};
       if (profile.isEmpty) {
         throw StateError('No verified Hamza Jani account was found for this email.');
@@ -2309,14 +2310,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         throw StateError('Verify your email before searching for users.');
       }
       await user.getIdToken(true);
-      // Exact document GET is authorized by firestore.rules for verified
-      // email accounts; list/enumeration remains denied.
-      final directoryDoc = await FirebaseFirestore.instance
-          .collection('emailDirectory').doc(query).get();
-      if (!directoryDoc.exists) return [];
-      final profile = Map<String, dynamic>.from(
-        directoryDoc.data() ?? const {},
-      );
+      final lookup = await FirebaseFunctions.instanceFor(region: 'us-central1')
+          .httpsCallable('findUserByEmail').call({'email': query});
+      final response = Map<String, dynamic>.from(lookup.data as Map);
+      final rawProfile = response['profile'];
+      if (rawProfile is! Map) return [];
+      final profile = Map<String, dynamic>.from(rawProfile);
       final uid = (profile['uid'] ?? '').toString();
       final username = (profile['username'] ?? '').toString().trim().toLowerCase();
       if (uid.isEmpty || uid == user.uid || username.isEmpty) return [];
