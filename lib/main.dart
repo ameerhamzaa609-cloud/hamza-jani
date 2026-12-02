@@ -3019,7 +3019,7 @@ class _ChatScreenState extends State<ChatScreen> {
         'participants': ordered.map((entry) => entry.key).toList(),
         'participantUids': ordered.map((entry) => entry.value).toList(),
         'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
+      }, SetOptions(merge: true)).timeout(const Duration(seconds: 10));
       if (mounted) {
         setState(() {
           _chatReady = true;
@@ -3186,7 +3186,8 @@ class _ChatScreenState extends State<ChatScreen> {
     final saved = await FirebaseFirestore.instance
         .collection('savedContacts').doc(me.uid).collection('contacts')
         .where('username', isEqualTo: widget.otherName.trim().toLowerCase())
-        .limit(1).get();
+        .limit(1).get()
+        .timeout(const Duration(seconds: 10));
     if (saved.docs.isEmpty) {
       throw StateError('This person is not in your saved contacts. Add them by email first.');
     }
