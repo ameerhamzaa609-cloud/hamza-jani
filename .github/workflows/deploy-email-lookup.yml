@@ -2,6 +2,14 @@ name: Deploy Hamza Jani email lookup function
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - repair/android-build-and-auth
+    paths:
+      - 'functions/index.js'
+      - 'functions/package.json'
+      - 'firebase.json'
+      - '.github/workflows/deploy-email-lookup.yml'
 
 permissions:
   contents: read
