@@ -519,17 +519,48 @@ Future<void> _publishVerifiedEmailProfile(User user) async {
   final publicRef = db.collection('publicProfiles').doc(verifiedUser.uid);
   final emailDirectoryRef = db.collection('emailDirectory').doc(email);
 
-  // Publish existing verified profiles too; no Cloud Function or paid plan is
-  // needed for exact email contact lookup.
+  // Repair older verified accounts too: some have a legacy users/{username}
+  // record but no publicProfiles/{uid} or pendingUsername. The owner can read
+  // their own legacy record by UID under the Firestore rules.
+  final existingProfile = await publicRef.get();
+  final profile = existingProfile.data() ?? <String, dynamic>{};
+  Map<String, dynamic> legacyData = {};
+  if (username.isEmpty || !existingProfile.exists) {
+    final legacySnapshot = await db.collection('users')
+        .where('uid', isEqualTo: verifiedUser.uid).limit(1).get();
+    if (legacySnapshot.docs.isNotEmpty) {
+      legacyData = legacySnapshot.docs.first.data();
+    }
+  }
+
+  final resolvedUsername = (username.isNotEmpty
+      ? username
+      : (profile['username'] ?? legacyData['username'] ?? verifiedUser.displayName ?? '')
+          .toString().trim().toLowerCase());
+  if (resolvedUsername.isEmpty) return;
+
+  final displayName = (privateData['pendingDisplayName'] ??
+      profile['displayName'] ??
+      legacyData['displayName'] ??
+      verifiedUser.displayName ??
+      resolvedUsername).toString().trim();
+
   if (username.isEmpty) {
-    final existingProfile = await publicRef.get();
-    if (!existingProfile.exists) return;
-    final profile = existingProfile.data() ?? {};
+    await publicRef.set({
+      'uid': verifiedUser.uid,
+      'username': resolvedUsername,
+      'displayName': displayName.isEmpty ? resolvedUsername : displayName,
+      'displayNameLower': (displayName.isEmpty ? resolvedUsername : displayName).toLowerCase(),
+      'online': profile['online'] == true,
+      'discoverableByPhone': profile['discoverableByPhone'] == true,
+      if ((profile['photoUrl'] ?? '').toString().isNotEmpty)
+        'photoUrl': profile['photoUrl'],
+    }, SetOptions(merge: true));
     await emailDirectoryRef.set({
       'uid': verifiedUser.uid,
       'email': email,
-      'username': (profile['username'] ?? '').toString(),
-      'displayName': (profile['displayName'] ?? profile['username'] ?? '').toString(),
+      'username': resolvedUsername,
+      'displayName': displayName.isEmpty ? resolvedUsername : displayName,
       'photoUrl': (profile['photoUrl'] ?? '').toString(),
       'online': profile['online'] == true,
       'updatedAt': FieldValue.serverTimestamp(),
@@ -537,7 +568,8 @@ Future<void> _publishVerifiedEmailProfile(User user) async {
     return;
   }
 
-  final displayName = (privateData['pendingDisplayName'] ?? username).toString().trim();
+  final claimRef = db.collection('usernameClaims').doc(resolvedUsername);
+  final userRef = db.collection('users').doc(resolvedUsername);
   final claimRef = db.collection('usernameClaims').doc(username);
   final userRef = db.collection('users').doc(username);
 
@@ -552,7 +584,7 @@ Future<void> _publishVerifiedEmailProfile(User user) async {
     });
     transaction.set(userRef, {
       'uid': verifiedUser.uid,
-      'username': username,
+      'username': resolvedUsername,
       'displayName': displayName,
       'displayNameLower': displayName.toLowerCase(),
       'online': true,
@@ -561,7 +593,7 @@ Future<void> _publishVerifiedEmailProfile(User user) async {
     }, SetOptions(merge: true));
     transaction.set(publicRef, {
       'uid': verifiedUser.uid,
-      'username': username,
+      'username': resolvedUsername,
       'displayName': displayName,
       'displayNameLower': displayName.toLowerCase(),
       'online': true,
@@ -570,7 +602,7 @@ Future<void> _publishVerifiedEmailProfile(User user) async {
     transaction.set(emailDirectoryRef, {
       'uid': verifiedUser.uid,
       'email': email,
-      'username': username,
+      'username': resolvedUsername,
       'displayName': displayName,
       'photoUrl': '',
       'online': true,
