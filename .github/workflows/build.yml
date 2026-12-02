@@ -90,7 +90,71 @@ jobs:
                   text,
               )
               text = re.sub(
-                  r'(?m)^(\s*compileSdk)\s+33\s*$',
+                  r'(?m)^(\s*compileSdk)\s+3[3-5]\s*,
+                  r'\1 36',
+                  text,
+              )
+              return text
+
+          changed = []
+          for gradle_file in gradle_files:
+              original = gradle_file.read_text()
+              updated = patch_compile_sdk(original)
+              if updated != original:
+                  gradle_file.write_text(updated)
+                  changed.append(str(gradle_file))
+
+          print(f"Updated {len(changed)} Android plugin Gradle files to compile SDK 36.")
+          for path in changed:
+              print(path)
+
+          firebase_plugin_files = sorted(
+              set(cache.glob("**/firebase_*/android/build.gradle"))
+              | set(cache.glob("**/firebase_*/android/build.gradle.kts"))
+              | set(cache.glob("**/cloud_functions-*/android/build.gradle"))
+              | set(cache.glob("**/cloud_functions-*/android/build.gradle.kts"))
+          )
+          if not firebase_plugin_files:
+              raise SystemExit("ERROR: Firebase Android Gradle files were not found.")
+
+          for path in firebase_plugin_files:
+              content = path.read_text()
+              print(f"===== firebase_auth Gradle file after patch: {path} =====")
+              print(content)
+              if re.search(
+                  r'(?m)^\s*compileSdk(?:Version)?\s*(?:=\s*)?(?:\(\s*)?33\b',
+                  content,
+              ):
+                  raise SystemExit(
+                      f"ERROR: Firebase plugin still contains an outdated compileSdk: {path}"
+                  )
+
+          print("Verified: firebase_auth uses a supported compileSdk–35; proceeding to APK build.")
+          PY
+
+      - name: Build Release APK
+        run: flutter build apk --release
+
+      - name: Find APK
+        run: |
+          echo "Searching for APK..."
+          find . -type f -name "*.apk"
+          APK="build/app/outputs/flutter-apk/app-release.apk"
+          if [ ! -f "$APK" ]; then
+            echo "ERROR: APK not found."
+            exit 1
+          fi
+          mkdir -p dist
+          cp "$APK" dist/Hamza-Jani-release.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hamza-Jani-Android-APK
+          path: dist/Hamza-Jani-release.apk
+          if-no-files-found: error
+          retention-days: 14
+,
                   r'\1 36',
                   text,
               )
