@@ -2915,6 +2915,7 @@ class _ChatScreenState extends State<ChatScreen> {
   late final StreamSubscription<void> _voiceCompleteSubscription;
   bool _uploading = false;
   bool _chatReady = false;
+  bool _sendingText = false;
   String? _chatSetupError;
   bool _isRecordingVoice = false;
   bool _voicePaused = false;
@@ -3168,11 +3169,12 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _sendText() async {
     final t = _msgCtrl.text.trim();
-    if (t.isEmpty) return;
+    if (t.isEmpty || _sendingText || !_chatReady) return;
+    setState(() => _sendingText = true);
     try {
       final me = FirebaseAuth.instance.currentUser;
       if (me == null) throw StateError('Please sign in again.');
-      final otherUid = await _resolveOtherUid();
+      final otherUid = await _otherUidFuture;
       final chatRef=FirebaseFirestore.instance.collection('chats').doc(chatId);
       await chatRef.set({'lastMessage':t,'lastSender':widget.myName,'lastSenderUid':me.uid,'updatedAt':FieldValue.serverTimestamp()},SetOptions(merge:true));
       final messageRef = await chatRef.collection('messages').add({'from':widget.myName,'to':widget.otherName,'senderUid':me.uid,'recipientUid':otherUid,'type':'text','text':t,'url':'','createdAt':FieldValue.serverTimestamp(),if (_replyTo != null) 'replyTo': _replyTo,'replyToId': _replyToId});
@@ -3185,6 +3187,8 @@ class _ChatScreenState extends State<ChatScreen> {
           SnackBar(content: Text('Message not sent: $e')),
         );
       }
+    } finally {
+      if (mounted) setState(() => _sendingText = false);
     }
   }
 
@@ -3558,7 +3562,7 @@ class _ChatScreenState extends State<ChatScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             if (m['replyTo'] is Map) Container(margin: const EdgeInsets.only(bottom: 5), padding: const EdgeInsets.all(6), decoration: BoxDecoration(color: Colors.black26, border: const Border(left: BorderSide(color: Color(0xFFD4AF37), width: 3))), child: Text('Reply to ${m['replyTo']['from']}: ${m['replyTo']['text']}', style: const TextStyle(fontSize: 11, color: Colors.white70))),
-                            if (type == 'text') Text(m['text'] ?? ''),
+                            if (type == 'text') Text((m['text'] ?? '').toString(), style: const TextStyle(color: Colors.white, fontSize: 15)),
                             if (type == 'image') ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.network(m['url'] ?? '', width: 200, errorBuilder: (_, __, ___) => const Text('Image'))),
                             if (type == 'video') Text('🎥 Video: ${m['fileName'] ?? ''}\n${m['url'] ?? ''}', style: const TextStyle(fontSize: 12)),
                             if (type == 'voice') Row(
@@ -3627,10 +3631,10 @@ class _ChatScreenState extends State<ChatScreen> {
                   ),
                                     Expanded(child: Column(mainAxisSize: MainAxisSize.min, children: [
                     if (_replyTo != null) Container(width: double.infinity, padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5), decoration: const BoxDecoration(color: Color(0xFF332A16), border: Border(left: BorderSide(color: Color(0xFFD4AF37), width: 3))), child: Row(children: [Expanded(child: Text('Replying to ${_replyTo!['from']}: ${_replyTo!['text']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11))), IconButton(icon: const Icon(Icons.close, size: 16), onPressed: () => setState(() { _replyTo = null; _replyToId = null; }))])),
-                    TextField(controller: _msgCtrl, enabled: !_isRecordingVoice, decoration: InputDecoration(hintText: _isRecordingVoice ? 'Recording voice message...' : 'Message...', border: OutlineInputBorder(borderRadius: BorderRadius.circular(30)))),
+                    TextField(controller: _msgCtrl, enabled: _chatReady && !_isRecordingVoice && !_sendingText, style: const TextStyle(color: Colors.white), decoration: InputDecoration(hintText: _isRecordingVoice ? 'Recording voice message...' : 'Message...', border: OutlineInputBorder(borderRadius: BorderRadius.circular(30)))),
                   ])),
                   const SizedBox(width: 6),
-                  CircleAvatar(backgroundColor: const Color(0xFFD4AF37), child: IconButton(icon: const Icon(Icons.send, color: Colors.black), onPressed: _sendText)),
+                  CircleAvatar(backgroundColor: const Color(0xFFD4AF37), child: IconButton(icon: Icon(_sendingText ? Icons.hourglass_top : Icons.send, color: Colors.black), onPressed: (_chatReady && !_sendingText) ? _sendText : null)),
                 ],
               ),
             ),
