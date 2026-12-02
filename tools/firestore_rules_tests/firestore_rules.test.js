@@ -81,6 +81,40 @@ async function main() {
       phoneNumber: '+971501234567',
     }));
 
+    // Saved contacts: support the exact private records written by the app.
+    // Raw phonebook entries, verified-email contacts, and matched phone users
+    // are all readable/writable only by the signed-in owner's address book.
+    await assertSucceeds(setDoc(doc(alice, 'savedContacts/alice/contacts/971501234567'), {
+      name: 'Bob',
+      phoneNumber: '+971 50 123 4567',
+      phoneSearch: '971501234567',
+    }));
+    await assertSucceeds(setDoc(doc(alice, 'savedContacts/alice/contacts/bob-email'), {
+      contactType: 'email',
+      email: 'bob@example.com',
+      uid: 'bob',
+      username: 'bob',
+      name: 'Bob',
+    }));
+    await assertSucceeds(setDoc(doc(alice, 'savedContacts/alice/contacts/bob-phone'), {
+      contactType: 'phone_match',
+      uid: 'bob',
+      username: 'bob',
+      name: 'Bob',
+    }));
+    await assertFails(getDoc(doc(bob, 'savedContacts/alice/contacts/bob-email')));
+    await assertFails(setDoc(doc(bob, 'savedContacts/alice/contacts/steal'), {
+      contactType: 'email',
+      email: 'alice@example.com',
+      uid: 'alice',
+      username: 'alice',
+    }));
+    await assertFails(setDoc(doc(alice, 'savedContacts/alice/contacts/invalid'), {
+      contactType: 'public_directory',
+      uid: 'bob',
+      username: 'bob',
+    }));
+
     // Chats and messages: only the two recorded UIDs can access them.
     await assertSucceeds(getDoc(doc(alice, 'chats/alice-bob')));
     await assertFails(getDoc(doc(outsider, 'chats/alice-bob')));
