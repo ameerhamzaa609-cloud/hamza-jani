@@ -16,6 +16,20 @@ service cloud.firestore {
       return signedIn() && data.uid == request.auth.uid;
     }
 
+    // Permit legacy chats (created before participantUids was introduced)
+    // only when the signed-in user's own public profile username is one of
+    // the two stored participants. New chats continue to use immutable UIDs.
+    function isChatParticipant(data) {
+      return isUidParticipant(data)
+        || (
+          signedIn()
+          && data.get('participants', []) is list
+          && exists(/databases/$(database)/documents/publicProfiles/$(request.auth.uid))
+          && get(/databases/$(database)/documents/publicProfiles/$(request.auth.uid)).data.username
+            in data.get('participants', [])
+        );
+    }
+
     // Email accounts must verify their address before accessing public
     // discovery. Existing phone-auth accounts remain supported.
     function verifiedAccount() {
@@ -169,36 +183,31 @@ service cloud.firestore {
     }
 
     function canUpgradeLegacyChat() {
-      // Use a two-item fallback before indexing so malformed legacy updates
-      // are rejected safely instead of causing missing-field evaluation errors.
-      let rawIds = request.resource.data.get('participantUids', ['__missing__', '__missing__']);
-      let ids = rawIds is list && rawIds.size() == 2
-        ? rawIds
-        : ['__missing__', '__missing__'];
+      let ids = request.resource.data.get('participantUids', []);
       let names = resource.data.get('participants', []);
+      let ownProfile = get(/databases/$(database)/documents/publicProfiles/$(request.auth.uid)).data;
       let otherUid = ids[0] == request.auth.uid ? ids[1] : ids[0];
+      let otherProfile = get(/databases/$(database)/documents/publicProfiles/$(otherUid)).data;
       return signedIn()
         && !('participantUids' in resource.data)
-        && 'participants' in resource.data
         && names is list
         && names.size() == 2
-        && 'participantUids' in request.resource.data
-        && rawIds is list
-        && rawIds.size() == 2
+        && ids is list
+        && ids.size() == 2
         && request.auth.uid in ids
+        && ownProfile.username in names
+        && otherProfile.username in names
         && request.resource.data.participants == names
-        && get(/databases/$(database)/documents/publicProfiles/$(request.auth.uid)).data.username in names
-        && get(/databases/$(database)/documents/publicProfiles/$(otherUid)).data.username in names
         && request.resource.data.diff(resource.data).affectedKeys()
           .hasOnly(['participantUids', 'lastMessage', 'lastSender', 'lastSenderUid', 'updatedAt']);
     }
 
     match /chats/{chatId} {
-      allow read: if isUidParticipant(resource.data);
+      allow read: if isChatParticipant(resource.data);
       allow create: if isUidParticipant(request.resource.data)
         && request.resource.data.participantUids.size() == 2;
       allow update: if (
-          isUidParticipant(resource.data)
+          isChatParticipant(resource.data)
           && isUidParticipant(request.resource.data)
           && request.resource.data.participantUids == resource.data.participantUids
           && request.resource.data.participants == resource.data.participants
@@ -209,19 +218,19 @@ service cloud.firestore {
         function parentChat() {
           return get(/databases/$(database)/documents/chats/$(chatId)).data;
         }
-        allow read: if isUidParticipant(parentChat());
-        allow create: if isUidParticipant(parentChat())
+        allow read: if isChatParticipant(parentChat());
+        allow create: if isChatParticipant(parentChat())
           && request.resource.data.senderUid == request.auth.uid
           && request.resource.data.recipientUid in parentChat().participantUids
           && request.resource.data.senderUid in parentChat().participantUids;
-        allow update: if isUidParticipant(parentChat())
+        allow update: if isChatParticipant(parentChat())
           && request.resource.data.senderUid == resource.data.senderUid
           && request.resource.data.recipientUid == resource.data.recipientUid
           && (resource.data.senderUid == request.auth.uid
             ? request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'editedAt'])
             : resource.data.recipientUid == request.auth.uid
               && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readAt']));
-        allow delete: if isUidParticipant(parentChat())
+        allow delete: if isChatParticipant(parentChat())
           && resource.data.senderUid == request.auth.uid;
       }
     }
