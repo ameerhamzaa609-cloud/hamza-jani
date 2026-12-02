@@ -26,5 +26,5 @@ jobs:
       - name: Install Firebase CLI
         run: npm install --global firebase-tools
 
-      - name: Deploy only the verified-email lookup function
-        run: firebase deploy --only functions:findUserByEmail --project hamza-jani-aa4e9 --non-interactive
+      - name: Deploy email lookup and push notification functions
+        run: firebase deploy --only functions:findUserByEmail,functions:notifyIncomingCall,functions:notifyNewMessage --project hamza-jani-aa4e9 --non-interactive
