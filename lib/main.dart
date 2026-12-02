@@ -526,10 +526,17 @@ Future<void> _publishVerifiedEmailProfile(User user) async {
   final profile = existingProfile.data() ?? <String, dynamic>{};
   Map<String, dynamic> legacyData = {};
   if (username.isEmpty || !existingProfile.exists) {
-    final legacySnapshot = await db.collection('users')
-        .where('uid', isEqualTo: verifiedUser.uid).limit(1).get();
-    if (legacySnapshot.docs.isNotEmpty) {
-      legacyData = legacySnapshot.docs.first.data();
+    // Legacy users/{username} is not query-readable under the private-user
+    // security rules. Treat migration lookup as best-effort; it must never
+    // prevent publishing this account's verified email directory record.
+    try {
+      final legacySnapshot = await db.collection('users')
+          .where('uid', isEqualTo: verifiedUser.uid).limit(1).get();
+      if (legacySnapshot.docs.isNotEmpty) {
+        legacyData = legacySnapshot.docs.first.data();
+      }
+    } on FirebaseException catch (e) {
+      debugPrint('Legacy username lookup skipped: ${e.code}');
     }
   }
 
@@ -557,6 +564,17 @@ Future<void> _publishVerifiedEmailProfile(User user) async {
   await emailDirectoryRef.set({
     'uid': verifiedUser.uid,
     'email': email,
+    'username': resolvedUsername,
+    'displayName': displayName.isEmpty ? resolvedUsername : displayName,
+    'photoUrl': (profile['photoUrl'] ?? '').toString(),
+    'online': profile['online'] == true,
+    'updatedAt': FieldValue.serverTimestamp(),
+  }, SetOptions(merge: true));
+
+  // Keep the original public user-ID discovery feature alongside email lookup.
+  // This is an exact-key directory: clients can GET one username but cannot list it.
+  await db.collection('usernameDirectory').doc(resolvedUsername).set({
+    'uid': verifiedUser.uid,
     'username': resolvedUsername,
     'displayName': displayName.isEmpty ? resolvedUsername : displayName,
     'photoUrl': (profile['photoUrl'] ?? '').toString(),
@@ -2346,8 +2364,27 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }];
     }
 
-    // Name/username search remains limited to profiles matched from saved
-    // phone contacts; email search does not require phonebook permission.
+    // Restore exact public user-ID lookup without requiring phone contacts.
+    // Firestore rules allow GET by username but deny directory listing.
+    final usernameDoc = await FirebaseFirestore.instance
+        .collection('usernameDirectory').doc(query).get();
+    if (usernameDoc.exists) {
+      final profile = usernameDoc.data() ?? <String, dynamic>{};
+      final uid = (profile['uid'] ?? '').toString();
+      final username = (profile['username'] ?? '').toString().trim().toLowerCase();
+      if (uid.isNotEmpty && uid != user.uid && username.isNotEmpty) {
+        return [{
+          'uid': uid,
+          'username': username,
+          'displayName': (profile['displayName'] ?? username).toString(),
+          'photoUrl': (profile['photoUrl'] ?? '').toString(),
+          'online': profile['online'] == true,
+        }];
+      }
+    }
+
+    // Partial display-name matches remain limited to profiles matched from
+    // saved phone contacts.
     final found = _matchedContacts.where((profile) {
       final uid = (profile['uid'] ?? '').toString();
       if (uid.isEmpty || uid == FirebaseAuth.instance.currentUser?.uid) return false;
