@@ -1,0 +1,26 @@
+name: Deploy Hamza Jani email lookup function
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-email-lookup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_HAMZA_JANI_AA4E9 }}
+      - name: Install Firebase CLI
+        run: npm install --global firebase-tools
+      - name: Deploy only the verified-email lookup function
+        run: firebase deploy --only functions:findUserByEmail --project hamza-jani-aa4e9 --non-interactive
