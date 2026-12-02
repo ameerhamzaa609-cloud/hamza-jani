@@ -2045,12 +2045,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         throw StateError('Verify your email before adding contacts.');
       }
       await user.getIdToken(true);
-      final directorySnapshot = await FirebaseFirestore.instance
-          .collection('emailDirectory').doc(email).get();
-      if (!directorySnapshot.exists) {
+      final lookup = FirebaseFunctions.instanceFor(region: 'us-central1')
+          .httpsCallable('findUserByEmail');
+      final lookupResult = await lookup.call(<String, dynamic>{'email': email});
+      final profile = Map<String, dynamic>.from(
+        (lookupResult.data as Map?)?['profile'] as Map? ?? const {},
+      );
+      if (profile.isEmpty) {
         throw StateError('No verified Hamza Jani account was found for this email.');
       }
-      final profile = directorySnapshot.data() ?? <String, dynamic>{};
       final otherUid = (profile['uid'] ?? '').toString();
       final username = (profile['username'] ?? '').toString().trim().toLowerCase();
       if (otherUid.isEmpty || otherUid == user.uid || username.isEmpty) {
@@ -2249,10 +2252,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         throw StateError('Verify your email before searching for users.');
       }
       await user.getIdToken(true);
-      final directorySnapshot = await FirebaseFirestore.instance
-          .collection('emailDirectory').doc(query).get();
-      if (!directorySnapshot.exists) return [];
-      final profile = directorySnapshot.data() ?? <String, dynamic>{};
+      final lookup = FirebaseFunctions.instanceFor(region: 'us-central1')
+          .httpsCallable('findUserByEmail');
+      final lookupResult = await lookup.call(<String, dynamic>{'email': query});
+      final profileData = (lookupResult.data as Map?)?['profile'];
+      if (profileData is! Map) return [];
+      final profile = Map<String, dynamic>.from(profileData);
       final uid = (profile['uid'] ?? '').toString();
       final username = (profile['username'] ?? '').toString().trim().toLowerCase();
       if (uid.isEmpty || uid == user.uid || username.isEmpty) return [];
