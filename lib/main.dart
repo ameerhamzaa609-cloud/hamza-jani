@@ -2718,8 +2718,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 },
               ),
               title: Row(children: [
-                Expanded(child: Text(other, maxLines: 1, overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: Colors.white, fontWeight: unread > 0 ? FontWeight.w800 : FontWeight.w600, fontSize: 16))),
+                Expanded(child: FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                  future: otherUid.isEmpty ? null : FirebaseFirestore.instance.collection('publicProfiles').doc(otherUid).get(),
+                  builder: (context, profile) {
+                    final p = profile.data?.data() ?? <String, dynamic>{};
+                    final displayName = (p['displayName'] ?? '').toString().trim();
+                    final safeName = displayName.isNotEmpty && displayName != otherUid
+                        ? displayName : other;
+                    return Text(safeName, maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: Colors.white, fontWeight: unread > 0 ? FontWeight.w800 : FontWeight.w600, fontSize: 16));
+                  },
+                )),
                 if (time.isNotEmpty) Text(time, style: TextStyle(color: unread > 0 ? const Color(0xFF25D366) : Colors.white54, fontSize: 12)),
               ]),
               subtitle: Padding(
@@ -2734,7 +2743,22 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   ),
                 ]),
               ),
-              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ChatScreen(myName: myName, otherName: other))),
+              onTap: () async {
+                try {
+                  final me = FirebaseAuth.instance.currentUser;
+                  if (me == null) throw StateError('Please sign in again.');
+                  final ownProfile = await FirebaseFirestore.instance.collection('publicProfiles').doc(me.uid).get();
+                  final ownUsername = (ownProfile.data()?['username'] ?? '').toString().trim().toLowerCase();
+                  if (ownUsername.isEmpty) throw StateError('Your username is not ready. Please reopen your profile.');
+                  if (otherUid.isEmpty) throw StateError('This chat has no linked user account. Search and add this user again.');
+                  if (!context.mounted) return;
+                  await Navigator.push(context, MaterialPageRoute(builder: (_) =>
+                    ChatScreen(myName: ownUsername, otherName: other, otherUid: otherUid)));
+                } catch (e) {
+                  if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Could not open chat: $e')));
+                }
+              },
             ),
             const Divider(height: 1, indent: 88, endIndent: 14, color: Color(0xFF252525)),
           ]);
