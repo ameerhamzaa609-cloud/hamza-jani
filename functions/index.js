@@ -17,62 +17,92 @@ exports.notifyIncomingCall = onDocumentCreated(
   async (event) => {
     const call = event.data?.data();
     if (!call || call.status !== "calling") return;
-    const calleeUid = call.calleeUid;
+
     const callerUid = call.callerUid;
-    if (typeof calleeUid !== "string" || !calleeUid ||
-        typeof callerUid !== "string" || !callerUid ||
-        calleeUid === callerUid) {
-      console.warn("Skipping call push: invalid caller/callee identifiers.");
+    const participantUids = Array.isArray(call.participantUids)
+      ? [...new Set(call.participantUids.filter((uid) =>
+          typeof uid === "string" && uid.trim()))]
+      : [];
+    if (typeof callerUid !== "string" || !callerUid ||
+        participantUids.length < 2 || participantUids.length > 6 ||
+        !participantUids.includes(callerUid)) {
+      console.warn("Skipping call push: invalid call participants.");
       return;
     }
 
+    // Notify every invited participant except the caller. This preserves
+    // one-to-one calls while also covering group-call invitations.
+    const recipientUids = participantUids.filter((uid) => uid !== callerUid);
     const db = getFirestore();
-    const privateUser = await db.collection("privateUsers").doc(calleeUid).get();
-    const token = privateUser.get("fcmToken");
-    if (typeof token !== "string" || !token.trim()) {
-      console.info("No registered FCM token for callee; call push skipped.");
+    const privateUsers = await Promise.all(recipientUids.map(async (uid) => ({
+      uid,
+      ref: db.collection("privateUsers").doc(uid),
+      snapshot: await db.collection("privateUsers").doc(uid).get(),
+    })));
+    const recipients = privateUsers
+      .map(({ uid, ref, snapshot }) => ({
+        uid,
+        ref,
+        token: snapshot.get("fcmToken"),
+      }))
+      .filter((user) => typeof user.token === "string" && user.token.trim());
+
+    if (recipients.length === 0) {
+      console.info("No registered FCM tokens for call participants; push skipped.");
       return;
     }
 
     const callId = event.params.callId;
     const caller = typeof call.caller === "string" ? call.caller : "Hamza Jani user";
     const isVideo = call.isVideo === true;
-    try {
-      await getMessaging().send({
-        token,
+    const message = {
+      notification: {
+        title: "Hamza Jani - Incoming Call",
+        body: caller + (isVideo ? " is video calling you" : " is calling you"),
+      },
+      data: {
+        type: "call",
+        callId,
+        caller,
+        isVideo: String(isVideo),
+      },
+      android: {
+        priority: "high",
+        ttl: 60 * 1000,
         notification: {
-          title: "Hamza Jani - Incoming Call",
-          body: caller + (isVideo ? " is video calling you" : " is calling you"),
+          channelId: "hamza_calls",
+          sound: "default",
+          visibility: "public",
         },
-        data: {
-          type: "call",
-          callId,
-          caller,
-          isVideo: String(isVideo),
-        },
-        android: {
-          priority: "high",
-          ttl: 60 * 1000,
-          notification: {
-            channelId: "hamza_calls",
-            sound: "default",
-            visibility: "public",
-          },
-        },
-        apns: {
-          headers: { "apns-priority": "10", "apns-expiration": "0" },
-          payload: { aps: { sound: "default", "content-available": 1 } },
-        },
-      });
-    } catch (error) {
-      if (error?.code === "messaging/registration-token-not-registered" ||
-          error?.code === "messaging/invalid-registration-token") {
-        await privateUser.ref.set({ fcmToken: null }, { merge: true });
-        return;
+      },
+      apns: {
+        headers: { "apns-priority": "10", "apns-expiration": "0" },
+        payload: { aps: { sound: "default", "content-available": 1 } },
+      },
+    };
+
+    const messaging = getMessaging();
+    const results = await Promise.all(recipients.map(async (recipient) => {
+      try {
+        await messaging.send({ ...message, token: recipient.token });
+        return { uid: recipient.uid, sent: true };
+      } catch (error) {
+        if (error?.code === "messaging/registration-token-not-registered" ||
+            error?.code === "messaging/invalid-registration-token") {
+          await recipient.ref.set({ fcmToken: null }, { merge: true });
+          return { uid: recipient.uid, sent: false, invalidToken: true };
+        }
+        console.error("Incoming call push failed for participant:", recipient.uid, error);
+        throw error;
       }
-      console.error("Incoming call push failed:", error);
-      throw error;
-    }
+    }));
+
+    console.info("Incoming call notifications processed.", {
+      callId,
+      invitedParticipants: recipientUids.length,
+      tokensFound: recipients.length,
+      sent: results.filter((result) => result.sent).length,
+    });
   }
 );
 
