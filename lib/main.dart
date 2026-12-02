@@ -568,8 +568,6 @@ Future<void> _publishVerifiedEmailProfile(User user) async {
     return;
   }
 
-  final claimRef = db.collection('usernameClaims').doc(resolvedUsername);
-  final userRef = db.collection('users').doc(resolvedUsername);
   final claimRef = db.collection('usernameClaims').doc(username);
   final userRef = db.collection('users').doc(username);
 
