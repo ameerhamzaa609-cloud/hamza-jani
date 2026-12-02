@@ -2478,11 +2478,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             final displayName = storedDisplayName.isNotEmpty && storedDisplayName != uid
                 ? storedDisplayName : username;
             final fallbackOnline = person['online'] == true;
+            final photoUrl = (person['photoUrl'] ?? '').toString().trim();
             return ListTile(
               leading: CircleAvatar(
                 backgroundColor: const Color(0xFF332A16),
-                child: Text(displayName.isNotEmpty ? displayName[0].toUpperCase() : '?',
-                    style: const TextStyle(color: Color(0xFFD4AF37))),
+                backgroundImage: photoUrl.startsWith('https://') ? NetworkImage(photoUrl) : null,
+                child: photoUrl.startsWith('https://') ? null : Text(
+                  displayName.isNotEmpty ? displayName[0].toUpperCase() : '?',
+                  style: const TextStyle(color: Color(0xFFD4AF37))),
               ),
               title: Text(displayName, style: const TextStyle(fontWeight: FontWeight.bold)),
               subtitle: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
@@ -2496,7 +2499,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       DateTime.now().difference(lastSeen.toDate()) <= const Duration(minutes: 2);
                   final online = data == null || statusSnapshot.hasError
                       ? fallbackOnline : liveOnline;
-                  return Text('@$username • ${online ? 'Online' : 'Offline'}',
+                  return Text('User ID: @$username • ${online ? 'Online' : 'Offline'}',
                     style: TextStyle(color: online ? const Color(0xFFD4AF37) : Colors.grey));
                 },
               ),
