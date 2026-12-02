@@ -2045,12 +2045,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         throw StateError('Verify your email before adding contacts.');
       }
       await user.getIdToken(true);
-      final lookup = FirebaseFunctions.instanceFor(region: 'us-central1')
-          .httpsCallable('findUserByEmail');
-      final lookupResult = await lookup.call(<String, dynamic>{'email': email});
-      final profile = Map<String, dynamic>.from(
-        (lookupResult.data as Map?)?['profile'] as Map? ?? const {},
-      );
+      // Read the caller-authorized exact email directory document directly.
+      // Firestore rules permit a verified account to GET one exact email key,
+      // while blocking directory enumeration. This does not depend on deploying
+      // a Cloud Function before email search can work.
+      final directoryDoc = await FirebaseFirestore.instance
+          .collection('emailDirectory').doc(email).get();
+      final profile = directoryDoc.exists
+          ? Map<String, dynamic>.from(directoryDoc.data() ?? const {})
+          : <String, dynamic>{};
       if (profile.isEmpty) {
         throw StateError('No verified Hamza Jani account was found for this email.');
       }
@@ -2252,12 +2255,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         throw StateError('Verify your email before searching for users.');
       }
       await user.getIdToken(true);
-      final lookup = FirebaseFunctions.instanceFor(region: 'us-central1')
-          .httpsCallable('findUserByEmail');
-      final lookupResult = await lookup.call(<String, dynamic>{'email': query});
-      final profileData = (lookupResult.data as Map?)?['profile'];
-      if (profileData is! Map) return [];
-      final profile = Map<String, dynamic>.from(profileData);
+      // Exact document GET is authorized by firestore.rules for verified
+      // email accounts; list/enumeration remains denied.
+      final directoryDoc = await FirebaseFirestore.instance
+          .collection('emailDirectory').doc(query).get();
+      if (!directoryDoc.exists) return [];
+      final profile = Map<String, dynamic>.from(
+        directoryDoc.data() ?? const {},
+      );
       final uid = (profile['uid'] ?? '').toString();
       final username = (profile['username'] ?? '').toString().trim().toLowerCase();
       if (uid.isEmpty || uid == user.uid || username.isEmpty) return [];
