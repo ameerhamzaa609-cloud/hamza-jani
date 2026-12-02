@@ -4078,14 +4078,28 @@ class _ProfileScreenState extends State<ProfileScreen> {
         if (!_discoverable) 'phoneNumber': FieldValue.delete(),
         if (!_discoverable) 'phoneSearch': FieldValue.delete(),
       }, SetOptions(merge: true));
+      // Keep both exact-key discovery directories in sync with profile edits.
+      // Otherwise changing a display name/photo or repairing an older profile
+      // can leave the username directory pointing at stale profile data.
+      final db = FirebaseFirestore.instance;
+      await db.collection('usernameDirectory').doc(publicUsername.toLowerCase()).set({
+        'uid': user.uid,
+        'username': publicUsername.toLowerCase(),
+        'displayName': name,
+        'photoUrl': _photo ?? '',
+        'online': true,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+
       final verifiedEmail = user.email?.trim().toLowerCase();
       if (verifiedEmail != null && verifiedEmail.isNotEmpty && user.emailVerified) {
-        await FirebaseFirestore.instance.collection('emailDirectory').doc(verifiedEmail).set({
+        await db.collection('emailDirectory').doc(verifiedEmail).set({
           'uid': user.uid,
           'email': verifiedEmail,
-          'username': publicUsername,
+          'username': publicUsername.toLowerCase(),
           'displayName': name,
           'photoUrl': _photo ?? '',
+          'online': true,
           'updatedAt': FieldValue.serverTimestamp(),
         }, SetOptions(merge: true));
       }
