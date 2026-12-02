@@ -60,13 +60,39 @@ service cloud.firestore {
       allow read, write: if signedIn() && request.auth.uid == uid;
     }
 
+    function validSavedContact(data) {
+      return data.keys().hasOnly([
+          'name', 'phoneNumber', 'phoneSearch', 'createdAt',
+          'contactType', 'email', 'uid', 'username'
+        ])
+        && (!('name' in data) || data.name is string)
+        && (!('phoneNumber' in data) || data.phoneNumber is string)
+        && (!('phoneSearch' in data) || data.phoneSearch is string)
+        && (!('createdAt' in data) || data.createdAt is timestamp)
+        && (!('contactType' in data)
+          || data.contactType in ['email', 'phone_match'])
+        && (!('email' in data) || data.email is string)
+        && (!('uid' in data) || data.uid is string)
+        && (!('username' in data) || data.username is string)
+        && (
+          !('contactType' in data)
+          || (data.contactType == 'email'
+            && data.email is string
+            && data.uid is string
+            && data.username is string)
+          || (data.contactType == 'phone_match'
+            && data.uid is string
+            && data.username is string)
+        );
+    }
+
     match /savedContacts/{uid}/contacts/{contactId} {
+      // Contact names, phone numbers, and account mappings are private to
+      // the signed-in owner's address book.
       allow read, delete: if signedIn() && request.auth.uid == uid;
-      allow create, update: if signedIn() && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['name', 'phoneNumber', 'phoneSearch', 'createdAt'])
-        && request.resource.data.name is string
-        && request.resource.data.phoneNumber is string
-        && request.resource.data.phoneSearch is string;
+      allow create, update: if signedIn()
+        && request.auth.uid == uid
+        && validSavedContact(request.resource.data);
     }
 
     match /chats/{chatId} {
