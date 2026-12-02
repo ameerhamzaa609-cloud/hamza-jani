@@ -180,12 +180,49 @@ exports.findUserByEmail = onCall(
       return { profile: null };
     }
 
-    const profileDoc = await getFirestore()
-      .collection("publicProfiles").doc(target.uid).get();
-    if (!profileDoc.exists) return { profile: null };
+    const db = getFirestore();
+    const profileDoc = await db.collection("publicProfiles").doc(target.uid).get();
+    const privateDoc = await db.collection("privateUsers").doc(target.uid).get();
     const profile = profileDoc.data() || {};
-    const username = typeof profile.username === "string" ? profile.username : "";
+    const privateData = privateDoc.data() || {};
+
+    // Recover verified accounts whose public profile was never published.
+    let legacyUser = {};
+    if (typeof profile.username !== "string" || !profile.username.trim()) {
+      const legacySnapshot = await db.collection("users")
+        .where("uid", "==", target.uid).limit(1).get();
+      if (!legacySnapshot.empty) legacyUser = legacySnapshot.docs[0].data() || {};
+    }
+
+    const username = String(
+      profile.username ||
+      legacyUser.username ||
+      privateData.pendingUsername ||
+      target.displayName ||
+      ""
+    ).trim().toLowerCase();
     if (!username) return { profile: null };
+
+    const displayName = String(
+      profile.displayName ||
+      legacyUser.displayName ||
+      privateData.pendingDisplayName ||
+      target.displayName ||
+      username
+    ).trim() || username;
+
+    // Backfill the public profile so chat/call flows can resolve this account.
+    await db.collection("publicProfiles").doc(target.uid).set({
+      uid: target.uid,
+      username,
+      displayName,
+      displayNameLower: displayName.toLowerCase(),
+      online: profile.online === true,
+      discoverableByPhone: profile.discoverableByPhone === true,
+      ...(typeof profile.photoUrl === "string" ? { photoUrl: profile.photoUrl } : {}),
+      emailVerified: true,
+      updatedAt: require("firebase-admin/firestore").FieldValue.serverTimestamp(),
+    }, { merge: true });
 
     const lastSeen = profile.lastSeen?.toDate?.();
     const isRecentlyActive = lastSeen instanceof Date &&
@@ -194,7 +231,7 @@ exports.findUserByEmail = onCall(
       profile: {
         uid: target.uid,
         username,
-        displayName: typeof profile.displayName === "string" ? profile.displayName : username,
+        displayName,
         photoUrl: typeof profile.photoUrl === "string" ? profile.photoUrl : "",
         online: profile.online === true && isRecentlyActive,
       },
