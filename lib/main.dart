@@ -1323,7 +1323,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _usersList() {
     if (_contactsLoading) return const Center(child: CircularProgressIndicator());
-    if (_contactsPermissionDenied) {
+    if (_contactsPermissionDenied && _matchedContacts.isEmpty) {
       return Center(child: Padding(
         padding: const EdgeInsets.all(24),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -1340,7 +1340,7 @@ class _HomeScreenState extends State<HomeScreen> {
         ]),
       ));
     }
-    if (_contactsError != null) {
+    if (_contactsError != null && _matchedContacts.isEmpty) {
       return Center(child: Padding(
         padding: const EdgeInsets.all(20),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
