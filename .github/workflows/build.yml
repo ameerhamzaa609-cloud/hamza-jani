@@ -76,16 +76,16 @@ jobs:
           )
 
           def patch_compile_sdk(text):
-              # Groovy: compileSdk 33 / compileSdkVersion 33
+              # Groovy: compileSdk 33–35 / compileSdkVersion 33
               # Groovy/Kotlin DSL: compileSdk = 33
               # Also accept the parenthesized compileSdkVersion(33) form.
               text = re.sub(
-                  r'(?m)^(\s*compileSdkVersion)\s*(?:=\s*)?\(?\s*33\s*\)?\s*$',
+                  r'(?m)^(\s*compileSdkVersion)\s*(?:=\s*)?\(?\s*3[3-5]\s*\)?\s*$',
                   r'\1 36',
                   text,
               )
               text = re.sub(
-                  r'(?m)^(\s*compileSdk)\s*=\s*33\s*$',
+                  r'(?m)^(\s*compileSdk)\s*=\s*3[3-5]\s*$',
                   r'\1 = 36',
                   text,
               )
@@ -124,10 +124,10 @@ jobs:
                   content,
               ):
                   raise SystemExit(
-                      f"ERROR: firebase_auth still contains compileSdk 33: {path}"
+                      f"ERROR: firebase_auth still contains compileSdk 33–35: {path}"
                   )
 
-          print("Verified: firebase_auth no longer contains compileSdk 33; proceeding to APK build.")
+          print("Verified: firebase_auth uses a supported compileSdk–35; proceeding to APK build.")
           PY
 
       - name: Build Release APK
