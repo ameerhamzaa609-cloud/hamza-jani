@@ -2,6 +2,7 @@ const { onDocumentCreated } = require("firebase-functions/v2/firestore");
 const { initializeApp } = require("firebase-admin/app");
 const { getFirestore } = require("firebase-admin/firestore");
 const { getMessaging } = require("firebase-admin/messaging");
+const { getAuth } = require("firebase-admin/auth");
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
 
 initializeApp();
@@ -135,5 +136,54 @@ exports.findContactsOnHamzaJani = onCall(
     }
 
     return { matches };
+  }
+);
+
+
+/** Resolve a verified Firebase email to a minimal public profile. */
+exports.findUserByEmail = onCall(
+  { region: "us-central1", maxInstances: 10 },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Please sign in to search for users.");
+    }
+    const email = typeof request.data?.email === "string"
+      ? request.data.email.trim().toLowerCase()
+      : "";
+    if (!email || email.length > 254 ||
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      throw new HttpsError("invalid-argument", "Enter a valid email address.");
+    }
+
+    let account;
+    try {
+      account = await getAuth().getUserByEmail(email);
+    } catch (error) {
+      if (error?.code === "auth/user-not-found") return { found: false };
+      console.error("Email user lookup failed:", error);
+      throw new HttpsError("internal", "User search is temporarily unavailable.");
+    }
+    if (!account.emailVerified || account.uid === request.auth.uid) {
+      return { found: false };
+    }
+
+    const db = getFirestore();
+    const profileDoc = await db.collection("publicProfiles").doc(account.uid).get();
+    if (!profileDoc.exists) return { found: false };
+    const profile = profileDoc.data() || {};
+    const username = typeof profile.username === "string" ? profile.username.trim() : "";
+    if (!username) return { found: false };
+
+    return {
+      found: true,
+      profile: {
+        uid: account.uid,
+        username,
+        displayName: typeof profile.displayName === "string" && profile.displayName.trim()
+          ? profile.displayName.trim() : username,
+        photoUrl: typeof profile.photoUrl === "string" ? profile.photoUrl : "",
+        online: profile.online === true,
+      },
+    };
   }
 );
