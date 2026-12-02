@@ -1274,7 +1274,55 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _searchByEmail() async {
     final email = _searchCtrl.text.trim().toLowerCase();
-    if (!RegExp(r'^[^\\s@]+@[^\\s@]+\\.[^\\s@]+ return const Center(child: CircularProgressIndicator());
+    if (!RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(email)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enter the full email address, then tap @ to search.')),
+      );
+      return;
+    }
+    setState(() => _emailSearchLoading = true);
+    try {
+      final callable = FirebaseFunctions.instanceFor(region: 'us-central1')
+          .httpsCallable('findUserByEmail');
+      final response = await callable.call({'email': email});
+      final result = Map<String, dynamic>.from(response.data as Map);
+      if (result['found'] != true || result['profile'] is! Map) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('No verified Hamza Jani account found for this email.')),
+        );
+        return;
+      }
+      final profile = Map<String, dynamic>.from(result['profile'] as Map);
+      final uid = (profile['uid'] ?? '').toString();
+      final username = (profile['username'] ?? '').toString();
+      if (uid.isEmpty || username.isEmpty) {
+        throw StateError('This account profile is incomplete. Ask the user to sign in again.');
+      }
+      profile['email'] = email;
+      final displayName = (profile['displayName'] ?? username).toString();
+      if (!mounted) return;
+      setState(() {
+        _matchedContacts = [
+          ..._matchedContacts.where((item) => item['uid'] != uid),
+          profile,
+        ];
+        _contactNamesByUid = {..._contactNamesByUid, uid: displayName};
+      });
+    } on FirebaseFunctionsException catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(error.message ?? 'Email search failed: ' + error.code)),
+      );
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Email search failed: ' + error.toString())),
+      );
+    } finally {
+      if (mounted) setState(() => _emailSearchLoading = false);
+    }
+  }
+
+  Widget _usersList() {
+    if (_contactsLoading) return const Center(child: CircularProgressIndicator());
     if (_contactsPermissionDenied) {
       return Center(child: Padding(
         padding: const EdgeInsets.all(24),
