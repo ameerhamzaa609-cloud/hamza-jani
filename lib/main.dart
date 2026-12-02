@@ -533,17 +533,36 @@ Future<void> _publishVerifiedEmailProfile(User user) async {
     }
   }
 
+  // Existing verified accounts may not have pendingUsername anymore.
+  // Always derive a stable fallback so a valid verified email can still be
+  // published to the exact-email directory.
   final resolvedUsername = (username.isNotEmpty
       ? username
       : (profile['username'] ?? legacyData['username'] ?? verifiedUser.displayName ?? '')
-          .toString().trim().toLowerCase());
-  if (resolvedUsername.isEmpty) return;
+          .toString().trim().toLowerCase()).isNotEmpty
+      ? (username.isNotEmpty
+          ? username
+          : (profile['username'] ?? legacyData['username'] ?? verifiedUser.displayName ?? '')
+              .toString().trim().toLowerCase())
+      : 'user_${verifiedUser.uid.substring(0, 8)}';
 
   final displayName = (privateData['pendingDisplayName'] ??
       profile['displayName'] ??
       legacyData['displayName'] ??
       verifiedUser.displayName ??
       resolvedUsername).toString().trim();
+
+  // Publish the email directory entry first. A failure updating a legacy
+  // username/profile document must not prevent exact-email discovery.
+  await emailDirectoryRef.set({
+    'uid': verifiedUser.uid,
+    'email': email,
+    'username': resolvedUsername,
+    'displayName': displayName.isEmpty ? resolvedUsername : displayName,
+    'photoUrl': (profile['photoUrl'] ?? '').toString(),
+    'online': profile['online'] == true,
+    'updatedAt': FieldValue.serverTimestamp(),
+  }, SetOptions(merge: true));
 
   if (username.isEmpty) {
     await publicRef.set({
