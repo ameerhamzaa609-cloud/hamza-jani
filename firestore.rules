@@ -5,11 +5,10 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    // Keep the query authorization expression direct so Firestore can prove
+    // participantUids array-contains queries are restricted to the caller.
     function isUidParticipant(data) {
-      return signedIn()
-        && ('participantUids' in data)
-        && data.participantUids is list
-        && request.auth.uid in data.participantUids;
+      return signedIn() && request.auth.uid in data.participantUids;
     }
 
     function ownsUser(data) {
@@ -57,7 +56,6 @@ service cloud.firestore {
         );
     }
 
-    // A signed-in account can claim each public username only once.
     match /usernameClaims/{username} {
       allow read: if signedIn();
       allow create: if verifiedAccount()
@@ -78,8 +76,6 @@ service cloud.firestore {
     }
 
     match /publicProfiles/{uid} {
-      // A profile is readable only by its owner or by a verified user who
-      // has this exact phone number saved in their own address book.
       allow read: if (signedIn() && uid == request.auth.uid)
         || (
           verifiedAccount()
@@ -106,7 +102,7 @@ service cloud.firestore {
           || (
             !('phoneNumber' in request.resource.data)
             && !('phoneSearch' in request.resource.data)
-            && !request.resource.data.username.matches('^\\+[1-9][0-9]{7,14}.*')
+            && !request.resource.data.username.matches('^\\\\+[1-9][0-9]{7,14}.*')
           )
         );
       allow delete: if signedIn() && uid == request.auth.uid;
@@ -150,8 +146,6 @@ service cloud.firestore {
         );
     }
 
-    // Email lookup supports one exact address at a time. Verified users may
-    // GET a known email document but cannot list or enumerate the directory.
     match /emailDirectory/{email} {
       allow get: if verifiedEmailAccount();
       allow list: if false;
@@ -167,8 +161,6 @@ service cloud.firestore {
         && resource.data.uid == request.auth.uid;
     }
 
-    // Public user IDs remain discoverable by exact lookup, matching the
-    // original app behavior. Listing the directory is always forbidden.
     match /usernameDirectory/{username} {
       allow get: if verifiedAccount();
       allow list: if false;
@@ -204,10 +196,9 @@ service cloud.firestore {
 
     match /chats/{chatId} {
       // Direct reads may support legacy username-based chats. Collection
-      // queries must prove UID membership so Firestore can safely authorize
-      // the entire result set for participantUids array-contains queries.
+      // queries are authorized only when participantUids contains the caller.
       allow get: if isChatParticipant(resource.data);
-      allow list: if isUidParticipant(resource.data);
+      allow list: if signedIn() && request.auth.uid in resource.data.participantUids;
       allow create: if isUidParticipant(request.resource.data)
         && request.resource.data.participantUids.size() == 2;
       allow update: if (
