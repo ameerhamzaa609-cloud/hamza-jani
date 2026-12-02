@@ -2634,6 +2634,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 final profile = profilesByPhone[phone];
                 final isUser = profile != null;
                 final username = (profile?['username'] ?? '').toString();
+                final matchedUid = (profile?['uid'] ?? '').toString();
                 final displayName = (profile?['displayName'] ?? '').toString();
                 final online = profile?['online'] == true;
                 return ListTile(
@@ -2644,8 +2645,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       : (contact['phoneNumber'] ?? '').toString() + ' • Not on Hamza Jani',
                     style: TextStyle(color: isUser ? const Color(0xFFD4AF37) : Colors.grey)),
                   trailing: isUser ? Row(mainAxisSize: MainAxisSize.min, children: [
-                    IconButton(tooltip: 'Message', icon: const Icon(Icons.chat, color: Color(0xFFD4AF37)), onPressed: username.isEmpty ? null : () => Navigator.push(context, MaterialPageRoute(builder: (_) => ChatScreen(myName: myName, otherName: username)))),
-                    IconButton(tooltip: 'Voice call', icon: const Icon(Icons.call, color: Color(0xFFD4AF37)), onPressed: username.isEmpty ? null : () => _startCall(username, false)),
+                    IconButton(
+                      tooltip: 'Message',
+                      icon: const Icon(Icons.chat, color: Color(0xFFD4AF37)),
+                      onPressed: username.isEmpty || matchedUid.isEmpty ? null : () =>
+                          Navigator.push(context, MaterialPageRoute(builder: (_) =>
+                            ChatScreen(myName: myName, otherName: username, otherUid: matchedUid))),
+                    ),
+                    IconButton(
+                      tooltip: 'Voice call',
+                      icon: const Icon(Icons.call, color: Color(0xFFD4AF37)),
+                      onPressed: username.isEmpty || matchedUid.isEmpty ? null : () =>
+                          _startCall(username, false, targetUid: matchedUid),
+                    ),
                   ]) : const Icon(Icons.person_outline, color: Colors.grey),
                 );
               },
