@@ -2473,9 +2473,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           itemBuilder: (context, index) {
             final person = people[index];
             final username = (person['username'] ?? '').toString();
-            final displayName = (person['displayName'] ?? username).toString();
-            final fallbackOnline = person['online'] == true;
             final uid = (person['uid'] ?? '').toString();
+            final storedDisplayName = (person['displayName'] ?? '').toString().trim();
+            final displayName = storedDisplayName.isNotEmpty && storedDisplayName != uid
+                ? storedDisplayName : username;
+            final fallbackOnline = person['online'] == true;
             return ListTile(
               leading: CircleAvatar(
                 backgroundColor: const Color(0xFF332A16),
