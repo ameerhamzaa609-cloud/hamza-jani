@@ -3466,7 +3466,13 @@ class _ChatScreenState extends State<ChatScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(widget.otherName, style: const TextStyle(fontSize: 18)),
+                    Text(
+                      ((profile?['displayName'] ?? '').toString().trim().isNotEmpty &&
+                              (profile?['displayName'] ?? '').toString().trim() != uidSnapshot.data)
+                          ? (profile?['displayName'] ?? widget.otherName).toString()
+                          : widget.otherName,
+                      style: const TextStyle(fontSize: 18),
+                    ),
                     Text(online ? 'Online' : 'Offline',
                       style: TextStyle(fontSize: 11, color: online ? const Color(0xFFD4AF37) : Colors.white54)),
                   ],
