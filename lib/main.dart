@@ -3333,6 +3333,23 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
+  String _formatMessageTime(dynamic value) {
+    if (value is Timestamp) {
+      final local = value.toDate().toLocal();
+      final hour = local.hour % 12 == 0 ? 12 : local.hour % 12;
+      final minute = local.minute.toString().padLeft(2, '0');
+      final period = local.hour < 12 ? 'AM' : 'PM';
+      return '$hour:$minute $period';
+    }
+    if (value is DateTime) {
+      final local = value.toLocal();
+      final hour = local.hour % 12 == 0 ? 12 : local.hour % 12;
+      final minute = local.minute.toString().padLeft(2, '0');
+      return '$hour:$minute ${local.hour < 12 ? 'AM' : 'PM'}';
+    }
+    return 'Sending…';
+  }
+
   Future<void> _markMessageRead(QueryDocumentSnapshot message) async {
     final data = message.data() as Map<String, dynamic>;
     final me = FirebaseAuth.instance.currentUser;
@@ -3588,8 +3605,13 @@ class _ChatScreenState extends State<ChatScreen> {
                   itemBuilder: (c, i) {
                     try {
                     final m = msgs[i];
-                    final mine = m.data() is Map && (m.data() as Map)['from'] == widget.myName;
-                    final type = m['type'] ?? 'text';
+                    final data = m.data() as Map<String, dynamic>;
+                    final currentUid = FirebaseAuth.instance.currentUser?.uid;
+                    final senderUid = (data['senderUid'] ?? '').toString();
+                    final mine = senderUid.isNotEmpty
+                        ? senderUid == currentUid
+                        : (data['from'] ?? '').toString().trim().toLowerCase() == widget.myName.trim().toLowerCase();
+                    final type = (data['type'] ?? 'text').toString();
                     return Align(
                       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
                       child: Container(
@@ -3619,7 +3641,9 @@ class _ChatScreenState extends State<ChatScreen> {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 Text(mine ? 'You' : widget.otherName, style: const TextStyle(fontSize: 10, color: Colors.grey)),
-                                if (mine && m['readAt'] != null) const Padding(padding: EdgeInsets.only(left: 5), child: Icon(Icons.done_all, size: 13, color: Color(0xFF4FC3F7))),
+                                const SizedBox(width: 7),
+                                Text(_formatMessageTime(data['createdAt']), style: const TextStyle(fontSize: 10, color: Colors.white54)),
+                                if (mine && data['readAt'] != null) const Padding(padding: EdgeInsets.only(left: 5), child: Icon(Icons.done_all, size: 13, color: Color(0xFF4FC3F7))),
                                 if (m['forwarded'] == true) const Padding(padding: EdgeInsets.only(left: 5), child: Text('Forwarded', style: TextStyle(fontSize: 9, color: Colors.white54))),
                                 if (m['editedAt'] != null) const Padding(
                                   padding: EdgeInsets.only(left: 6),
