@@ -3603,78 +3603,137 @@ class _ChatScreenState extends State<ChatScreen> {
                   child: ListView.builder(
                   itemCount: msgs.length,
                   itemBuilder: (c, i) {
+                    final message = msgs[i];
                     try {
-                    final m = msgs[i];
-                    final data = m.data() as Map<String, dynamic>;
-                    final currentUid = FirebaseAuth.instance.currentUser?.uid;
-                    final senderUid = (data['senderUid'] ?? '').toString();
-                    final mine = senderUid.isNotEmpty
-                        ? senderUid == currentUid
-                        : (data['from'] ?? '').toString().trim().toLowerCase() == widget.myName.trim().toLowerCase();
-                    final type = (data['type'] ?? 'text').toString();
-                    return Align(
-                      alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-                      child: Container(
-                        margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(color: mine ? const Color(0xFF332A16) : const Color(0xFF242424), border: Border.all(color: mine ? const Color(0xFFD4AF37) : Colors.white12), borderRadius: BorderRadius.circular(14)),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                      final raw = message.data();
+                      if (raw is! Map) {
+                        return const ListTile(
+                          title: Text('Unsupported message format', style: TextStyle(color: Colors.white70)),
+                        );
+                      }
+                      final data = Map<String, dynamic>.from(raw);
+                      final currentUid = FirebaseAuth.instance.currentUser?.uid ?? '';
+                      final senderUid = (data['senderUid'] ?? '').toString();
+                      final mine = senderUid.isNotEmpty
+                          ? senderUid == currentUid
+                          : (data['from'] ?? '').toString().trim().toLowerCase() == widget.myName.trim().toLowerCase();
+                      final type = (data['type'] ?? 'text').toString().toLowerCase();
+                      final replyRaw = data['replyTo'];
+                      final reply = replyRaw is Map ? Map<String, dynamic>.from(replyRaw) : null;
+                      final textValue = (data['text'] ?? '').toString();
+                      final url = (data['url'] ?? '').toString();
+                      final fileName = (data['fileName'] ?? '').toString();
+                      final children = <Widget>[];
+                      if (reply != null) {
+                        children.add(Container(
+                          margin: const EdgeInsets.only(bottom: 5),
+                          padding: const EdgeInsets.all(6),
+                          decoration: const BoxDecoration(
+                            color: Colors.black26,
+                            border: Border(left: BorderSide(color: Color(0xFFD4AF37), width: 3)),
+                          ),
+                          child: Text(
+                            'Reply to ${(reply['from'] ?? 'message').toString()}: ${(reply['text'] ?? '').toString()}',
+                            style: const TextStyle(fontSize: 11, color: Colors.white70),
+                          ),
+                        ));
+                      }
+                      if (type == 'text') {
+                        children.add(Text(textValue, style: const TextStyle(color: Colors.white, fontSize: 15)));
+                      } else if (type == 'image') {
+                        children.add(ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: url.isEmpty
+                              ? const Text('Image unavailable', style: TextStyle(color: Colors.white70))
+                              : Image.network(url, width: 200, errorBuilder: (_, __, ___) =>
+                                  const Text('Image could not be loaded', style: TextStyle(color: Colors.white70))),
+                        ));
+                      } else if (type == 'video') {
+                        children.add(Text('🎥 Video: $fileName\n$url', style: const TextStyle(fontSize: 12, color: Colors.white)));
+                      } else if (type == 'voice') {
+                        children.add(Row(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            if (m['replyTo'] is Map) Container(margin: const EdgeInsets.only(bottom: 5), padding: const EdgeInsets.all(6), decoration: BoxDecoration(color: Colors.black26, border: const Border(left: BorderSide(color: Color(0xFFD4AF37), width: 3))), child: Text('Reply to ${m['replyTo']['from']}: ${m['replyTo']['text']}', style: const TextStyle(fontSize: 11, color: Colors.white70))),
-                            if (type == 'text') Text((m['text'] ?? '').toString(), style: const TextStyle(color: Colors.white, fontSize: 15)),
-                            if (type == 'image') ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.network(m['url'] ?? '', width: 200, errorBuilder: (_, __, ___) => const Text('Image'))),
-                            if (type == 'video') Text('🎥 Video: ${m['fileName'] ?? ''}\n${m['url'] ?? ''}', style: const TextStyle(fontSize: 12)),
-                            if (type == 'voice') Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                IconButton(
-                                  visualDensity: VisualDensity.compact,
-                                  icon: Icon(_playingVoiceId == m.id && !_voicePaused ? Icons.pause_circle_filled : Icons.play_circle_fill, color: const Color(0xFFD4AF37), size: 32),
-                                  onPressed: () => _toggleVoicePlayback(m.id, (m['url'] ?? '').toString()),
-                                ),
-                                const Text('Voice message'),
-                              ],
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              icon: Icon(
+                                _playingVoiceId == message.id && !_voicePaused
+                                    ? Icons.pause_circle_filled
+                                    : Icons.play_circle_fill,
+                                color: const Color(0xFFD4AF37),
+                                size: 32,
+                              ),
+                              onPressed: url.isEmpty ? null : () => _toggleVoicePlayback(message.id, url),
                             ),
-                            const SizedBox(height: 4),
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(mine ? 'You' : widget.otherName, style: const TextStyle(fontSize: 10, color: Colors.grey)),
-                                const SizedBox(width: 7),
-                                Text(_formatMessageTime(data['createdAt']), style: const TextStyle(fontSize: 10, color: Colors.white54)),
-                                if (mine && data['readAt'] != null) const Padding(padding: EdgeInsets.only(left: 5), child: Icon(Icons.done_all, size: 13, color: Color(0xFF4FC3F7))),
-                                if (m['forwarded'] == true) const Padding(padding: EdgeInsets.only(left: 5), child: Text('Forwarded', style: TextStyle(fontSize: 9, color: Colors.white54))),
-                                if (m['editedAt'] != null) const Padding(
-                                  padding: EdgeInsets.only(left: 6),
-                                  child: Text('edited', style: TextStyle(fontSize: 9, color: Colors.white54)),
-                                ),
-                                PopupMenuButton<String>(
-                                  padding: EdgeInsets.zero,
-                                  iconSize: 18,
-                                  onSelected: (action) {
-                                    if (action == 'reply') _setReply(m);
-                                    if (action == 'forward') _forwardMessage(m);
-                                    if (action == 'translate') _translateMessage(m);
-                                    if (action == 'edit') _editMessage(m);
-                                    if (action == 'delete') _deleteMessage(m);
-                                  },
-                                  itemBuilder: (_) => [
-                                    const PopupMenuItem(value: 'reply', child: Text('Reply')),
-                                    const PopupMenuItem(value: 'forward', child: Text('Forward')),
-                                    if (type == 'text') const PopupMenuItem(value: 'translate', child: Text('Translate')),
-                                    if (mine && type == 'text') const PopupMenuItem(value: 'edit', child: Text('Edit')),
-                                    if (mine) const PopupMenuItem(value: 'delete', child: Text('Delete')),
-                                  ],
-                                ),
-                              ],
-                            ),
+                            const Text('Voice message', style: TextStyle(color: Colors.white)),
                           ],
+                        ));
+                      } else {
+                        children.add(Text('Unsupported message type: $type',
+                            style: const TextStyle(color: Colors.white70)));
+                      }
+                      children.add(const SizedBox(height: 4));
+                      children.add(Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(mine ? 'You' : widget.otherName,
+                              style: const TextStyle(fontSize: 10, color: Colors.grey)),
+                          const SizedBox(width: 7),
+                          Text(_formatMessageTime(data['createdAt']),
+                              style: const TextStyle(fontSize: 10, color: Colors.white54)),
+                          if (mine && data['readAt'] != null)
+                            const Padding(
+                              padding: EdgeInsets.only(left: 5),
+                              child: Icon(Icons.done_all, size: 13, color: Color(0xFF4FC3F7)),
+                            ),
+                          if (data['forwarded'] == true)
+                            const Padding(
+                              padding: EdgeInsets.only(left: 5),
+                              child: Text('Forwarded', style: TextStyle(fontSize: 9, color: Colors.white54)),
+                            ),
+                          if (data['editedAt'] != null)
+                            const Padding(
+                              padding: EdgeInsets.only(left: 6),
+                              child: Text('edited', style: TextStyle(fontSize: 9, color: Colors.white54)),
+                            ),
+                          PopupMenuButton<String>(
+                            padding: EdgeInsets.zero,
+                            iconSize: 18,
+                            onSelected: (action) {
+                              if (action == 'reply') _setReply(message);
+                              if (action == 'forward') _forwardMessage(message);
+                              if (action == 'translate') _translateMessage(message);
+                              if (action == 'edit') _editMessage(message);
+                              if (action == 'delete') _deleteMessage(message);
+                            },
+                            itemBuilder: (_) => [
+                              const PopupMenuItem(value: 'reply', child: Text('Reply')),
+                              const PopupMenuItem(value: 'forward', child: Text('Forward')),
+                              if (type == 'text') const PopupMenuItem(value: 'translate', child: Text('Translate')),
+                              if (mine && type == 'text') const PopupMenuItem(value: 'edit', child: Text('Edit')),
+                              if (mine) const PopupMenuItem(value: 'delete', child: Text('Delete')),
+                            ],
+                          ),
+                        ],
+                      ));
+                      return Align(
+                        alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+                        child: Container(
+                          margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: mine ? const Color(0xFF332A16) : const Color(0xFF242424),
+                            border: Border.all(color: mine ? const Color(0xFFD4AF37) : Colors.white12),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: children,
+                          ),
                         ),
-                      ),
-                    );
+                      );
                     } catch (e, stack) {
-                      debugPrint('Chat message render failed at index $i: $e');
+                      debugPrint('Chat message render failed for ${message.id}: $e');
                       debugPrintStack(stackTrace: stack);
                       return Container(
                         margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -3682,11 +3741,11 @@ class _ChatScreenState extends State<ChatScreen> {
                         decoration: BoxDecoration(
                           color: const Color(0xFF242424),
                           borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: Colors.white12),
+                          border: Border.all(color: Colors.orangeAccent.withValues(alpha: 0.5)),
                         ),
-                        child: const Text(
-                          'This message could not be displayed.',
-                          style: TextStyle(color: Colors.white70),
+                        child: Text(
+                          'Message display error: ${e.toString()}',
+                          style: const TextStyle(color: Colors.orangeAccent),
                         ),
                       );
                     }
