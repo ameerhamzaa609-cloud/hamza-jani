@@ -1703,6 +1703,35 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
+  // Chat entry must wait for the signed-in user's public identity to exist.
+  // Startup profile publication is asynchronous, so tapping a chat immediately
+  // after launch must not race it and show "username is not ready".
+  Future<String> _ensureOwnChatUsername() async {
+    final initialUser = FirebaseAuth.instance.currentUser;
+    if (initialUser == null) throw StateError('Please sign in again.');
+    await initialUser.reload();
+    final user = FirebaseAuth.instance.currentUser ?? initialUser;
+    final db = FirebaseFirestore.instance;
+    var profile = await db.collection('publicProfiles').doc(user.uid).get();
+    var username = (profile.data()?['username'] ?? '').toString().trim().toLowerCase();
+
+    final email = (user.email ?? '').trim().toLowerCase();
+    if (username.isEmpty && user.emailVerified &&
+        email.isNotEmpty && !email.endsWith('@hamzajani.app')) {
+      await user.getIdToken(true);
+      await _publishVerifiedEmailProfile(user);
+      profile = await db.collection('publicProfiles').doc(user.uid).get();
+      username = (profile.data()?['username'] ?? '').toString().trim().toLowerCase();
+    }
+
+    if (username.isEmpty) {
+      throw StateError(
+        'Your account profile is incomplete. Open Profile and save your username, then try again.',
+      );
+    }
+    return username;
+  }
+
   Future<void> _setupPush() async {
     try {
       await FirebaseMessaging.instance.setAutoInitEnabled(true);
@@ -2528,13 +2557,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       await _saveEmailSearchResult(person);
                       final currentUser = FirebaseAuth.instance.currentUser;
                       if (currentUser == null) throw StateError('Please sign in again.');
-                      final ownProfile = await FirebaseFirestore.instance
-                          .collection('publicProfiles').doc(currentUser.uid).get();
-                      final myUsername = (ownProfile.data()?['username'] ?? '')
-                          .toString().trim().toLowerCase();
-                      if (myUsername.isEmpty) {
-                        throw StateError('Complete your username in your profile before starting a chat.');
-                      }
+                      final myUsername = await _ensureOwnChatUsername();
                       if (!mounted) return;
                       await Navigator.push(context, MaterialPageRoute(
                         builder: (_) => ChatScreen(myName: myUsername, otherName: username, otherUid: uid),
@@ -2764,9 +2787,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 try {
                   final me = FirebaseAuth.instance.currentUser;
                   if (me == null) throw StateError('Please sign in again.');
-                  final ownProfile = await FirebaseFirestore.instance.collection('publicProfiles').doc(me.uid).get();
-                  final ownUsername = (ownProfile.data()?['username'] ?? '').toString().trim().toLowerCase();
-                  if (ownUsername.isEmpty) throw StateError('Your username is not ready. Please reopen your profile.');
+                  final ownUsername = await _ensureOwnChatUsername();
                   if (otherUid.isEmpty) throw StateError('This chat has no linked user account. Search and add this user again.');
                   if (!context.mounted) return;
                   await Navigator.push(context, MaterialPageRoute(builder: (_) =>
