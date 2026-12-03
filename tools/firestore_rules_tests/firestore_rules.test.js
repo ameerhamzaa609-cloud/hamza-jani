@@ -119,6 +119,10 @@ async function main() {
       contactType: 'phone_match', uid: 'carol', username: 'carol',
       name: 'Carol', createdAt: new Date(),
     }));
+    await assertSucceeds(setDoc(doc(alice, 'savedContacts/alice/contacts/dave'), {
+      contactType: 'username', uid: 'dave', username: 'dave',
+      name: 'Dave', createdAt: new Date(),
+    }));
     await assertSucceeds(setDoc(doc(alice, 'emailDirectory/alice@example.com'), {
       uid: 'alice', email: 'alice@example.com', username: 'alice',
       displayName: 'Alice', photoUrl: '', updatedAt: new Date(),
