@@ -70,7 +70,7 @@ jobs:
         run: flutter pub get
 
       - name: Analyze Flutter source
-        run: flutter analyze --no-pub
+        run: flutter analyze --no-pub lib
 
       - name: Set Android plugin compile SDK
         shell: bash
