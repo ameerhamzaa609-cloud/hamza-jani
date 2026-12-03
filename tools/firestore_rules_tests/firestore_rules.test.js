@@ -211,6 +211,11 @@ async function main() {
     await assertFails(getDoc(doc(outsider, 'statuses/status-1')));
     await assertSucceeds(getDoc(doc(alice, 'statuses/status-2')));
     await assertFails(getDoc(doc(bob, 'statuses/status-2')));
+    await assertSucceeds(getDocs(query(
+      collection(bob, 'statuses'), where('audienceUids', 'array-contains', 'bob'),
+    )));
+    await assertFails(getDocs(collection(bob, 'statuses')));
+    await assertFails(getDocs(collection(outsider, 'statuses')));
     await assertSucceeds(getDoc(doc(alice, 'communities/community-1')));
     await assertFails(getDoc(doc(bob, 'communities/community-1')));
     await assertSucceeds(setDoc(doc(alice, 'communities/community-group/messages/group-message-1'), {
