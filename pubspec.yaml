@@ -27,6 +27,7 @@ dependencies:
   flutter_local_notifications: ^17.2.2
   audioplayers: ^6.1.0
   record: ^6.1.2
+  wakelock_plus: ^1.8.2
 
 dev_dependencies:
   flutter_test:
