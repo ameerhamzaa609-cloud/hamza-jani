@@ -334,6 +334,12 @@ Future<void> _firebaseBgHandler(RemoteMessage msg) async {
         importance: isCall ? Importance.max : Importance.high,
         priority: isCall ? Priority.max : Priority.high,
         playSound: true,
+        // Surface call alerts over the lock screen when Android permits it.
+        fullScreenIntent: isCall,
+        category: isCall ? AndroidNotificationCategory.call : AndroidNotificationCategory.message,
+        ongoing: isCall,
+        autoCancel: !isCall,
+        visibility: isCall ? NotificationVisibility.public : NotificationVisibility.private,
       ),
     ),
     payload: jsonEncode(data),
