@@ -2512,15 +2512,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
     final uid = (person['uid'] ?? '').toString();
     final username = (person['username'] ?? '').toString().trim().toLowerCase();
-    final email = _search.trim().toLowerCase();
-    if (uid.isEmpty || uid == user.uid || username.isEmpty || !email.contains('@')) {
+    final searchTerm = _search.trim().toLowerCase();
+    final isEmailSearch = searchTerm.contains('@');
+    if (uid.isEmpty || uid == user.uid || username.isEmpty) {
       throw StateError('This account does not have a complete public profile yet.');
     }
     await FirebaseFirestore.instance
         .collection('savedContacts').doc(user.uid).collection('contacts')
         .doc(uid).set({
-      'contactType': 'email',
-      'email': email,
+      'contactType': isEmailSearch ? 'email' : 'username',
+      if (isEmailSearch) 'email': searchTerm,
       'uid': uid,
       'username': username,
       'name': (person['displayName'] ?? username).toString(),
@@ -2553,7 +2554,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         }
         if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
         final people = snapshot.data!;
-        if (people.isEmpty) return const Center(child: Padding(padding: EdgeInsets.all(24), child: Text('No account found for this email. The other person must verify their email and open the updated Hamza Jani app once before they can be found.', textAlign: TextAlign.center)));
+        if (people.isEmpty) return const Center(child: Padding(padding: EdgeInsets.all(24), child: Text('No matching account found. Search by username, display name from your saved contacts, email, or phone number.', textAlign: TextAlign.center)));
         return ListView.builder(
           itemCount: people.length,
           itemBuilder: (context, index) {
