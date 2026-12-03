@@ -2509,17 +2509,23 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     // Search public display names through a bounded, authenticated callable.
     // This avoids exposing or listing the full publicProfiles collection.
     if (query.length >= 3) {
-      final callable = FirebaseFunctions.instanceFor(region: 'us-central1')
-          .httpsCallable('searchUsersByDisplayName');
-      final response = await callable.call({'query': query});
-      final payload = response.data;
-      final rawMatches = payload is Map ? payload['profiles'] : null;
-      if (rawMatches is List) {
-        final serverMatches = rawMatches.whereType<Map>()
-            .map((item) => Map<String, dynamic>.from(item))
-            .where((item) => (item['uid'] ?? '').toString() != currentUid)
-            .toList();
-        if (serverMatches.isNotEmpty) return serverMatches;
+      try {
+        final callable = FirebaseFunctions.instanceFor(region: 'us-central1')
+            .httpsCallable('searchUsersByDisplayName');
+        final response = await callable.call({'query': query});
+        final payload = response.data;
+        final rawMatches = payload is Map ? payload['profiles'] : null;
+        if (rawMatches is List) {
+          final serverMatches = rawMatches.whereType<Map>()
+              .map((item) => Map<String, dynamic>.from(item))
+              .where((item) => (item['uid'] ?? '').toString() != currentUid)
+              .toList();
+          if (serverMatches.isNotEmpty) return serverMatches;
+        }
+      } on FirebaseFunctionsException catch (e) {
+        // The local phonebook search remains usable if the server function
+        // has not yet been deployed or is temporarily unavailable.
+        debugPrint('Display-name search service unavailable: ${e.code}');
       }
     }
 
