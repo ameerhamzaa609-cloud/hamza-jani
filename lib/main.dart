@@ -45,7 +45,6 @@ Future<void> playMessageTone() async {
 
 Uint8List _makeMessageToneWav() {
   const sampleRate = 16000;
-  const seconds = 0.85;
   const sampleCount = 13600;
   const dataLength = sampleCount * 2;
   final bytes = Uint8List(44 + dataLength);
@@ -1358,7 +1357,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final userRef = FirebaseFirestore.instance.collection('users').doc(widget.myName);
     final sections = <Widget>[];
     final q = _query.trim().toLowerCase();
     bool show(String text) => q.isEmpty || text.toLowerCase().contains(q);
@@ -4007,7 +4005,6 @@ class ProfileHubScreen extends StatelessWidget {
     final profileStream = uid == null ? null :
         FirebaseFirestore.instance.collection('publicProfiles').doc(uid).snapshots();
     const cardColor = Color(0xFF171717);
-    const gold = Color(0xFFD4AF37);
 
     Widget row(IconData icon, String title, {String? trailing, VoidCallback? onTap, bool external = false}) {
       return ListTile(
