@@ -125,7 +125,7 @@ exports.notifyNewMessage = onDocumentCreated(
         android: {
           priority: "high",
           notification: {
-            channelId: "hamza_messages",
+            channelId: "hamza_messages_v2",
             sound: "default",
             visibility: "private",
           },
