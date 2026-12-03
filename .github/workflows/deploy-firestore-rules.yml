@@ -7,6 +7,7 @@ on:
     paths:
       - 'firestore.rules'
       - 'firebase.json'
+      - 'tools/firestore_rules_tests/**'
       - '.github/workflows/deploy-firestore-rules.yml'
   workflow_dispatch:
 
