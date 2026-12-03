@@ -130,6 +130,9 @@ jobs:
           print("Verified: all numeric Android plugin compile SDK declarations are 36 or newer.")
           PY
 
+      - name: Analyze Flutter source
+        run: flutter analyze --no-pub
+
       - name: Build Release APK
         run: flutter build apk --release
 
