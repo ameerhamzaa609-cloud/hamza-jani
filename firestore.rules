@@ -143,6 +143,16 @@ service cloud.firestore {
             && request.resource.data.get('username', '') is string
             && request.resource.data.get('name', '') is string
           )
+          || (
+            request.resource.data.keys().hasOnly([
+              'contactType', 'uid', 'username', 'name', 'createdAt'
+            ])
+            && request.resource.data.get('contactType', '') == 'username'
+            && request.resource.data.get('uid', '') is string
+            && request.resource.data.get('uid', '') == contactId
+            && request.resource.data.get('username', '') is string
+            && request.resource.data.get('name', '') is string
+          )
         );
     }
 
