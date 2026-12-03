@@ -1679,8 +1679,30 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     } catch (e) {
       debugPrint('Legacy username recovery skipped: $e');
     }
-    bool looksLikePhoneNumber(String value) =>
-        RegExp(r'^\\+?[0-9]{7,15}    if (username.isEmpty) {
+    bool looksLikePhoneNumber(String value) {
+      final trimmed = value.trim();
+      final digits = trimmed.replaceAll(RegExp(r'[^0-9]'), '');
+      return digits.length >= 7 && digits.length <= 15 &&
+          (trimmed.startsWith('+') || RegExp(r'^[0-9]+$').hasMatch(trimmed));
+    }
+    final authValue = (user.displayName ?? '').trim().toLowerCase();
+    final authUsername = looksLikePhoneNumber(authValue) ? '' : authValue;
+    final fallbackValue = myName.trim().toLowerCase();
+    final fallback = looksLikePhoneNumber(fallbackValue) ? '' : fallbackValue;
+    final emailValue = (user.email ?? '').trim().toLowerCase().split('@').first;
+    final emailFallback = looksLikePhoneNumber(emailValue) ? '' : emailValue;
+    final username = stored.isNotEmpty
+        ? stored
+        : (pendingUsername.isNotEmpty
+            ? pendingUsername
+            : (legacyUsername.isNotEmpty
+                ? legacyUsername
+                : (authUsername.isNotEmpty
+                    ? authUsername
+                    : (fallback.isNotEmpty && fallback != user.uid.toLowerCase()
+                        ? fallback
+                        : emailFallback))));
+    if (username.isEmpty) {
       throw StateError('Your account username is missing. Please update your profile before chatting.');
     }
     if (stored.isEmpty) {
