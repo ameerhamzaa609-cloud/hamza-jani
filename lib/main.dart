@@ -1647,6 +1647,40 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return user?.phoneNumber ?? user?.uid ?? 'user';
   }
 
+  // Use one identity-recovery path for every way a user can open a chat.
+  // Older installs may have the username in Firebase Auth but not in
+  // publicProfiles/{uid}; repair that document before creating the chat.
+  Future<String> _ensureMyUsername() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) throw StateError('Please sign in again.');
+    final profileRef = FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid);
+    final snapshot = await profileRef.get();
+    final data = snapshot.data() ?? <String, dynamic>{};
+    final stored = (data['username'] ?? '').toString().trim().toLowerCase();
+    final fallback = myName.trim().toLowerCase();
+    final emailFallback = (user.email ?? '').trim().toLowerCase().split('@').first;
+    final username = stored.isNotEmpty
+        ? stored
+        : (fallback.isNotEmpty && fallback != user.uid.toLowerCase()
+            ? fallback
+            : (emailFallback.isNotEmpty
+                ? emailFallback
+                : (user.phoneNumber ?? '').trim().toLowerCase()));
+    if (username.isEmpty) {
+      throw StateError('Your account username is missing. Please update your profile before chatting.');
+    }
+    if (stored.isEmpty) {
+      final displayName = (data['displayName'] ?? user.displayName ?? username).toString().trim();
+      await profileRef.set({
+        'uid': user.uid,
+        'username': username,
+        'displayName': displayName.isEmpty ? username : displayName,
+        'displayNameLower': (displayName.isEmpty ? username : displayName).toLowerCase(),
+      }, SetOptions(merge: true));
+    }
+    return username;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -2507,9 +2541,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 try {
                   final me = FirebaseAuth.instance.currentUser;
                   if (me == null) throw StateError('Please sign in again.');
-                  final profile = await FirebaseFirestore.instance.collection('publicProfiles').doc(me.uid).get();
-                  final ownUsername = (profile.data()?['username'] ?? '').toString().trim().toLowerCase();
-                  if (ownUsername.isEmpty) throw StateError('Your username is not ready. Please reopen your profile.');
+                  final ownUsername = await _ensureMyUsername();
                   await _saveEmailSearchResult(person);
                   if (!mounted) return;
                   await Navigator.push(context, MaterialPageRoute(
@@ -2546,13 +2578,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       await _saveEmailSearchResult(person);
                       final currentUser = FirebaseAuth.instance.currentUser;
                       if (currentUser == null) throw StateError('Please sign in again.');
-                      final ownProfile = await FirebaseFirestore.instance
-                          .collection('publicProfiles').doc(currentUser.uid).get();
-                      final myUsername = (ownProfile.data()?['username'] ?? '')
-                          .toString().trim().toLowerCase();
-                      if (myUsername.isEmpty) {
-                        throw StateError('Complete your username in your profile before starting a chat.');
-                      }
+                      final myUsername = await _ensureMyUsername();
                       if (!mounted) return;
                       await Navigator.push(context, MaterialPageRoute(
                         builder: (_) => ChatScreen(myName: myUsername, otherName: username, otherUid: uid),
@@ -2666,9 +2692,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     try {
                       final me = FirebaseAuth.instance.currentUser;
                       if (me == null) throw StateError('Please sign in again.');
-                      final profileDoc = await FirebaseFirestore.instance.collection('publicProfiles').doc(me.uid).get();
-                      final ownUsername = (profileDoc.data()?['username'] ?? '').toString().trim().toLowerCase();
-                      if (ownUsername.isEmpty) throw StateError('Your username is not ready. Please reopen your profile.');
+                      final ownUsername = await _ensureMyUsername();
                       if (!context.mounted) return;
                       await Navigator.push(context, MaterialPageRoute(builder: (_) =>
                         ChatScreen(myName: ownUsername, otherName: username, otherUid: matchedUid)));
@@ -2786,25 +2810,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 try {
                   final me = FirebaseAuth.instance.currentUser;
                   if (me == null) throw StateError('Please sign in again.');
-                  final ownProfile = await FirebaseFirestore.instance.collection('publicProfiles').doc(me.uid).get();
-                  final profileData = ownProfile.data() ?? <String, dynamic>{};
-                  // Older accounts can have their username in the signed-in app
-                  // state/Auth profile while publicProfiles/{uid} is missing it.
-                  // Recover that stable username and repair the public profile
-                  // before opening an existing conversation.
-                  final ownUsername = (profileData['username'] ?? myName ??
-                      me.displayName ?? me.email?.split('@').first ?? '')
-                      .toString().trim().toLowerCase();
-                  if (ownUsername.isEmpty) {
-                    throw StateError('Your account username is missing. Please contact support.');
-                  }
-                  if ((profileData['username'] ?? '').toString().trim().isEmpty) {
-                    await FirebaseFirestore.instance.collection('publicProfiles').doc(me.uid).set({
-                      'uid': me.uid,
-                      'username': ownUsername,
-                      'displayName': (profileData['displayName'] ?? me.displayName ?? ownUsername).toString(),
-                    }, SetOptions(merge: true));
-                  }
+                  final ownUsername = await _ensureMyUsername();
                   if (otherUid.isEmpty) throw StateError('This chat has no linked user account. Search and add this user again.');
                   if (!context.mounted) return;
                   await Navigator.push(context, MaterialPageRoute(builder: (_) =>
