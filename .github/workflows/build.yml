@@ -130,6 +130,33 @@ jobs:
           print("Verified: all numeric Android plugin compile SDK declarations are 36 or newer.")
           PY
 
+      - name: Install required Android NDK with retry
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME}}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          NDK_VERSION="28.2.13676358"
+          NDK_DIR="$SDK_ROOT/ndk/$NDK_VERSION"
+          if [ -f "$NDK_DIR/source.properties" ]; then
+            echo "NDK $NDK_VERSION is already installed."
+            exit 0
+          fi
+          for attempt in 1 2 3; do
+            echo "Installing NDK $NDK_VERSION (attempt $attempt/3)..."
+            rm -rf "$NDK_DIR"
+            rm -rf "$SDK_ROOT/temp/"*
+            yes | "$SDKMANAGER" --install "ndk;$NDK_VERSION" --sdk_root="$SDK_ROOT" || true
+            if [ -f "$NDK_DIR/source.properties" ]; then
+              echo "NDK $NDK_VERSION installed successfully."
+              exit 0
+            fi
+            echo "NDK installation was incomplete; retrying."
+            sleep 10
+          done
+          echo "ERROR: NDK $NDK_VERSION could not be installed after 3 attempts."
+          exit 1
+
       - name: Analyze Flutter source
         run: flutter analyze lib --no-pub --no-fatal-infos
 
