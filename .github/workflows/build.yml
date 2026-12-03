@@ -36,6 +36,7 @@ jobs:
         run: |
           node --check ../firestore_uid_migration/migrate_firestore_uids.js
           node --check firestore_rules.test.js
+          node --check ../../functions/index.js
           npm install --no-audit --no-fund
           npm test
 
@@ -134,7 +135,16 @@ jobs:
           PY
 
       - name: Build Release APK
-        run: flutter build apk --release
+        env:
+          TURN_CONFIG_URL: ${{ secrets.TURN_CONFIG_URL }}
+        run: |
+          if [ -n "$TURN_CONFIG_URL" ]; then
+            echo "Building with the configured TURN credential endpoint."
+            flutter build apk --release --dart-define=TURN_CONFIG_URL="$TURN_CONFIG_URL"
+          else
+            echo "::warning::TURN_CONFIG_URL is not configured; this APK will use STUN-only fallback."
+            flutter build apk --release
+          fi
 
       - name: Find APK
         run: |
