@@ -1646,9 +1646,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return user?.phoneNumber ?? user?.uid ?? 'user';
   }
 
-  // Use one identity-recovery path for every way a user can open a chat.
-  // Older installs may have the username in Firebase Auth but not in
-  // publicProfiles/{uid}; repair that document before creating the chat.
+  // Resolve the signed-in username consistently for every chat entry point.
   Future<String> _ensureMyUsername() async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) throw StateError('Please sign in again.');
@@ -1656,67 +1654,23 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final snapshot = await profileRef.get();
     final data = snapshot.data() ?? <String, dynamic>{};
     final stored = (data['username'] ?? '').toString().trim().toLowerCase();
-
-    // Recover the original account name before using an email/phone fallback.
-    // This preserves the same deterministic chat ID used by older installs.
     var legacyUsername = '';
     var pendingUsername = '';
     try {
-      final privateDoc = await FirebaseFirestore.instance
-          .collection('privateUsers').doc(user.uid).get();
-      pendingUsername = (privateDoc.data()?['pendingUsername'] ?? '')
-          .toString().trim().toLowerCase();
-    } catch (e) {
-      debugPrint('Private username recovery skipped: $e');
-    }
+      final privateDoc = await FirebaseFirestore.instance.collection('privateUsers').doc(user.uid).get();
+      pendingUsername = (privateDoc.data()?['pendingUsername'] ?? '').toString().trim().toLowerCase();
+    } catch (e) { debugPrint('Private username recovery skipped: $e'); }
     try {
-      final legacyDocs = await FirebaseFirestore.instance.collection('users')
-          .where('uid', isEqualTo: user.uid).limit(1).get();
+      final legacyDocs = await FirebaseFirestore.instance.collection('users').where('uid', isEqualTo: user.uid).limit(1).get();
       if (legacyDocs.docs.isNotEmpty) {
-        legacyUsername = (legacyDocs.docs.first.data()['username'] ?? '')
-            .toString().trim().toLowerCase();
+        legacyUsername = (legacyDocs.docs.first.data()['username'] ?? '').toString().trim().toLowerCase();
       }
-    } catch (e) {
-      debugPrint('Legacy username recovery skipped: $e');
-    }
+    } catch (e) { debugPrint('Legacy username recovery skipped: $e'); }
     bool looksLikePhoneNumber(String value) {
       final trimmed = value.trim();
       final digits = trimmed.replaceAll(RegExp(r'[^0-9]'), '');
       return digits.length >= 7 && digits.length <= 15 &&
-          (trimmed.startsWith('+') || RegExp(r'^[0-9]+$').hasMatch(trimmed));
-    }
-    final authValue = (user.displayName ?? '').trim().toLowerCase();
-    final authUsername = looksLikePhoneNumber(authValue) ? '' : authValue;
-    final fallbackValue = myName.trim().toLowerCase();
-    final fallback = looksLikePhoneNumber(fallbackValue) ? '' : fallbackValue;
-    final emailValue = (user.email ?? '').trim().toLowerCase().split('@').first;
-    final emailFallback = looksLikePhoneNumber(emailValue) ? '' : emailValue;
-    final username = stored.isNotEmpty
-        ? stored
-        : (pendingUsername.isNotEmpty
-            ? pendingUsername
-            : (legacyUsername.isNotEmpty
-                ? legacyUsername
-                : (authUsername.isNotEmpty
-                    ? authUsername
-                    : (fallback.isNotEmpty && fallback != user.uid.toLowerCase()
-                        ? fallback
-                        : emailFallback))));
-    if (username.isEmpty) {
-      throw StateError('Your account username is missing. Please update your profile before chatting.');
-    }
-    if (stored.isEmpty) {
-      final displayName = (data['displayName'] ?? user.displayName ?? username).toString().trim();
-      await profileRef.set({
-        'uid': user.uid,
-        'username': username,
-        'displayName': displayName.isEmpty ? username : displayName,
-        'displayNameLower': (displayName.isEmpty ? username : displayName).toLowerCase(),
-      }, SetOptions(merge: true));
-    }
-    return username;
-  }
-
+          (trimmed.startsWith('+') || RegExp(r'^[0-9]+
   @override
   void initState() {
     super.initState();
@@ -2612,8 +2566,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   onPressed: username.isEmpty ? null : () async {
                     try {
                       await _saveEmailSearchResult(person);
-                      final currentUser = FirebaseAuth.instance.currentUser;
-                      if (currentUser == null) throw StateError('Please sign in again.');
                       final myUsername = await _ensureMyUsername();
                       if (!mounted) return;
                       await Navigator.push(context, MaterialPageRoute(
@@ -2844,8 +2796,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ),
               onTap: () async {
                 try {
-                  final me = FirebaseAuth.instance.currentUser;
-                  if (me == null) throw StateError('Please sign in again.');
                   final ownUsername = await _ensureMyUsername();
                   if (otherUid.isEmpty) throw StateError('This chat has no linked user account. Search and add this user again.');
                   if (!context.mounted) return;
@@ -4661,7 +4611,6 @@ class _CallScreenState extends State<CallScreen> {
   @override
   void initState() {
     super.initState();
-    // Keep the display awake only while the in-call screen is active.
     unawaited(WakelockPlus.enable().catchError((Object e) {
       debugPrint('Call screen wakelock enable failed: $e');
     }));
@@ -5201,32 +5150,26 @@ class _CallScreenState extends State<CallScreen> {
     );
   }
 }
-).hasMatch(value.trim());
+).hasMatch(trimmed));
+    }
     final authValue = (user.displayName ?? '').trim().toLowerCase();
     final authUsername = looksLikePhoneNumber(authValue) ? '' : authValue;
     final fallbackValue = myName.trim().toLowerCase();
     final fallback = looksLikePhoneNumber(fallbackValue) ? '' : fallbackValue;
     final emailValue = (user.email ?? '').trim().toLowerCase().split('@').first;
     final emailFallback = looksLikePhoneNumber(emailValue) ? '' : emailValue;
-    final username = stored.isNotEmpty
-        ? stored
-        : (pendingUsername.isNotEmpty
-            ? pendingUsername
-            : (legacyUsername.isNotEmpty
-                ? legacyUsername
-                : (authUsername.isNotEmpty
-                    ? authUsername
-                    : (fallback.isNotEmpty && fallback != user.uid.toLowerCase()
-                        ? fallback
-                        : emailFallback))));
+    final username = stored.isNotEmpty ? stored :
+        (pendingUsername.isNotEmpty ? pendingUsername :
+        (legacyUsername.isNotEmpty ? legacyUsername :
+        (authUsername.isNotEmpty ? authUsername :
+        (fallback.isNotEmpty && fallback != user.uid.toLowerCase() ? fallback : emailFallback))));
     if (username.isEmpty) {
       throw StateError('Your account username is missing. Please update your profile before chatting.');
     }
     if (stored.isEmpty) {
       final displayName = (data['displayName'] ?? user.displayName ?? username).toString().trim();
       await profileRef.set({
-        'uid': user.uid,
-        'username': username,
+        'uid': user.uid, 'username': username,
         'displayName': displayName.isEmpty ? username : displayName,
         'displayNameLower': (displayName.isEmpty ? username : displayName).toLowerCase(),
       }, SetOptions(merge: true));
@@ -6129,8 +6072,6 @@ class _CallScreenState extends State<CallScreen> {
                   onPressed: username.isEmpty ? null : () async {
                     try {
                       await _saveEmailSearchResult(person);
-                      final currentUser = FirebaseAuth.instance.currentUser;
-                      if (currentUser == null) throw StateError('Please sign in again.');
                       final myUsername = await _ensureMyUsername();
                       if (!mounted) return;
                       await Navigator.push(context, MaterialPageRoute(
@@ -6361,8 +6302,6 @@ class _CallScreenState extends State<CallScreen> {
               ),
               onTap: () async {
                 try {
-                  final me = FirebaseAuth.instance.currentUser;
-                  if (me == null) throw StateError('Please sign in again.');
                   final ownUsername = await _ensureMyUsername();
                   if (otherUid.isEmpty) throw StateError('This chat has no linked user account. Search and add this user again.');
                   if (!context.mounted) return;
@@ -7529,6 +7468,7 @@ class ProfileHubScreen extends StatelessWidget {
     final profileStream = uid == null ? null :
         FirebaseFirestore.instance.collection('publicProfiles').doc(uid).snapshots();
     const cardColor = Color(0xFF171717);
+    const gold = Color(0xFFD4AF37);
 
     Widget row(IconData icon, String title, {String? trailing, VoidCallback? onTap, bool external = false}) {
       return ListTile(
@@ -8178,10 +8118,6 @@ class _CallScreenState extends State<CallScreen> {
   @override
   void initState() {
     super.initState();
-    // Keep the display awake only while the in-call screen is active.
-    unawaited(WakelockPlus.enable().catchError((Object e) {
-      debugPrint('Call screen wakelock enable failed: $e');
-    }));
     _callTimeout = Timer(const Duration(seconds: 45), () async {
       if (!_connected && mounted) {
         try {
@@ -8624,9 +8560,6 @@ class _CallScreenState extends State<CallScreen> {
     _callSub?.cancel(); _candSub?.cancel();
     _pc?.close(); _localStream?.dispose(); _local.dispose(); _remote.dispose();
     _inCallMsgController.dispose();
-    unawaited(WakelockPlus.disable().catchError((Object e) {
-      debugPrint('Call screen wakelock disable failed: $e');
-    }));
     super.dispose();
   }
   @override
