@@ -2487,11 +2487,46 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
     }
 
-    // Partial display-name matches remain limited to profiles matched from
-    // saved phone contacts.
+    // Exact phone-number search is privacy-filtered by the trusted function:
+    // only users who opted into phone discovery are returned.
+    final phoneDigits = query.replaceAll(RegExp(r'[^0-9]'), '');
+    if (phoneDigits.length >= 7 && phoneDigits.length <= 15 &&
+        phoneDigits == query.replaceAll(RegExp(r'[^+0-9]'), '')) {
+      final callable = FirebaseFunctions.instanceFor(region: 'us-central1')
+          .httpsCallable('findContactsOnHamzaJani');
+      final response = await callable.call({'phoneNumbers': [phoneDigits]});
+      final payload = response.data;
+      final rawMatches = payload is Map ? payload['matches'] : null;
+      if (rawMatches is List) {
+        return rawMatches.whereType<Map>()
+            .map((item) => Map<String, dynamic>.from(item))
+            .where((item) => (item['uid'] ?? '').toString() != currentUid)
+            .toList();
+      }
+      return [];
+    }
+
+    // Search public display names through a bounded, authenticated callable.
+    // This avoids exposing or listing the full publicProfiles collection.
+    if (query.length >= 3) {
+      final callable = FirebaseFunctions.instanceFor(region: 'us-central1')
+          .httpsCallable('searchUsersByDisplayName');
+      final response = await callable.call({'query': query});
+      final payload = response.data;
+      final rawMatches = payload is Map ? payload['profiles'] : null;
+      if (rawMatches is List) {
+        final serverMatches = rawMatches.whereType<Map>()
+            .map((item) => Map<String, dynamic>.from(item))
+            .where((item) => (item['uid'] ?? '').toString() != currentUid)
+            .toList();
+        if (serverMatches.isNotEmpty) return serverMatches;
+      }
+    }
+
+    // Also include names from already-matched phonebook contacts.
     final found = _matchedContacts.where((profile) {
       final uid = (profile['uid'] ?? '').toString();
-      if (uid.isEmpty || uid == FirebaseAuth.instance.currentUser?.uid) return false;
+      if (uid.isEmpty || uid == currentUid) return false;
       final localName = (_contactNamesByUid[uid] ?? '').toLowerCase();
       final displayName = (profile['displayName'] ?? '').toString().toLowerCase();
       final username = (profile['username'] ?? '').toString().toLowerCase();
