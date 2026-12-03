@@ -1,4 +1,4 @@
-name: Build Hamza Jani Android APK
+name: Build and audit Hamza Jani Android APK
 
 on:
   workflow_dispatch:
