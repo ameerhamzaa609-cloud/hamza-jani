@@ -2503,6 +2503,24 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     style: TextStyle(color: online ? const Color(0xFFD4AF37) : Colors.grey));
                 },
               ),
+              onTap: username.isEmpty || uid.isEmpty ? null : () async {
+                try {
+                  final me = FirebaseAuth.instance.currentUser;
+                  if (me == null) throw StateError('Please sign in again.');
+                  final profile = await FirebaseFirestore.instance.collection('publicProfiles').doc(me.uid).get();
+                  final ownUsername = (profile.data()?['username'] ?? '').toString().trim().toLowerCase();
+                  if (ownUsername.isEmpty) throw StateError('Your username is not ready. Please reopen your profile.');
+                  await _saveEmailSearchResult(person);
+                  if (!mounted) return;
+                  await Navigator.push(context, MaterialPageRoute(
+                    builder: (_) => ChatScreen(myName: ownUsername, otherName: username, otherUid: uid),
+                  ));
+                } catch (e) {
+                  if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Could not open chat: $e')),
+                  );
+                }
+              },
               trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                 IconButton(
                   tooltip: 'Add contact',
@@ -2643,6 +2661,21 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       ? 'Hamza Jani user${displayName.isNotEmpty ? ' • $displayName' : ''} • ${online ? 'Online' : 'Offline'}'
                       : (contact['phoneNumber'] ?? '').toString() + ' • Not on Hamza Jani',
                     style: TextStyle(color: isUser ? const Color(0xFFD4AF37) : Colors.grey)),
+                  onTap: isUser && username.isNotEmpty && matchedUid.isNotEmpty ? () async {
+                    try {
+                      final me = FirebaseAuth.instance.currentUser;
+                      if (me == null) throw StateError('Please sign in again.');
+                      final profileDoc = await FirebaseFirestore.instance.collection('publicProfiles').doc(me.uid).get();
+                      final ownUsername = (profileDoc.data()?['username'] ?? '').toString().trim().toLowerCase();
+                      if (ownUsername.isEmpty) throw StateError('Your username is not ready. Please reopen your profile.');
+                      if (!context.mounted) return;
+                      await Navigator.push(context, MaterialPageRoute(builder: (_) =>
+                        ChatScreen(myName: ownUsername, otherName: username, otherUid: matchedUid)));
+                    } catch (e) {
+                      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Could not open chat: $e')));
+                    }
+                  } : null,
                   trailing: isUser ? Row(mainAxisSize: MainAxisSize.min, children: [
                     IconButton(tooltip: 'Message', icon: const Icon(Icons.chat, color: Color(0xFFD4AF37)), onPressed: username.isEmpty ? null : () => Navigator.push(context, MaterialPageRoute(builder: (_) => ChatScreen(myName: myName, otherName: username)))),
                     IconButton(tooltip: 'Voice call', icon: const Icon(Icons.call, color: Color(0xFFD4AF37)), onPressed: username.isEmpty ? null : () => _startCall(username, false)),
