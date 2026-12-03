@@ -2490,7 +2490,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     // Exact phone-number search is privacy-filtered by the trusted function:
     // only users who opted into phone discovery are returned.
     final phoneDigits = query.replaceAll(RegExp(r'[^0-9]'), '');
-    if (phoneDigits.length >= 7 && phoneDigits.length <= 15 && RegExp(r'^[+0-9().\s-]+
+    if (phoneDigits.length >= 7 && phoneDigits.length <= 15 && query.split('').every((character) => '0123456789+(). -'.contains(character))) {
       final callable = FirebaseFunctions.instanceFor(region: 'us-central1')
           .httpsCallable('findContactsOnHamzaJani');
       final response = await callable.call({'phoneNumbers': [phoneDigits]});
