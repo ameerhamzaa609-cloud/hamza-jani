@@ -59,6 +59,7 @@ async function main() {
       await setDoc(doc(db, 'statuses/status-1'), {
         ownerUid: 'alice',
         owner: 'alice',
+        audienceUids: ['alice', 'bob'],
         expiresAt: new Date(Date.now() + 3600000),
       });
       await setDoc(doc(db, 'communities/community-1'), {
@@ -196,10 +197,20 @@ async function main() {
       candidate: 'spoofed',
     }));
 
-    // Status ownership and community membership are enforced.
-    await assertSucceeds(setDoc(doc(alice, 'statuses/status-2'), { ownerUid: 'alice', text: 'hello' }));
-    await assertFails(setDoc(doc(bob, 'statuses/status-3'), { ownerUid: 'alice', text: 'spoofed' }));
+    // Status posts are visible only to their recorded audience and owner.
+    await assertSucceeds(setDoc(doc(alice, 'statuses/status-2'), {
+      ownerUid: 'alice', audienceUids: ['alice'], text: 'hello',
+    }));
+    await assertFails(setDoc(doc(alice, 'statuses/status-invalid'), {
+      ownerUid: 'alice', audienceUids: ['bob'], text: 'missing owner audience',
+    }));
+    await assertFails(setDoc(doc(bob, 'statuses/status-3'), {
+      ownerUid: 'alice', audienceUids: ['alice', 'bob'], text: 'spoofed',
+    }));
     await assertSucceeds(getDoc(doc(bob, 'statuses/status-1')));
+    await assertFails(getDoc(doc(outsider, 'statuses/status-1')));
+    await assertSucceeds(getDoc(doc(alice, 'statuses/status-2')));
+    await assertFails(getDoc(doc(bob, 'statuses/status-2')));
     await assertSucceeds(getDoc(doc(alice, 'communities/community-1')));
     await assertFails(getDoc(doc(bob, 'communities/community-1')));
     await assertSucceeds(setDoc(doc(alice, 'communities/community-group/messages/group-message-1'), {
