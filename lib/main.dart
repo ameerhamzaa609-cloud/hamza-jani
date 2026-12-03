@@ -19,6 +19,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:record/record.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
 
 
 // ===== HAMZA JANI - CLOUDINARY =====
@@ -4656,6 +4657,10 @@ class _CallScreenState extends State<CallScreen> {
   @override
   void initState() {
     super.initState();
+    // Keep the display awake only while the in-call screen is active.
+    unawaited(WakelockPlus.enable().catchError((Object e) {
+      debugPrint('Call screen wakelock enable failed: $e');
+    }));
     _callTimeout = Timer(const Duration(seconds: 45), () async {
       if (!_connected && mounted) {
         try {
@@ -5098,6 +5103,9 @@ class _CallScreenState extends State<CallScreen> {
     _callSub?.cancel(); _candSub?.cancel();
     _pc?.close(); _localStream?.dispose(); _local.dispose(); _remote.dispose();
     _inCallMsgController.dispose();
+    unawaited(WakelockPlus.disable().catchError((Object e) {
+      debugPrint('Call screen wakelock disable failed: $e');
+    }));
     super.dispose();
   }
   @override
