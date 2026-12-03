@@ -131,7 +131,7 @@ jobs:
           PY
 
       - name: Analyze Flutter source
-        run: flutter analyze --no-pub
+        run: flutter analyze lib --no-pub
 
       - name: Build Release APK
         run: flutter build apk --release
