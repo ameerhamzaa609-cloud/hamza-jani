@@ -2652,6 +2652,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 final profile = profilesByPhone[phone];
                 final isUser = profile != null;
                 final username = (profile?['username'] ?? '').toString();
+                final matchedUid = (profile?['uid'] ?? '').toString();
                 final displayName = (profile?['displayName'] ?? '').toString();
                 final online = profile?['online'] == true;
                 return ListTile(
@@ -2677,7 +2678,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     }
                   } : null,
                   trailing: isUser ? Row(mainAxisSize: MainAxisSize.min, children: [
-                    IconButton(tooltip: 'Message', icon: const Icon(Icons.chat, color: Color(0xFFD4AF37)), onPressed: username.isEmpty ? null : () => Navigator.push(context, MaterialPageRoute(builder: (_) => ChatScreen(myName: myName, otherName: username)))),
+                    IconButton(tooltip: 'Message', icon: const Icon(Icons.chat, color: Color(0xFFD4AF37)), onPressed: username.isEmpty ? null : () => Navigator.push(context, MaterialPageRoute(builder: (_) => ChatScreen(myName: myName, otherName: username, otherUid: matchedUid)))),
                     IconButton(tooltip: 'Voice call', icon: const Icon(Icons.call, color: Color(0xFFD4AF37)), onPressed: username.isEmpty ? null : () => _startCall(username, false)),
                   ]) : const Icon(Icons.person_outline, color: Colors.grey),
                 );
