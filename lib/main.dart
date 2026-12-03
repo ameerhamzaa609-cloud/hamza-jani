@@ -3072,7 +3072,12 @@ class _ChatScreenState extends State<ChatScreen> {
         'participants': ordered.map((entry) => entry.key).toList(),
         'participantUids': ordered.map((entry) => entry.value).toList(),
         'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
+      }, SetOptions(merge: true)).timeout(
+        const Duration(seconds: 12),
+        onTimeout: () => throw TimeoutException(
+          'The chat server is taking too long. Check your internet and try again.',
+        ),
+      );
       if (mounted) {
         setState(() {
           _chatReady = true;
@@ -3239,7 +3244,12 @@ class _ChatScreenState extends State<ChatScreen> {
     final saved = await FirebaseFirestore.instance
         .collection('savedContacts').doc(me.uid).collection('contacts')
         .where('username', isEqualTo: widget.otherName.trim().toLowerCase())
-        .limit(1).get();
+        .limit(1).get().timeout(
+          const Duration(seconds: 12),
+          onTimeout: () => throw TimeoutException(
+            'Finding this contact took too long. Check your internet and try again.',
+          ),
+        );
     if (saved.docs.isEmpty) {
       throw StateError('This person is not in your saved contacts. Add them by email first.');
     }
@@ -4569,7 +4579,11 @@ class StatusViewer extends StatelessWidget {
           : (me.email?.split('@').first ?? me.uid);
       if (!context.mounted) return;
       await Navigator.push(context, MaterialPageRoute(
-        builder: (_) => ChatScreen(myName: myName, otherName: username),
+        builder: (_) => ChatScreen(
+          myName: myName,
+          otherName: username,
+          otherUid: ownerUid.isNotEmpty ? ownerUid : null,
+        ),
       ));
     } catch (e) {
       if (context.mounted) {
