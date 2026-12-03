@@ -2967,23 +2967,32 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _startCall(String other, bool isVideo, {String? targetUid}) async {
-    final callId = '${myName}_to_${other}_${DateTime.now().millisecondsSinceEpoch}';
     try {
       final me = FirebaseAuth.instance.currentUser;
       if (me == null) throw StateError('Please sign in again.');
+      final ownUsername = await resolveCurrentUsername();
       final otherUid = targetUid?.trim().isNotEmpty == true
           ? targetUid!.trim()
           : await _resolveSavedContactUid(other);
       if (otherUid == me.uid) throw StateError('You cannot call your own account.');
+      final callId = '${ownUsername}_to_${other}_${DateTime.now().millisecondsSinceEpoch}';
       await FirebaseFirestore.instance.collection('calls').doc(callId).set({
-        'caller': myName, 'callee': other, 'participants': [myName, other],
-        'callerUid': me.uid, 'calleeUid': otherUid, 'participantUids': [me.uid, otherUid],
-        'isVideo': isVideo, 'status': 'calling', 'createdAt': FieldValue.serverTimestamp(),
+        'caller': ownUsername,
+        'callee': other,
+        'callerUsername': ownUsername,
+        'calleeUsername': other.trim().toLowerCase(),
+        'participants': [ownUsername, other],
+        'callerUid': me.uid,
+        'calleeUid': otherUid,
+        'participantUids': [me.uid, otherUid],
+        'isVideo': isVideo,
+        'status': 'calling',
+        'createdAt': FieldValue.serverTimestamp(),
       });
       unawaited(playOutgoingRingback());
       if (!mounted) { await stopRingtone(); return; }
       await Navigator.push(context, MaterialPageRoute(builder: (_) => CallScreen(
-        callId: callId, myName: myName, otherName: other,
+        callId: callId, myName: ownUsername, otherName: other.trim().toLowerCase(),
         isCaller: true, isVideo: isVideo,
       )));
     } catch (e) {
@@ -2992,8 +3001,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         SnackBar(content: Text('Could not start call: $e')),
       );
     }
-  }
-}
+  }}
 
 // ===== INCOMING CALL DIALOG - WITH RINGTONE =====
 class IncomingCallDialog extends StatelessWidget {
@@ -4949,9 +4957,15 @@ class _CallScreenState extends State<CallScreen> {
       }
       final otherUid = me.uid == callerUid ? calleeUid : callerUid;
       if (otherUid.isEmpty || otherUid == me.uid) throw StateError('The other caller account could not be identified.');
+      final ownUsername = await resolveCurrentUsername();
+      final otherUsername = (me.uid == callerUid
+          ? data['calleeUsername'] : data['callerUsername'])
+          ?.toString().trim().toLowerCase();
+      final chatOtherUsername = (otherUsername == null || otherUsername.isEmpty)
+          ? widget.otherName.trim().toLowerCase() : otherUsername;
       final pairs = <MapEntry<String, String>>[
-        MapEntry(widget.myName.trim().toLowerCase(), me.uid),
-        MapEntry(widget.otherName.trim().toLowerCase(), otherUid),
+        MapEntry(ownUsername, me.uid),
+        MapEntry(chatOtherUsername, otherUid),
       ]..sort((a, b) => a.key.compareTo(b.key));
       final chatId = '${pairs[0].key}_${pairs[1].key}';
       final chatRef = FirebaseFirestore.instance.collection('chats').doc(chatId);
