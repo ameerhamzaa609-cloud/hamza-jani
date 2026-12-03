@@ -1754,6 +1754,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         alert: true, badge: true, sound: true,
       );
       debugPrint('Notification permission: ${permission.authorizationStatus}');
+      // Android 14+ may require separate user approval for full-screen call
+      // notifications. The plugin opens the system's special-access screen.
+      await localNotif
+          .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+          ?.requestFullScreenIntentPermission();
       final uid = FirebaseAuth.instance.currentUser?.uid;
       final token = await FirebaseMessaging.instance.getToken();
       if (token == null || token.isEmpty) {
