@@ -35,4 +35,4 @@ jobs:
         run: npm install --global firebase-tools
 
       - name: Deploy email lookup and push notification functions
-        run: firebase deploy --only functions:findUserByEmail,functions:notifyIncomingCall,functions:notifyNewMessage --project hamza-jani-aa4e9 --non-interactive
+        run: firebase deploy --only functions:findUserByEmail,functions:searchUsersByDisplayName,functions:notifyIncomingCall,functions:notifyNewMessage --project hamza-jani-aa4e9 --non-interactive
