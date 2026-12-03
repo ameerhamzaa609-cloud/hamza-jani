@@ -249,6 +249,12 @@ Future<void> _firebaseBgHandler(RemoteMessage msg) async {
         importance: isCall ? Importance.max : Importance.high,
         priority: isCall ? Priority.max : Priority.high,
         playSound: true,
+        fullScreenIntent: isCall,
+        category: isCall ? AndroidNotificationCategory.call : AndroidNotificationCategory.message,
+        ongoing: isCall,
+        autoCancel: !isCall,
+        visibility: isCall ? NotificationVisibility.public : NotificationVisibility.private,
+        timeoutAfter: isCall ? 60000 : null,
       ),
     ),
     payload: jsonEncode(data),
@@ -1735,6 +1741,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Future<void> _setupPush() async {
     try {
+      await localNotif.initialize(
+        const InitializationSettings(
+          android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+        ),
+        onDidReceiveNotificationResponse: (response) {
+          _handleLocalNotificationPayload(response.payload);
+        },
+      );
       await FirebaseMessaging.instance.setAutoInitEnabled(true);
       final permission = await FirebaseMessaging.instance.requestPermission(
         alert: true, badge: true, sound: true,
@@ -1821,7 +1835,33 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           initialMessage.data['isVideo'] == 'true',
         );
       }
+
+      // Data-only call pushes are displayed by the background isolate as
+      // local notifications. Recover their payload when that notification
+      // launches a terminated app.
+      final localLaunch = await localNotif.getNotificationAppLaunchDetails();
+      if (localLaunch?.didNotificationLaunchApp == true) {
+        _handleLocalNotificationPayload(
+          localLaunch?.notificationResponse?.payload,
+        );
+      }
     } catch (e) { debugPrint('Push setup: $e'); }
+  }
+
+  void _handleLocalNotificationPayload(String? payload) {
+    if (payload == null || payload.isEmpty) return;
+    try {
+      final data = Map<String, dynamic>.from(jsonDecode(payload) as Map);
+      if (data['type'] == 'call' || data.containsKey('callId')) {
+        _showIncoming(
+          (data['callId'] ?? '').toString(),
+          (data['caller'] ?? 'Unknown').toString(),
+          data['isVideo'] == true || data['isVideo'] == 'true',
+        );
+      }
+    } catch (e) {
+      debugPrint('Could not read notification payload: $e');
+    }
   }
 
   void _listenIncoming() {
