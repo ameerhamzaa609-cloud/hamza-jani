@@ -259,14 +259,14 @@ exports.searchUsersByDisplayName = onCall(
       ? request.data.query.trim().toLowerCase()
       : "";
     if (query.length < 3 || query.length > 40 ||
-        !/^[\\p{L}\\p{N} _.'-]+$/u.test(query)) {
+        !/^[\p{L}\p{N} _.'-]+$/u.test(query)) {
       throw new HttpsError("invalid-argument", "Enter at least 3 letters of a display name.");
     }
 
     const snapshot = await getFirestore().collection("publicProfiles")
       .orderBy("displayNameLower")
       .startAt(query)
-      .endAt(query + "\\uf8ff")
+      .endAt(query + "\uf8ff")
       .limit(10)
       .get();
 
