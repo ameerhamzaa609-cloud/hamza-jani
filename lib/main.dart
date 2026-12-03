@@ -2945,11 +2945,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           ? targetUid!.trim()
           : await _resolveSavedContactUid(other);
       if (otherUid == me.uid) throw StateError('You cannot call your own account.');
-      await FirebaseFirestore.instance.collection('calls').doc(callId).set({
+      // Open the call screen immediately; call-record persistence runs in the background.
+      unawaited(FirebaseFirestore.instance.collection('calls').doc(callId).set({
         'caller': myName, 'callee': other, 'participants': [myName, other],
         'callerUid': me.uid, 'calleeUid': otherUid, 'participantUids': [me.uid, otherUid],
         'isVideo': isVideo, 'status': 'calling', 'createdAt': FieldValue.serverTimestamp(),
-      });
+      }).timeout(const Duration(seconds: 5)).catchError((Object e) {
+        debugPrint('Creating outgoing call record failed: $e');
+      }));
       unawaited(playOutgoingRingback());
       if (!mounted) { await stopRingtone(); return; }
       await Navigator.push(context, MaterialPageRoute(builder: (_) => CallScreen(
@@ -3251,7 +3254,8 @@ class _ChatScreenState extends State<ChatScreen> {
       if (me == null) throw StateError('Please sign in again.');
       final otherUid = await _otherUidFuture;
       if (otherUid == me.uid) throw StateError('You cannot call your own account.');
-      await FirebaseFirestore.instance.collection('calls').doc(callId).set({
+      // Do not hold the chat UI while Firestore persists the call invitation.
+      unawaited(FirebaseFirestore.instance.collection('calls').doc(callId).set({
         'caller': widget.myName,
         'callee': widget.otherName,
         'callerUid': me.uid,
@@ -3261,7 +3265,9 @@ class _ChatScreenState extends State<ChatScreen> {
         'isVideo': isVideo,
         'status': 'calling',
         'createdAt': FieldValue.serverTimestamp(),
-      });
+      }).timeout(const Duration(seconds: 5)).catchError((Object e) {
+        debugPrint('Creating chat call record failed: $e');
+      }));
       unawaited(playOutgoingRingback());
       if (!mounted) { await stopRingtone(); return; }
       await Navigator.push(context, MaterialPageRoute(builder: (_) => CallScreen(
@@ -5190,21 +5196,40 @@ class _CallScreenState extends State<CallScreen> {
   }
 
   Future<void> _endCall() async {
-    await stopRingtone();
-    await FirebaseFirestore.instance.collection('calls').doc(widget.callId).set({'status': 'ended'}, SetOptions(merge: true));
+    if (_ending) return;
+    // Close the UI immediately; network signalling must never block hang-up.
     _endLocal();
+    unawaited(FirebaseFirestore.instance.collection('calls').doc(widget.callId)
+        .set({'status': 'ended', 'endedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true))
+        .timeout(const Duration(seconds: 3))
+        .catchError((Object e) => debugPrint('Saving call end status failed: $e')));
   }
-  void _endLocal() async {
+
+  void _endLocal() {
     if (_ending) return;
     _ending = true;
-    await stopRingtone();
     _callTimeout?.cancel();
     _iceRestartTimer?.cancel();
-    await _callSub?.cancel(); await _candSub?.cancel();
-    await _pc?.close(); await _localStream?.dispose();
-    _local.dispose(); _remote.dispose();
-    await _disableCallScreenWakeLock();
+    // Pop first so a slow WebRTC/plugin cleanup cannot freeze the call screen.
     if (mounted && Navigator.of(context).canPop()) Navigator.pop(context);
+    unawaited(_cleanupCallResources());
+  }
+
+  Future<void> _cleanupCallResources() async {
+    try { await stopRingtone().timeout(const Duration(seconds: 1)); } catch (_) {}
+    try {
+      if (_callSub != null) await _callSub!.cancel().timeout(const Duration(seconds: 1));
+    } catch (e) { debugPrint('Call listener cleanup failed: $e'); }
+    try {
+      if (_candSub != null) await _candSub!.cancel().timeout(const Duration(seconds: 1));
+    } catch (e) { debugPrint('Candidate listener cleanup failed: $e'); }
+    try { await _pc?.close().timeout(const Duration(seconds: 2)); }
+    catch (e) { debugPrint('Peer connection cleanup failed: $e'); }
+    try { await _localStream?.dispose().timeout(const Duration(seconds: 2)); }
+    catch (e) { debugPrint('Local media cleanup failed: $e'); }
+    try { await _local.dispose().timeout(const Duration(seconds: 1)); } catch (_) {}
+    try { await _remote.dispose().timeout(const Duration(seconds: 1)); } catch (_) {}
+    try { await _disableCallScreenWakeLock().timeout(const Duration(seconds: 1)); } catch (_) {}
   }
   @override
   void dispose() {
