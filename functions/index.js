@@ -242,6 +242,53 @@ exports.findUserByEmail = onCall(
 );
 
 /**
+ * Search by public display name without allowing clients to enumerate profiles.
+ * Results are bounded, minimal, and available only to verified email accounts.
+ */
+exports.searchUsersByDisplayName = onCall(
+  { region: "us-central1", maxInstances: 10 },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Please sign in to search for users.");
+    }
+    if (request.auth.token.email_verified !== true) {
+      throw new HttpsError("permission-denied", "Verify your email before searching for users.");
+    }
+
+    const query = typeof request.data?.query === "string"
+      ? request.data.query.trim().toLowerCase()
+      : "";
+    if (query.length < 3 || query.length > 40 ||
+        !/^[\\p{L}\\p{N} _.'-]+$/u.test(query)) {
+      throw new HttpsError("invalid-argument", "Enter at least 3 letters of a display name.");
+    }
+
+    const snapshot = await getFirestore().collection("publicProfiles")
+      .orderBy("displayNameLower")
+      .startAt(query)
+      .endAt(query + "\\uf8ff")
+      .limit(10)
+      .get();
+
+    const profiles = snapshot.docs
+      .filter((doc) => doc.id !== request.auth.uid)
+      .map((doc) => {
+        const data = doc.data() || {};
+        return {
+          uid: doc.id,
+          username: typeof data.username === "string" ? data.username : "",
+          displayName: typeof data.displayName === "string" ? data.displayName : "",
+          photoUrl: typeof data.photoUrl === "string" ? data.photoUrl : "",
+          online: data.online === true,
+        };
+      })
+      .filter((profile) => profile.username.length > 0);
+
+    return { profiles };
+  }
+);
+
+/**
  * Match a caller's own address-book numbers without exposing the public
  * profile directory or phone numbers belonging to other users.
  *
