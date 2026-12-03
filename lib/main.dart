@@ -2582,19 +2582,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     style: TextStyle(color: online ? const Color(0xFFD4AF37) : Colors.grey));
                 },
               ),
-              onTap: username.isEmpty || uid.isEmpty ? null : () async {
-                try {
-                  await _saveEmailSearchResult(person);
-                  final myUsername = await _ensureOwnChatUsername();
-                  if (!mounted) return;
-                  await Navigator.push(context, MaterialPageRoute(
-                    builder: (_) => ChatScreen(myName: myUsername, otherName: username, otherUid: uid),
-                  ));
-                } catch (e) {
-                  if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Could not open chat: $e')),
-                  );
-                }
+              onTap: username.isEmpty || uid.isEmpty ? null : () {
+                // Open the conversation immediately. Saving the contact is
+                // best-effort and must not block navigation if Firestore is slow.
+                unawaited(_saveEmailSearchResult(person).catchError((e) {
+                  debugPrint('Could not save email contact: $e');
+                }));
+                Navigator.push(context, MaterialPageRoute(
+                  builder: (_) => ChatScreen(
+                    myName: myName,
+                    otherName: username,
+                    otherUid: uid,
+                  ),
+                ));
               },
               trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                 IconButton(
@@ -2731,16 +2731,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       ? 'Hamza Jani user${displayName.isNotEmpty ? ' • $displayName' : ''} • ${online ? 'Online' : 'Offline'}'
                       : (contact['phoneNumber'] ?? '').toString() + ' • Not on Hamza Jani',
                     style: TextStyle(color: isUser ? const Color(0xFFD4AF37) : Colors.grey)),
-                  onTap: isUser && username.isNotEmpty && matchedUid.isNotEmpty ? () async {
-                    try {
-                      final ownUsername = await _ensureOwnChatUsername();
-                      if (!mounted) return;
-                      await Navigator.push(context, MaterialPageRoute(builder: (_) =>
-                        ChatScreen(myName: ownUsername, otherName: username, otherUid: matchedUid)));
-                    } catch (e) {
-                      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Could not open chat: $e')));
-                    }
+                  onTap: isUser && username.isNotEmpty && matchedUid.isNotEmpty ? () {
+                    // Do not wait for profile refresh or a Firestore write before
+                    // responding to the tap. ChatScreen handles chat setup itself.
+                    Navigator.push(context, MaterialPageRoute(builder: (_) =>
+                      ChatScreen(myName: myName, otherName: username, otherUid: matchedUid)));
                   } : null,
                   trailing: isUser ? Row(mainAxisSize: MainAxisSize.min, children: [
                     IconButton(
