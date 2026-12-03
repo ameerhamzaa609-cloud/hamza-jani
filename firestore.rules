@@ -265,12 +265,23 @@ service cloud.firestore {
     }
 
     match /statuses/{statusId} {
-      allow read: if signedIn();
+      // A status is visible only to its owner and the audience captured when
+      // it was posted. The client query must include audienceUids array-contains
+      // the requesting UID so Firestore can prove this rule for list queries.
+      allow read: if signedIn()
+        && (
+          resource.data.ownerUid == request.auth.uid
+          || request.auth.uid in resource.data.get('audienceUids', [])
+        );
       allow create: if signedIn()
-        && request.resource.data.ownerUid == request.auth.uid;
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.audienceUids is list
+        && request.auth.uid in request.resource.data.audienceUids
+        && request.resource.data.audienceUids.size() <= 501;
       allow update: if signedIn()
         && resource.data.ownerUid == request.auth.uid
-        && request.resource.data.ownerUid == resource.data.ownerUid;
+        && request.resource.data.ownerUid == resource.data.ownerUid
+        && request.resource.data.audienceUids == resource.data.audienceUids;
       allow delete: if signedIn()
         && resource.data.ownerUid == request.auth.uid;
     }
