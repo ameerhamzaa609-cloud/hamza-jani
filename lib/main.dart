@@ -2080,7 +2080,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 }),
                 style: const TextStyle(color: Colors.white),
                 decoration: InputDecoration(
-                  hintText: isChats ? 'Search chats' : 'Search by username, name, phone or email',
+                  hintText: isChats ? 'Search chats' : 'Search by email or saved contact',
                   hintStyle: const TextStyle(color: Colors.white54),
                   prefixIcon: const Icon(Icons.search, color: Colors.white54),
                   filled: true, fillColor: const Color(0xFF171717),
@@ -2490,8 +2490,54 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     // Exact phone-number search is privacy-filtered by the trusted function:
     // only users who opted into phone discovery are returned.
     final phoneDigits = query.replaceAll(RegExp(r'[^0-9]'), '');
-    if (phoneDigits.length >= 7 && phoneDigits.length <= 15 &&
-        RegExp(r'^[+0-9().\s-]+  }
+    if (phoneDigits.length >= 7 && phoneDigits.length <= 15 && query.split('').every((character) => '0123456789+(). -'.contains(character))) {
+      final callable = FirebaseFunctions.instanceFor(region: 'us-central1')
+          .httpsCallable('findContactsOnHamzaJani');
+      final response = await callable.call({'phoneNumbers': [phoneDigits]});
+      final payload = response.data;
+      final rawMatches = payload is Map ? payload['matches'] : null;
+      if (rawMatches is List) {
+        return rawMatches.whereType<Map>()
+            .map((item) => Map<String, dynamic>.from(item))
+            .where((item) => (item['uid'] ?? '').toString() != currentUid)
+            .toList();
+      }
+      return [];
+    }
+
+    // Search public display names through a bounded, authenticated callable.
+    // This avoids exposing or listing the full publicProfiles collection.
+    if (query.length >= 3) {
+      final callable = FirebaseFunctions.instanceFor(region: 'us-central1')
+          .httpsCallable('searchUsersByDisplayName');
+      final response = await callable.call({'query': query});
+      final payload = response.data;
+      final rawMatches = payload is Map ? payload['profiles'] : null;
+      if (rawMatches is List) {
+        final serverMatches = rawMatches.whereType<Map>()
+            .map((item) => Map<String, dynamic>.from(item))
+            .where((item) => (item['uid'] ?? '').toString() != currentUid)
+            .toList();
+        if (serverMatches.isNotEmpty) return serverMatches;
+      }
+    }
+
+    // Also include names from already-matched phonebook contacts.
+    final found = _matchedContacts.where((profile) {
+      final uid = (profile['uid'] ?? '').toString();
+      if (uid.isEmpty || uid == currentUid) return false;
+      final localName = (_contactNamesByUid[uid] ?? '').toLowerCase();
+      final displayName = (profile['displayName'] ?? '').toString().toLowerCase();
+      final username = (profile['username'] ?? '').toString().toLowerCase();
+      return localName.contains(query) ||
+          displayName.contains(query) ||
+          username.contains(query);
+    }).toList();
+
+    return found
+      ..sort((a, b) => (a['username'] ?? '').toString().compareTo(
+        (b['username'] ?? '').toString()));
+  }
 
   Future<void> _saveEmailSearchResult(Map<String, dynamic> person) async {
     final user = FirebaseAuth.instance.currentUser;
