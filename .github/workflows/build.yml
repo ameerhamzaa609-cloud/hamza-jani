@@ -133,7 +133,18 @@ jobs:
           PY
 
       - name: Build Release APK
-        run: flutter build apk --release
+        env:
+          TURN_CONFIG_URL: ${{ vars.TURN_CONFIG_URL }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -n "${TURN_CONFIG_URL:-}" ]; then
+            echo "Building with the configured TURN credential endpoint."
+            flutter build apk --release --dart-define=TURN_CONFIG_URL="$TURN_CONFIG_URL"
+          else
+            echo "TURN_CONFIG_URL is not configured; this build will use STUN-only fallback."
+            flutter build apk --release
+          fi
 
       - name: Find APK
         run: |
