@@ -4605,13 +4605,21 @@ class _StatusScreenState extends State<StatusScreen>{
  Future<void> _save(String type,{String text='',String? url})async{
   final user=FirebaseAuth.instance.currentUser;
   if(user==null)throw StateError('Please sign in again.');
-  final profile=(await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid).get()).data()??{};
+  final db=FirebaseFirestore.instance;
+  final profile=(await db.collection('publicProfiles').doc(user.uid).get()).data()??{};
   final username=(profile['username']??'').toString().trim().toLowerCase();
   if(username.isEmpty)throw StateError('Your username is not ready. Reopen your profile and try again.');
+  final contacts=await db.collection('savedContacts').doc(user.uid).collection('contacts').get();
+  final audience=<String>{user.uid};
+  for(final contact in contacts.docs){
+   final contactUid=(contact.data()['uid']??'').toString().trim();
+   if(contactUid.isNotEmpty && contactUid!=user.uid) audience.add(contactUid);
+  }
   final now=DateTime.now();
-  await FirebaseFirestore.instance.collection('statuses').add({
+  await db.collection('statuses').add({
    'owner':username,
    'ownerUid':user.uid,
+   'audienceUids':audience.toList(growable:false),
    'displayName':(profile['displayName']??widget.myName).toString(),
    'photoUrl':profile['photoUrl'],
    'type':type,
@@ -4625,12 +4633,12 @@ class _StatusScreenState extends State<StatusScreen>{
  Future<void> _photoStatus()async{final f=await _picker.pickImage(source:img.ImageSource.gallery,imageQuality:80);if(f==null)return;setState(()=>_uploading=true);try{final u=await uploadToCloudinary(File(f.path),'image');if(u==null)throw StateError('Upload failed');await _save('image',url:u);}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));}finally{if(mounted)setState(()=>_uploading=false);}}
  @override Widget build(BuildContext context)=>Column(children:[
   Padding(padding:const EdgeInsets.all(12),child:Row(children:[Expanded(child:OutlinedButton.icon(onPressed:_uploading?null:_textStatus,icon:const Icon(Icons.edit),label:const Text('Text status'))),const SizedBox(width:8),Expanded(child:ElevatedButton.icon(onPressed:_uploading?null:_photoStatus,icon:const Icon(Icons.photo),label:Text(_uploading?'Uploading':'Photo status')))])),
-  Expanded(child:StreamBuilder<QuerySnapshot>(stream:FirebaseFirestore.instance.collection('statuses').where('expiresAt',isGreaterThan:Timestamp.now()).snapshots(),builder:(context,s){
+  Expanded(child:StreamBuilder<QuerySnapshot>(stream:FirebaseFirestore.instance.collection('statuses').where('audienceUids',arrayContains:FirebaseAuth.instance.currentUser?.uid??'').snapshots(),builder:(context,s){
    if(s.hasError)return Center(child:Text('Status error: ${s.error}'));if(!s.hasData)return const Center(child:CircularProgressIndicator());
-   final docs=s.data!.docs.toList()..sort((a,b){final x=(a.data() as Map<String,dynamic>)['createdAt'] as Timestamp?,y=(b.data() as Map<String,dynamic>)['createdAt'] as Timestamp?;if(x==null&&y==null)return 0;if(x==null)return 1;if(y==null)return -1;return y.compareTo(x);});
+   final docs=s.data!.docs.where((doc){final expiry=(doc.data() as Map<String,dynamic>)['expiresAt'];return expiry is Timestamp && expiry.toDate().isAfter(DateTime.now());}).toList()..sort((a,b){final x=(a.data() as Map<String,dynamic>)['createdAt'] as Timestamp?,y=(b.data() as Map<String,dynamic>)['createdAt'] as Timestamp?;if(x==null&&y==null)return 0;if(x==null)return 1;if(y==null)return -1;return y.compareTo(x);});
    if(docs.isEmpty)return const Center(child:Text('No status yet. Share your first update.'));
    return ListView.builder(itemCount:docs.length,itemBuilder:(context,i){final d=docs[i].data() as Map<String,dynamic>;final n=(d['displayName']??d['owner']??'User').toString();final p=d['photoUrl']?.toString();final t=d['createdAt'] as Timestamp?;final age=t==null?'':DateTime.now().difference(t.toDate()).inHours.toString()+'h ago';
-    return ListTile(leading:CircleAvatar(backgroundImage:p==null||p.isEmpty?null:NetworkImage(p),child:p==null||p.isEmpty?Text(n.isNotEmpty?n[0].toUpperCase():'?'):null),title:Text(d['owner']==widget.myName?'My status':n),subtitle:Text(d['type']=='image'?'Photo • $age':'${d['text']??''} • $age',maxLines:1,overflow:TextOverflow.ellipsis),onTap:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>StatusViewer(data:d))));
+    return ListTile(leading:CircleAvatar(backgroundImage:p==null||p.isEmpty?null:NetworkImage(p),child:p==null||p.isEmpty?Text(n.isNotEmpty?n[0].toUpperCase():'?'):null),title:Text((d['ownerUid']??'')==FirebaseAuth.instance.currentUser?.uid?'My status':n),subtitle:Text(d['type']=='image'?'Photo • $age':'${d['text']??''} • $age',maxLines:1,overflow:TextOverflow.ellipsis),onTap:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>StatusViewer(data:d))));
    });
   })),
  ]);}
