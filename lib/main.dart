@@ -3135,7 +3135,12 @@ class _ChatScreenState extends State<ChatScreen> {
     try {
       final me = FirebaseAuth.instance.currentUser;
       if (me == null) throw StateError('Please sign in again.');
-      final otherUid = await _otherUidFuture;
+      final otherUid = await _otherUidFuture.timeout(
+        const Duration(seconds: 12),
+        onTimeout: () => throw TimeoutException(
+          'Contact lookup timed out. Check your connection and try again.',
+        ),
+      );
       // Keep participant order identical on both devices for this chat ID.
       final ordered = <MapEntry<String, String>>[
         MapEntry(widget.myName.trim().toLowerCase(), me.uid),
@@ -3145,7 +3150,12 @@ class _ChatScreenState extends State<ChatScreen> {
         'participants': ordered.map((entry) => entry.key).toList(),
         'participantUids': ordered.map((entry) => entry.value).toList(),
         'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
+      }, SetOptions(merge: true)).timeout(
+        const Duration(seconds: 12),
+        onTimeout: () => throw TimeoutException(
+          'Chat setup timed out. Check your connection and try again.',
+        ),
+      );
       if (mounted) {
         setState(() {
           _chatReady = true;
