@@ -4571,7 +4571,7 @@ class StatusViewer extends StatelessWidget {
           : (me.email?.split('@').first ?? me.uid);
       if (!context.mounted) return;
       await Navigator.push(context, MaterialPageRoute(
-        builder: (_) => ChatScreen(myName: myName, otherName: username),
+        builder: (_) => ChatScreen(myName: myName, otherName: username, otherUid: ownerUid),
       ));
     } catch (e) {
       if (context.mounted) {
