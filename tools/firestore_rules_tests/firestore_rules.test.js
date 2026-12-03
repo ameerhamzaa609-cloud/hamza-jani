@@ -135,9 +135,31 @@ async function main() {
       text: 'spoofed sender',
     }));
 
-    // Calls and ICE candidates are limited to call participants and true sender.
+    // Calls: one-to-one remains supported, and a group room may contain
+    // up to six distinct app participants. Non-members cannot read it.
     await assertSucceeds(getDoc(doc(bob, 'calls/call-1')));
     await assertFails(getDoc(doc(outsider, 'calls/call-1')));
+    await assertSucceeds(setDoc(doc(alice, 'calls/group-call-1'), {
+      caller: 'alice',
+      callee: 'bob',
+      callerUid: 'alice',
+      calleeUid: 'bob',
+      participants: ['alice', 'bob', 'carol', 'dave', 'erin', 'frank'],
+      participantUids: ['alice', 'bob', 'carol', 'dave', 'erin', 'frank'],
+      status: 'calling',
+    }));
+    await assertFails(setDoc(doc(alice, 'calls/group-call-too-large'), {
+      callerUid: 'alice',
+      calleeUid: 'bob',
+      participants: ['alice', 'bob', 'carol', 'dave', 'erin', 'frank', 'grace'],
+      participantUids: ['alice', 'bob', 'carol', 'dave', 'erin', 'frank', 'grace'],
+    }));
+    await assertFails(setDoc(doc(bob, 'calls/group-call-spoofed'), {
+      callerUid: 'alice',
+      calleeUid: 'bob',
+      participants: ['alice', 'bob'],
+      participantUids: ['alice', 'bob'],
+    }));
     await assertSucceeds(setDoc(doc(alice, 'calls/call-1/candidates/ice-1'), {
       fromUid: 'alice',
       candidate: 'candidate',

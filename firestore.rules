@@ -126,15 +126,27 @@ service cloud.firestore {
       }
     }
 
+    function validCallParticipants(data) {
+      return data.participantUids is list
+        && data.participantUids.size() >= 2
+        && data.participantUids.size() <= 6
+        && data.participants is list
+        && data.participants.size() == data.participantUids.size()
+        && data.callerUid == request.auth.uid
+        && request.auth.uid in data.participantUids
+        && data.calleeUid in data.participantUids;
+    }
+
     match /calls/{callId} {
       allow read: if isUidParticipant(resource.data);
+      // Supports one-to-one and up to six-person call rooms. The caller must
+      // be a participant; only listed participants can read or signal the call.
       allow create: if isUidParticipant(request.resource.data)
-        && request.resource.data.participantUids.size() == 2
-        && request.resource.data.callerUid == request.auth.uid
-        && request.resource.data.calleeUid in request.resource.data.participantUids;
+        && validCallParticipants(request.resource.data);
       allow update: if isUidParticipant(resource.data)
         && isUidParticipant(request.resource.data)
         && request.resource.data.participantUids == resource.data.participantUids
+        && request.resource.data.participants == resource.data.participants
         && request.resource.data.callerUid == resource.data.callerUid
         && request.resource.data.calleeUid == resource.data.calleeUid;
       allow delete: if false;
