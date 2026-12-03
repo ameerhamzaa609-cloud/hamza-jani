@@ -4613,7 +4613,7 @@ class _StatusScreenState extends State<StatusScreen>{
   final audience=<String>{user.uid};
   for(final contact in contacts.docs){
    final contactUid=(contact.data()['uid']??'').toString().trim();
-   if(contactUid.isNotEmpty && contactUid!=user.uid) audience.add(contactUid);
+   if(contactUid.isNotEmpty && contactUid!=user.uid && audience.length<501) audience.add(contactUid);
   }
   final now=DateTime.now();
   await db.collection('statuses').add({
