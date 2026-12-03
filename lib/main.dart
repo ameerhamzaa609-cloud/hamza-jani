@@ -2491,7 +2491,2797 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     // only users who opted into phone discovery are returned.
     final phoneDigits = query.replaceAll(RegExp(r'[^0-9]'), '');
     if (phoneDigits.length >= 7 && phoneDigits.length <= 15 &&
-        RegExp(r'^[+0-9().\\-\\s]+$').hasMatch(query)) {
+        RegExp(r'^[+0-9().\s-]+.hasMatch(query)) {
+      final callable = FirebaseFunctions.instanceFor(region: 'us-central1')
+          .httpsCallable('findContactsOnHamzaJani');
+      final response = await callable.call({'phoneNumbers': [phoneDigits]});
+      final payload = response.data;
+      final rawMatches = payload is Map ? payload['matches'] : null;
+      if (rawMatches is List) {
+        return rawMatches.whereType<Map>()
+            .map((item) => Map<String, dynamic>.from(item))
+            .where((item) => (item['uid'] ?? '').toString() != currentUid)
+            .toList();
+      }
+      return [];
+    }
+
+    // Search public display names through a bounded, authenticated callable.
+    // This avoids exposing or listing the full publicProfiles collection.
+    if (query.length >= 3) {
+      final callable = FirebaseFunctions.instanceFor(region: 'us-central1')
+          .httpsCallable('searchUsersByDisplayName');
+      final response = await callable.call({'query': query});
+      final payload = response.data;
+      final rawMatches = payload is Map ? payload['profiles'] : null;
+      if (rawMatches is List) {
+        final serverMatches = rawMatches.whereType<Map>()
+            .map((item) => Map<String, dynamic>.from(item))
+            .where((item) => (item['uid'] ?? '').toString() != currentUid)
+            .toList();
+        if (serverMatches.isNotEmpty) return serverMatches;
+      }
+    }
+
+    // Also include names from already-matched phonebook contacts.
+    final found = _matchedContacts.where((profile) {
+      final uid = (profile['uid'] ?? '').toString();
+      if (uid.isEmpty || uid == currentUid) return false;
+      final localName = (_contactNamesByUid[uid] ?? '').toLowerCase();
+      final displayName = (profile['displayName'] ?? '').toString().toLowerCase();
+      final username = (profile['username'] ?? '').toString().toLowerCase();
+      return localName.contains(query) ||
+          displayName.contains(query) ||
+          username.contains(query);
+    }).toList();
+
+    return found
+      ..sort((a, b) => (a['username'] ?? '').toString().compareTo(
+        (b['username'] ?? '').toString()));
+  }
+
+  Future<void> _saveEmailSearchResult(Map<String, dynamic> person) async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) throw StateError('Please sign in again.');
+    if (!user.emailVerified) {
+      throw StateError('Verify your email before adding contacts.');
+    }
+    final uid = (person['uid'] ?? '').toString();
+    final username = (person['username'] ?? '').toString().trim().toLowerCase();
+    final searchTerm = _search.trim().toLowerCase();
+    final isEmailSearch = searchTerm.contains('@');
+    if (uid.isEmpty || uid == user.uid || username.isEmpty) {
+      throw StateError('This account does not have a complete public profile yet.');
+    }
+    await FirebaseFirestore.instance
+        .collection('savedContacts').doc(user.uid).collection('contacts')
+        .doc(uid).set({
+      'contactType': isEmailSearch ? 'email' : 'username',
+      if (isEmailSearch) 'email': searchTerm,
+      'uid': uid,
+      'username': username,
+      'name': (person['displayName'] ?? username).toString(),
+      'createdAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+  }
+
+  Widget _publicProfileSearchList() {
+    final query = _search.trim().toLowerCase();
+    // Reuse one request for the current address. Recreating the Future during
+    // unrelated widget rebuilds can restart the lookup and keep the spinner up.
+    if (_emailSearchFuture == null || _emailSearchValue != query) {
+      _emailSearchValue = query;
+      _emailSearchFuture = _searchPublicProfiles();
+    }
+    return FutureBuilder<List<Map<String, dynamic>>>(
+      future: _emailSearchFuture,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          final error = snapshot.error;
+          final message = error is FirebaseFunctionsException
+              ? (error.message ?? 'Email search is temporarily unavailable.')
+              : error is FirebaseException
+                  ? (error.message ?? 'Email search is temporarily unavailable.')
+                  : error.toString().replaceFirst('Bad state: ', '');
+          return Center(child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text(message, textAlign: TextAlign.center),
+          ));
+        }
+        if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
+        final people = snapshot.data!;
+        if (people.isEmpty) return const Center(child: Padding(padding: EdgeInsets.all(24), child: Text('No matching account found. Search by username, display name from your saved contacts, email, or phone number.', textAlign: TextAlign.center)));
+        return ListView.builder(
+          itemCount: people.length,
+          itemBuilder: (context, index) {
+            final person = people[index];
+            final username = (person['username'] ?? '').toString();
+            final uid = (person['uid'] ?? '').toString();
+            final storedDisplayName = (person['displayName'] ?? '').toString().trim();
+            final displayName = storedDisplayName.isNotEmpty && storedDisplayName != uid
+                ? storedDisplayName : username;
+            final fallbackOnline = person['online'] == true;
+            final photoUrl = (person['photoUrl'] ?? '').toString().trim();
+            return ListTile(
+              leading: CircleAvatar(
+                backgroundColor: const Color(0xFF332A16),
+                backgroundImage: photoUrl.startsWith('https://') ? NetworkImage(photoUrl) : null,
+                child: photoUrl.startsWith('https://') ? null : Text(
+                  displayName.isNotEmpty ? displayName[0].toUpperCase() : '?',
+                  style: const TextStyle(color: Color(0xFFD4AF37))),
+              ),
+              title: Text(displayName, style: const TextStyle(fontWeight: FontWeight.bold)),
+              subtitle: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                stream: uid.isEmpty ? null : FirebaseFirestore.instance
+                    .collection('publicProfiles').doc(uid).snapshots(),
+                builder: (context, statusSnapshot) {
+                  final data = statusSnapshot.data?.data();
+                  final lastSeen = data?['lastSeen'];
+                  final liveOnline = data != null && data['online'] == true &&
+                      lastSeen is Timestamp &&
+                      DateTime.now().difference(lastSeen.toDate()) <= const Duration(minutes: 2);
+                  final online = data == null || statusSnapshot.hasError
+                      ? fallbackOnline : liveOnline;
+                  return Text('User ID: @$username • ${online ? 'Online' : 'Offline'}',
+                    style: TextStyle(color: online ? const Color(0xFFD4AF37) : Colors.grey));
+                },
+              ),
+              onTap: username.isEmpty || uid.isEmpty ? null : () async {
+                try {
+                  final ownUsername = await resolveCurrentUsername();
+                  await _saveEmailSearchResult(person);
+                  if (!mounted) return;
+                  await Navigator.push(context, MaterialPageRoute(
+                    builder: (_) => ChatScreen(myName: ownUsername, otherName: username, otherUid: uid),
+                  ));
+                } catch (e) {
+                  if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Could not open chat: $e')),
+                  );
+                }
+              },
+              trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                IconButton(
+                  tooltip: 'Add contact',
+                  icon: const Icon(Icons.person_add_alt_1, color: Color(0xFFD4AF37)),
+                  onPressed: username.isEmpty ? null : () async {
+                    try {
+                      await _saveEmailSearchResult(person);
+                      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Contact added. You can now message or call this person.')),
+                      );
+                    } catch (e) {
+                      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Could not add contact: $e')),
+                      );
+                    }
+                  },
+                ),
+                IconButton(
+                  tooltip: 'Message',
+                  icon: const Icon(Icons.chat, color: Color(0xFFD4AF37)),
+                  onPressed: username.isEmpty ? null : () async {
+                    try {
+                      await _saveEmailSearchResult(person);
+                      final myUsername = await resolveCurrentUsername();
+                      if (!mounted) return;
+                      await Navigator.push(context, MaterialPageRoute(
+                        builder: (_) => ChatScreen(myName: myUsername, otherName: username, otherUid: uid),
+                      ));
+                    } catch (e) {
+                      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Could not open chat: $e')),
+                      );
+                    }
+                  },
+                ),
+                IconButton(
+                  tooltip: 'Voice call',
+                  icon: const Icon(Icons.call, color: Color(0xFFD4AF37)),
+                  onPressed: username.isEmpty ? null : () async {
+                    try {
+                      await _saveEmailSearchResult(person);
+                      if (mounted) await _startCall(username, false, targetUid: uid);
+                    } catch (e) {
+                      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Could not start call: $e')),
+                      );
+                    }
+                  },
+                ),
+                IconButton(
+                  tooltip: 'Video call',
+                  icon: const Icon(Icons.videocam, color: Color(0xFFD4AF37)),
+                  onPressed: username.isEmpty ? null : () async {
+                    try {
+                      await _saveEmailSearchResult(person);
+                      if (mounted) await _startCall(username, true, targetUid: uid);
+                    } catch (e) {
+                      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Could not start video call: $e')),
+                      );
+                    }
+                  },
+                ),
+              ]),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _usersList() {
+    final query = _search.trim().toLowerCase();
+    // Email lookup is independent of phonebook permissions and contact sync.
+    // Check it before any phone-contact loading/error/permission states.
+    if (query.contains('@')) return _publicProfileSearchList();
+
+    if (_contactsLoading) return const Center(child: CircularProgressIndicator());
+    if (_contactsPermissionDenied) {
+      return Center(child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Icon(Icons.contacts_outlined, size: 48, color: Color(0xFFB8860B)),
+          const SizedBox(height: 12),
+          const Text('Allow contacts access to see your saved phone numbers and find who uses Hamza Jani.', textAlign: TextAlign.center),
+          const SizedBox(height: 12),
+          ElevatedButton(onPressed: () => FlutterContacts.permissions.openSettings(), child: const Text('OPEN PHONE SETTINGS')),
+          TextButton(onPressed: _loadDeviceContacts, child: const Text('TRY AGAIN')),
+        ]),
+      ));
+    }
+    if (_contactsError != null) {
+      return Center(child: Padding(padding: const EdgeInsets.all(20), child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Text('Could not load contacts: $_contactsError', textAlign: TextAlign.center),
+        TextButton(onPressed: _loadDeviceContacts, child: const Text('RETRY')),
+      ])));
+    }
+    final digitsQuery = query.replaceAll(RegExp(r'[^0-9]'), '');
+    final contacts = _savedPhoneContacts.where((contact) {
+      final name = (contact['name'] ?? '').toString().toLowerCase();
+      final number = (contact['phoneNumber'] ?? '').toString().toLowerCase();
+      final digits = (contact['phoneSearch'] ?? '').toString();
+      return query.isEmpty || name.contains(query) || number.contains(query) ||
+          (digitsQuery.isNotEmpty && digits.contains(digitsQuery));
+    }).toList();
+    final profilesByPhone = <String, Map<String, dynamic>>{
+      for (final profile in _matchedContacts)
+        if ((profile['matchedPhone'] ?? '').toString().isNotEmpty)
+          (profile['matchedPhone'] ?? '').toString(): profile,
+    };
+    return Column(children: [
+      Align(alignment: Alignment.centerRight, child: TextButton.icon(onPressed: _loadDeviceContacts, icon: const Icon(Icons.refresh), label: const Text('Refresh phone contacts'))),
+      Expanded(child: contacts.isEmpty
+          ? Center(child: Text(_savedPhoneContacts.isEmpty ? 'No saved phone numbers found on this phone.' : 'No matching saved contacts found.'))
+          : ListView.builder(
+              itemCount: contacts.length,
+              itemBuilder: (context, index) {
+                final contact = contacts[index];
+                final phone = (contact['phoneSearch'] ?? '').toString();
+                final localName = (contact['name'] ?? phone).toString();
+                final profile = profilesByPhone[phone];
+                final isUser = profile != null;
+                final username = (profile?['username'] ?? '').toString();
+                final matchedUid = (profile?['uid'] ?? '').toString();
+                final displayName = (profile?['displayName'] ?? '').toString();
+                final online = profile?['online'] == true;
+                return ListTile(
+                  leading: CircleAvatar(backgroundColor: const Color(0xFF332A16), child: Text(localName.isNotEmpty ? localName[0].toUpperCase() : '?', style: const TextStyle(color: Color(0xFFD4AF37)))),
+                  title: Text(localName, style: const TextStyle(fontWeight: FontWeight.bold)),
+                  subtitle: Text(isUser
+                      ? 'Hamza Jani user${displayName.isNotEmpty ? ' • $displayName' : ''} • ${online ? 'Online' : 'Offline'}'
+                      : (contact['phoneNumber'] ?? '').toString() + ' • Not on Hamza Jani',
+                    style: TextStyle(color: isUser ? const Color(0xFFD4AF37) : Colors.grey)),
+                  onTap: isUser && username.isNotEmpty && matchedUid.isNotEmpty ? () async {
+                    try {
+                      final ownUsername = await resolveCurrentUsername();
+                      if (!context.mounted) return;
+                      await Navigator.push(context, MaterialPageRoute(builder: (_) =>
+                        ChatScreen(myName: ownUsername, otherName: username, otherUid: matchedUid)));
+                    } catch (e) {
+                      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Could not open chat: $e')));
+                    }
+                  } : null,
+                  trailing: isUser ? Row(mainAxisSize: MainAxisSize.min, children: [
+                    IconButton(tooltip: 'Message', icon: const Icon(Icons.chat, color: Color(0xFFD4AF37)), onPressed: username.isEmpty ? null : () async {
+                      try {
+                        final ownUsername = await resolveCurrentUsername();
+                        if (!context.mounted) return;
+                        await Navigator.push(context, MaterialPageRoute(builder: (_) =>
+                          ChatScreen(myName: ownUsername, otherName: username, otherUid: matchedUid)));
+                      } catch (e) {
+                        if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('Could not open chat: $e')));
+                      }
+                    }),
+                    IconButton(tooltip: 'Voice call', icon: const Icon(Icons.call, color: Color(0xFFD4AF37)), onPressed: username.isEmpty ? null : () => _startCall(username, false)),
+                  ]) : const Icon(Icons.person_outline, color: Colors.grey),
+                );
+              },
+            )),
+    ]);
+  }
+
+  Widget _chatsList() {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return const Center(child: Text('Please sign in again.'));
+    return StreamBuilder<QuerySnapshot>(
+      stream: FirebaseFirestore.instance.collection('chats')
+          .where('participantUids', arrayContains: uid).snapshots(),
+      builder: (context, snapshot) {
+        if (snapshot.hasError) return Center(child: Text('Could not load chats: ${snapshot.error}'));
+        if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
+        final docs = snapshot.data!.docs.where((doc) {
+          final data = doc.data() as Map<String, dynamic>;
+          final names = (data['participants'] as List?)?.map((e) => e.toString()).toList() ?? <String>[];
+          final uids = (data['participantUids'] as List?)?.map((e) => e.toString()).toList() ?? <String>[];
+          final myIndex = uids.indexOf(uid);
+          final other = myIndex >= 0 && myIndex < names.length
+              ? names[myIndex == 0 ? 1 : 0]
+              : names.firstWhere((name) => name != myName, orElse: () => '');
+          if (_chatFilter == 'Archived' && data['archived'] != true) return false;
+          if (_chatFilter != 'Archived' && data['archived'] == true) return false;
+          if (_chatFilter == 'Groups' && data['isGroup'] != true) return false;
+          if (_chatFilter == 'Favorites' && data['isFavorite'] != true) return false;
+          if (_chatFilter == 'Unread' && ((data['unreadCount'] is num ? data['unreadCount'] as num : 0) <= 0)) return false;
+          if (_search.isEmpty) return true;
+          return other.toLowerCase().contains(_search) ||
+              (data['lastMessage'] ?? '').toString().toLowerCase().contains(_search);
+        }).toList()
+          ..sort((a, b) {
+            final ad = a.data() as Map<String, dynamic>;
+            final bd = b.data() as Map<String, dynamic>;
+            final at = ad['updatedAt'] as Timestamp?;
+            final bt = bd['updatedAt'] as Timestamp?;
+            if (at == null && bt == null) return 0;
+            if (at == null) return 1;
+            if (bt == null) return -1;
+            return bt.compareTo(at);
+          });
+        if (docs.isEmpty) return const Center(child: Text('No chats yet. Find a contact in Calls to start chatting.'));
+        return ListView.builder(itemCount: docs.length, itemBuilder: (context, index) {
+          final doc = docs[index];
+          final data = doc.data() as Map<String, dynamic>;
+          final names = (data['participants'] as List?)?.map((e) => e.toString()).toList() ?? <String>[];
+          final uids = (data['participantUids'] as List?)?.map((e) => e.toString()).toList() ?? <String>[];
+          final myIndex = uids.indexOf(uid);
+          final other = myIndex >= 0 && myIndex < names.length
+              ? names[myIndex == 0 ? 1 : 0]
+              : names.firstWhere((name) => name != myName, orElse: () => 'Contact');
+          final unread = (data['unreadCount'] is num ? data['unreadCount'] as num : 0).toInt();
+          final preview = (data['lastMessage'] ?? 'Tap to open chat').toString();
+          final updated = data['updatedAt'] as Timestamp?;
+          final time = updated == null ? '' : TimeOfDay.fromDateTime(updated.toDate()).format(context);
+          final otherUid = uids.firstWhere((value) => value != uid, orElse: () => '');
+          return Column(children: [
+            ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+              minVerticalPadding: 8,
+              leading: FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                future: otherUid.isEmpty ? null : FirebaseFirestore.instance.collection('publicProfiles').doc(otherUid).get(),
+                builder: (context, profile) {
+                  final p = profile.data?.data() ?? <String, dynamic>{};
+                  final photo = (p['photoURL'] ?? p['photoUrl'] ?? p['avatarUrl'] ?? '').toString();
+                  return CircleAvatar(
+                    radius: 29,
+                    backgroundColor: const Color(0xFF332A16),
+                    backgroundImage: photo.startsWith('http') ? NetworkImage(photo) : null,
+                    child: photo.startsWith('http') ? null : Text(other.isNotEmpty ? other[0].toUpperCase() : '?',
+                      style: const TextStyle(color: Color(0xFFD4AF37), fontSize: 21, fontWeight: FontWeight.bold)),
+                  );
+                },
+              ),
+              title: Row(children: [
+                Expanded(child: FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                  future: otherUid.isEmpty ? null : FirebaseFirestore.instance.collection('publicProfiles').doc(otherUid).get(),
+                  builder: (context, profile) {
+                    final p = profile.data?.data() ?? <String, dynamic>{};
+                    final displayName = (p['displayName'] ?? '').toString().trim();
+                    final safeName = displayName.isNotEmpty && displayName != otherUid
+                        ? displayName : other;
+                    return Text(safeName, maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: Colors.white, fontWeight: unread > 0 ? FontWeight.w800 : FontWeight.w600, fontSize: 16));
+                  },
+                )),
+                if (time.isNotEmpty) Text(time, style: TextStyle(color: unread > 0 ? const Color(0xFF25D366) : Colors.white54, fontSize: 12)),
+              ]),
+              subtitle: Padding(
+                padding: const EdgeInsets.only(top: 5),
+                child: Row(children: [
+                  Expanded(child: Text(preview, maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: unread > 0 ? Colors.white70 : Colors.white54, fontSize: 14))),
+                  if (unread > 0) Container(
+                    padding: const EdgeInsets.all(5),
+                    decoration: const BoxDecoration(color: Color(0xFF25D366), shape: BoxShape.circle),
+                    child: Text('$unread', style: const TextStyle(color: Colors.black, fontSize: 11, fontWeight: FontWeight.bold)),
+                  ),
+                ]),
+              ),
+              onTap: () async {
+                try {
+                  final me = FirebaseAuth.instance.currentUser;
+                  if (me == null) throw StateError('Please sign in again.');
+                  final ownUsername = await resolveCurrentUsername();
+                  if (otherUid.isEmpty) throw StateError('This chat has no linked user account. Search and add this user again.');
+                  if (!context.mounted) return;
+                  await Navigator.push(context, MaterialPageRoute(builder: (_) =>
+                    ChatScreen(myName: ownUsername, otherName: other, otherUid: otherUid)));
+                } catch (e) {
+                  if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Could not open chat: $e')));
+                }
+              },
+            ),
+            const Divider(height: 1, indent: 88, endIndent: 14, color: Color(0xFF252525)),
+          ]);
+        });
+      },
+    );
+  }
+
+  Widget _historyList() {
+    return StreamBuilder<QuerySnapshot>(
+      stream: FirebaseFirestore.instance.collection('calls').where('participantUids', arrayContains: FirebaseAuth.instance.currentUser?.uid).limit(100).snapshots(),
+      builder: (c, s) {
+        if (s.hasError) {
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.history, size: 44, color: Colors.grey),
+                  const SizedBox(height: 12),
+                  const Text('Call history could not be loaded.', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 8),
+                  Text('${s.error}', textAlign: TextAlign.center, style: const TextStyle(color: Colors.red, fontSize: 12)),
+                ],
+              ),
+            ),
+          );
+        }
+        if (s.connectionState == ConnectionState.waiting && !s.hasData) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        if (!s.hasData) return const Center(child: Text('No call history yet'));
+        if (s.data!.docs.isEmpty) return const Center(child: Text('No call history yet'));
+        final historyDocs = List<QueryDocumentSnapshot>.from(s.data!.docs);
+        historyDocs.sort((a, b) {
+          final aData = a.data() as Map<String, dynamic>;
+          final bData = b.data() as Map<String, dynamic>;
+          final aTime = aData['createdAt'] as Timestamp?;
+          final bTime = bData['createdAt'] as Timestamp?;
+          if (aTime == null && bTime == null) return 0;
+          if (aTime == null) return 1;
+          if (bTime == null) return -1;
+          return bTime.compareTo(aTime);
+        });
+        return ListView.builder(
+          itemCount: historyDocs.length,
+          itemBuilder: (c, i) {
+            final d = historyDocs[i];
+            final other = (d['caller'] == myName) ? d['callee'] : d['caller'];
+            return ListTile(
+              leading: Icon(d['isVideo'] == true ? Icons.videocam : Icons.call, color: const Color(0xFFD4AF37)),
+              title: Text(other.toString()),
+              subtitle: Text('${d['caller']} → ${d['callee']} • ${d['status'] ?? ''}'),
+              trailing: IconButton(icon: const Icon(Icons.call), onPressed: () => _startCall(other.toString(), d['isVideo'] == true)),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<String> _resolveSavedContactUid(String username) async {
+    final me = FirebaseAuth.instance.currentUser;
+    if (me == null) throw StateError('Please sign in again.');
+    final normalized = username.trim().toLowerCase();
+    Map<String, dynamic>? localMatch;
+    for (final profile in _matchedContacts) {
+      if ((profile['username'] ?? '').toString().trim().toLowerCase() == normalized &&
+          (profile['uid'] ?? '').toString().isNotEmpty) {
+        localMatch = profile;
+        break;
+      }
+    }
+    if (localMatch != null) return localMatch['uid'].toString();
+
+    final saved = await FirebaseFirestore.instance
+        .collection('savedContacts').doc(me.uid).collection('contacts')
+        .where('username', isEqualTo: normalized).limit(1).get();
+    if (saved.docs.isEmpty) {
+      throw StateError('Add this person by email or refresh your phone contacts first.');
+    }
+    final uid = (saved.docs.first.data()['uid'] ?? '').toString();
+    if (uid.isEmpty || uid == me.uid) {
+      throw StateError('This saved contact has no valid account identity.');
+    }
+    return uid;
+  }
+
+  Future<void> _startCall(String other, bool isVideo, {String? targetUid}) async {
+    try {
+      final me = FirebaseAuth.instance.currentUser;
+      if (me == null) throw StateError('Please sign in again.');
+      final ownUsername = await resolveCurrentUsername();
+      final otherUid = targetUid?.trim().isNotEmpty == true
+          ? targetUid!.trim()
+          : await _resolveSavedContactUid(other);
+      if (otherUid == me.uid) throw StateError('You cannot call your own account.');
+      final callId = '${ownUsername}_to_${other}_${DateTime.now().millisecondsSinceEpoch}';
+      await FirebaseFirestore.instance.collection('calls').doc(callId).set({
+        'caller': ownUsername,
+        'callee': other,
+        'callerUsername': ownUsername,
+        'calleeUsername': other.trim().toLowerCase(),
+        'participants': [ownUsername, other],
+        'callerUid': me.uid,
+        'calleeUid': otherUid,
+        'participantUids': [me.uid, otherUid],
+        'isVideo': isVideo,
+        'status': 'calling',
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      unawaited(playOutgoingRingback());
+      if (!mounted) { await stopRingtone(); return; }
+      await Navigator.push(context, MaterialPageRoute(builder: (_) => CallScreen(
+        callId: callId, myName: ownUsername, otherName: other.trim().toLowerCase(),
+        isCaller: true, isVideo: isVideo,
+      )));
+    } catch (e) {
+      await stopRingtone();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not start call: $e')),
+      );
+    }
+  }
+}
+
+// ===== INCOMING CALL DIALOG - WITH RINGTONE =====
+class IncomingCallDialog extends StatelessWidget {
+  final String callId; final String caller; final String myName; final bool isVideo;
+  final VoidCallback onAnswered; final VoidCallback onRejected;
+  const IncomingCallDialog({super.key, required this.callId, required this.caller, required this.myName, required this.isVideo, required this.onAnswered, required this.onRejected});
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: const Color(0xFF101010),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('HAMZA JANI', style: TextStyle(color: Colors.white70, letterSpacing: 2)),
+            const SizedBox(height: 12),
+            CircleAvatar(radius: 55, backgroundColor: Colors.white, child: Text(caller.isNotEmpty ? caller[0].toUpperCase() : '?', style: const TextStyle(fontSize: 40, color: Color(0xFFD4AF37)))),
+            const SizedBox(height: 12),
+            Text(caller, style: const TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.bold)),
+            Text(isVideo ? 'Video Call...' : 'Voice Call...', style: const TextStyle(color: Colors.white70)),
+            const SizedBox(height: 8),
+            const Text('Incoming call ringtone', style: TextStyle(color: Color(0xFFD4AF37))),
+            const SizedBox(height: 20),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: [
+                FloatingActionButton.large(backgroundColor: Colors.red, onPressed: () async {
+                  onRejected();
+                  await FirebaseFirestore.instance.collection('calls').doc(callId).set({'status': 'ended'}, SetOptions(merge: true));
+                  Navigator.pop(context);
+                }, child: const Icon(Icons.call_end, color: Colors.white)),
+                FloatingActionButton.large(backgroundColor: const Color(0xFFD4AF37), onPressed: () async {
+                  onAnswered();
+                  Navigator.pop(context);
+                  Navigator.push(context, MaterialPageRoute(builder: (_) => CallScreen(callId: callId, myName: myName, otherName: caller, isCaller: false, isVideo: isVideo)));
+                }, child: const Icon(Icons.call, color: Colors.black)),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ===== CHAT =====
+class ChatScreen extends StatefulWidget {
+  final String myName; final String otherName; final String? otherUid;
+  const ChatScreen({super.key, required this.myName, required this.otherName, this.otherUid});
+  @override
+  State<ChatScreen> createState() => _ChatScreenState();
+}
+
+class _ChatScreenState extends State<ChatScreen> {
+  final _msgCtrl = TextEditingController();
+  final _picker = img.ImagePicker();
+  final AudioRecorder _voiceRecorder = AudioRecorder();
+  final AudioPlayer _voicePlayer = AudioPlayer();
+  late final StreamSubscription<void> _voiceCompleteSubscription;
+  bool _uploading = false;
+  bool _chatReady = false;
+  bool _sendingText = false;
+  String? _chatSetupError;
+  bool _isRecordingVoice = false;
+  bool _voicePaused = false;
+  String? _playingVoiceId;
+  Map<String, dynamic>? _replyTo;
+  String? _replyToId;
+  late final Future<String> _otherUidFuture;
+  Timer? _presenceRefreshTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _otherUidFuture = _resolveOtherUid();
+    _presenceRefreshTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted) setState(() {});
+    });
+    _voiceCompleteSubscription = _voicePlayer.onPlayerComplete.listen((_) {
+      if (mounted) setState(() { _playingVoiceId = null; _voicePaused = false; });
+    });
+    // Create/upgrade the parent chat before subscribing to its messages.
+    // Firestore rules require participant UIDs on the parent document.
+    unawaited(_ensureChatReady());
+  }
+
+  Future<void> _ensureChatReady() async {
+    try {
+      final me = FirebaseAuth.instance.currentUser;
+      if (me == null) throw StateError('Please sign in again.');
+      final otherUid = await _otherUidFuture;
+      // Keep participant order identical on both devices for this chat ID.
+      final ordered = <MapEntry<String, String>>[
+        MapEntry(widget.myName.trim().toLowerCase(), me.uid),
+        MapEntry(widget.otherName.trim().toLowerCase(), otherUid),
+      ]..sort((a, b) => a.key.compareTo(b.key));
+      await FirebaseFirestore.instance.collection('chats').doc(chatId).set({
+        'participants': ordered.map((entry) => entry.key).toList(),
+        'participantUids': ordered.map((entry) => entry.value).toList(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      if (mounted) {
+        setState(() {
+          _chatReady = true;
+          _chatSetupError = null;
+        });
+      }
+    } catch (e) {
+      debugPrint('Chat setup failed for $chatId: $e');
+      if (mounted) {
+        setState(() {
+          _chatReady = false;
+          _chatSetupError = e.toString().replaceFirst('Bad state: ', '');
+        });
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _presenceRefreshTimer?.cancel();
+    _msgCtrl.dispose();
+    _voiceCompleteSubscription.cancel();
+    unawaited(_voicePlayer.dispose());
+    unawaited(_voiceRecorder.dispose());
+    super.dispose();
+  }
+
+  Future<void> _notifyNewMessage(String targetChatId, String messageId) async {
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null) return;
+      final firebaseIdToken = await user.getIdToken();
+      if (firebaseIdToken == null || firebaseIdToken.isEmpty) return;
+
+      final response = await http.post(
+        Uri.parse('https://sqbbyxeocapubkjhtojj.supabase.co/functions/v1/swift-service'),
+        headers: {
+          'Authorization': 'Bearer $firebaseIdToken',
+          'apikey': 'sb_publishable_FzcCZURrUIy0CifPCJgp1w_I45k2CMP',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({
+          'chatId': targetChatId,
+          'messageId': messageId,
+        }),
+      );
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        debugPrint('Push notification request failed (${response.statusCode}): ${response.body}');
+      }
+    } catch (e) {
+      // The message is already saved; a notification failure must not undo sending.
+      debugPrint('Push notification request error: $e');
+    }
+  }
+
+  Future<void> _startVoiceRecording() async {
+    if (_uploading || _isRecordingVoice) return;
+    try {
+      if (!await _voiceRecorder.hasPermission()) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Microphone permission is required to record a voice message.')),
+        );
+        return;
+      }
+      final path = p.join(Directory.systemTemp.path,
+          'hamza_voice_${DateTime.now().microsecondsSinceEpoch}.m4a');
+      await _voiceRecorder.start(
+        const RecordConfig(encoder: AudioEncoder.aacLc, bitRate: 64000, sampleRate: 44100),
+        path: path,
+      );
+      if (mounted) setState(() => _isRecordingVoice = true);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not start recording: $e')),
+      );
+    }
+  }
+
+  Future<void> _stopAndSendVoice() async {
+    if (!_isRecordingVoice) return;
+    String? path;
+    try {
+      path = await _voiceRecorder.stop();
+      if (mounted) setState(() { _isRecordingVoice = false; _uploading = true; });
+      if (path == null || !await File(path).exists() || await File(path).length() == 0) {
+        throw StateError('No voice recording was created.');
+      }
+      final url = await uploadToCloudinary(File(path), 'video');
+      if (url == null) throw StateError('Voice upload failed. Please try again.');
+      final me = FirebaseAuth.instance.currentUser;
+      if (me == null) throw StateError('Please sign in again.');
+      final otherUid = await _resolveOtherUid();
+      final chatRef = FirebaseFirestore.instance.collection('chats').doc(chatId);
+      await chatRef.set({
+        'lastMessage': 'Voice message',
+        'lastSender': widget.myName,
+        'lastSenderUid': me.uid,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      final messageRef = await chatRef.collection('messages').add({
+        'from': widget.myName,
+        'to': widget.otherName,
+        'senderUid': me.uid,
+        'recipientUid': otherUid,
+        'type': 'voice',
+        'text': '',
+        'url': url,
+        'fileName': p.basename(path),
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      await _notifyNewMessage(chatId, messageRef.id);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not send voice message: $e')),
+      );
+    } finally {
+      if (path != null) {
+        try { await File(path).delete(); } catch (_) {}
+      }
+      if (mounted) setState(() { _isRecordingVoice = false; _uploading = false; });
+    }
+  }
+
+  Future<void> _toggleVoicePlayback(String messageId, String url) async {
+    if (url.isEmpty) return;
+    try {
+      if (_playingVoiceId == messageId) {
+        if (_voicePaused) {
+          await _voicePlayer.resume();
+          setState(() => _voicePaused = false);
+        } else {
+          await _voicePlayer.pause();
+          setState(() => _voicePaused = true);
+        }
+        return;
+      }
+      await _voicePlayer.stop();
+      setState(() { _playingVoiceId = messageId; _voicePaused = false; });
+      await _voicePlayer.play(UrlSource(url));
+    } catch (e) {
+      if (mounted) {
+        setState(() { _playingVoiceId = null; _voicePaused = false; });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not play voice message: $e')),
+        );
+      }
+    }
+  }
+
+  String get chatId {
+    final names = [widget.myName.trim().toLowerCase(), widget.otherName.trim().toLowerCase()]..sort();
+    return '${names[0]}_${names[1]}';
+  }
+
+  Future<String> _resolveOtherUid() async {
+    final me = FirebaseAuth.instance.currentUser;
+    if (me == null) throw StateError('Please sign in again.');
+    final directUid = widget.otherUid?.trim() ?? '';
+    if (directUid.isNotEmpty) {
+      if (directUid == me.uid) throw StateError('You cannot chat with your own account.');
+      return directUid;
+    }
+    // For phonebook contacts, resolve through this user's saved contacts.
+    final saved = await FirebaseFirestore.instance
+        .collection('savedContacts').doc(me.uid).collection('contacts')
+        .where('username', isEqualTo: widget.otherName.trim().toLowerCase())
+        .limit(1).get();
+    if (saved.docs.isEmpty) {
+      throw StateError('This person is not in your saved contacts. Add them by email first.');
+    }
+    final otherUid = (saved.docs.first.data()['uid'] ?? '').toString();
+    if (otherUid.isEmpty || otherUid == me.uid) {
+      throw StateError('This saved contact has no valid account identity.');
+    }
+    return otherUid;
+  }
+
+  Future<void> _startChatCall(bool isVideo) async {
+    final callId = '${widget.myName}_to_${widget.otherName}_${DateTime.now().millisecondsSinceEpoch}';
+    try {
+      final me = FirebaseAuth.instance.currentUser;
+      if (me == null) throw StateError('Please sign in again.');
+      final otherUid = await _otherUidFuture;
+      if (otherUid == me.uid) throw StateError('You cannot call your own account.');
+      await FirebaseFirestore.instance.collection('calls').doc(callId).set({
+        'caller': widget.myName,
+        'callee': widget.otherName,
+        'callerUid': me.uid,
+        'calleeUid': otherUid,
+        'participantUids': [me.uid, otherUid],
+        'participants': [widget.myName, widget.otherName],
+        'isVideo': isVideo,
+        'status': 'calling',
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      unawaited(playOutgoingRingback());
+      if (!mounted) { await stopRingtone(); return; }
+      await Navigator.push(context, MaterialPageRoute(builder: (_) => CallScreen(
+        callId: callId,
+        myName: widget.myName,
+        otherName: widget.otherName,
+        isCaller: true,
+        isVideo: isVideo,
+      )));
+    } catch (e) {
+      await stopRingtone();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not start call: $e')),
+      );
+    }
+  }
+
+  Future<void> _sendText() async {
+    final t = _msgCtrl.text.trim();
+    if (t.isEmpty || _sendingText || !_chatReady) return;
+    setState(() => _sendingText = true);
+    try {
+      final me = FirebaseAuth.instance.currentUser;
+      if (me == null) throw StateError('Please sign in again.');
+      final otherUid = await _otherUidFuture;
+      final chatRef=FirebaseFirestore.instance.collection('chats').doc(chatId);
+      await chatRef.set({'lastMessage':t,'lastSender':widget.myName,'lastSenderUid':me.uid,'updatedAt':FieldValue.serverTimestamp()},SetOptions(merge:true));
+      final messageRef = await chatRef.collection('messages').add({'from':widget.myName,'to':widget.otherName,'senderUid':me.uid,'recipientUid':otherUid,'type':'text','text':t,'url':'','createdAt':FieldValue.serverTimestamp(),if (_replyTo != null) 'replyTo': _replyTo,'replyToId': _replyToId});
+      await _notifyNewMessage(chatId, messageRef.id);
+      if(mounted) setState(() { _msgCtrl.clear(); _replyTo = null; _replyToId = null; });
+    } catch (e) {
+      debugPrint('Message send failed for $chatId: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Message not sent: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _sendingText = false);
+    }
+  }
+
+  void _setReply(QueryDocumentSnapshot message) {
+    final data = message.data() as Map<String, dynamic>;
+    setState(() {
+      _replyToId = message.id;
+      _replyTo = {
+        'from': data['from'] ?? 'User',
+        'text': data['type'] == 'text' ? (data['text'] ?? '') : '[${data['type'] ?? 'message'}]',
+      };
+    });
+  }
+
+  Future<void> _translateMessage(QueryDocumentSnapshot message) async {
+    final data = message.data() as Map<String, dynamic>;
+    final original = (data['text'] ?? '').toString().trim();
+    if (original.isEmpty) return;
+    try {
+      final settings = await FirebaseFirestore.instance.collection('users').doc(widget.myName).get();
+      final language = (settings.data()?['preferredLanguage'] ?? 'English').toString();
+      final callable = FirebaseFunctions.instance.httpsCallable('translateMessage');
+      final result = await callable.call({'text': original, 'targetLanguage': language});
+      final response = result.data;
+      final translated = response is Map ? (response['translation'] ?? '').toString() : '';
+      if (translated.trim().isEmpty) throw StateError('No translation was returned.');
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          backgroundColor: const Color(0xFF171717),
+          title: Text('Translation • $language', style: const TextStyle(color: Color(0xFFD4AF37))),
+          content: SingleChildScrollView(child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('Original', style: TextStyle(color: Colors.white54, fontSize: 12)),
+              const SizedBox(height: 4),
+              SelectableText(original),
+              const Divider(height: 24),
+              const Text('Translated message', style: TextStyle(color: Color(0xFFD4AF37), fontSize: 12)),
+              const SizedBox(height: 4),
+              SelectableText(translated, style: const TextStyle(fontSize: 16)),
+            ],
+          )),
+          actions: [TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('CLOSE'))],
+        ),
+      );
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Translation is not ready: $e')),
+      );
+    }
+  }
+
+  Future<void> _forwardMessage(QueryDocumentSnapshot message) async {
+    final controller = TextEditingController();
+    final target = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: const Color(0xFF171717),
+        title: const Text('Forward message'),
+        content: TextField(controller: controller, decoration: const InputDecoration(labelText: 'Recipient username')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('CANCEL')),
+          ElevatedButton(onPressed: () => Navigator.pop(dialogContext, controller.text.trim()), child: const Text('FORWARD')),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (target == null || target.isEmpty || !mounted) return;
+    try {
+      final me = FirebaseAuth.instance.currentUser;
+      if (me == null) throw StateError('Please sign in again.');
+      final result = await FirebaseFirestore.instance.collection('publicProfiles')
+          .where('username', isEqualTo: target).limit(1).get();
+      if (result.docs.isEmpty) throw StateError('No Hamza Jani user found with that username.');
+      final recipient = result.docs.first;
+      if (recipient.id == me.uid) throw StateError('Choose another user.');
+      final names = [widget.myName.trim().toLowerCase(), target.toLowerCase()]..sort();
+      final destinationId = '${names[0]}_${names[1]}';
+      final destination = FirebaseFirestore.instance.collection('chats').doc(destinationId);
+      final data = message.data() as Map<String, dynamic>;
+      final type = (data['type'] ?? 'text').toString();
+      final orderedForwardParticipants = <MapEntry<String, String>>[
+        MapEntry(widget.myName.trim().toLowerCase(), me.uid),
+        MapEntry(target.trim().toLowerCase(), recipient.id),
+      ]..sort((a, b) => a.key.compareTo(b.key));
+      await destination.set({
+        'participants': orderedForwardParticipants.map((entry) => entry.key).toList(),
+        'participantUids': orderedForwardParticipants.map((entry) => entry.value).toList(),
+        'lastMessage': type == 'text' ? (data['text'] ?? '') : 'Forwarded ${type}',
+        'lastSender': widget.myName,
+        'lastSenderUid': me.uid,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      final forwardedRef = await destination.collection('messages').add({
+        'from': widget.myName,
+        'to': target,
+        'senderUid': me.uid,
+        'recipientUid': recipient.id,
+        'type': type,
+        'text': data['text'] ?? '',
+        'url': data['url'] ?? '',
+        'fileName': data['fileName'] ?? '',
+        'forwarded': true,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      await _notifyNewMessage(destinationId, forwardedRef.id);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Message forwarded.')));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Forward failed: $e')));
+    }
+  }
+
+  String _formatMessageTime(dynamic value) {
+    if (value is Timestamp) {
+      final local = value.toDate().toLocal();
+      final hour = local.hour % 12 == 0 ? 12 : local.hour % 12;
+      final minute = local.minute.toString().padLeft(2, '0');
+      final period = local.hour < 12 ? 'AM' : 'PM';
+      return '$hour:$minute $period';
+    }
+    if (value is DateTime) {
+      final local = value.toLocal();
+      final hour = local.hour % 12 == 0 ? 12 : local.hour % 12;
+      final minute = local.minute.toString().padLeft(2, '0');
+      return '$hour:$minute ${local.hour < 12 ? 'AM' : 'PM'}';
+    }
+    return 'Sending…';
+  }
+
+  Future<void> _markMessageRead(QueryDocumentSnapshot message) async {
+    final data = message.data() as Map<String, dynamic>;
+    final me = FirebaseAuth.instance.currentUser;
+    if (me == null || data['recipientUid'] != me.uid || data['readAt'] != null) return;
+    try {
+      await message.reference.update({'readAt': FieldValue.serverTimestamp()});
+    } catch (e) {
+      debugPrint('Read receipt update failed: $e');
+    }
+  }
+
+  Future<void> _editMessage(QueryDocumentSnapshot message) async {
+    final data = message.data() as Map<String, dynamic>;
+    if (data['senderUid'] != FirebaseAuth.instance.currentUser?.uid ||
+        data['type'] != 'text') return;
+    final controller = TextEditingController(text: (data['text'] ?? '').toString());
+    final edited = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: const Color(0xFF171717),
+        title: const Text('Edit message', style: TextStyle(color: Color(0xFFD4AF37))),
+        content: TextField(controller: controller, autofocus: true, maxLines: 4),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('CANCEL')),
+          ElevatedButton(onPressed: () => Navigator.pop(dialogContext, controller.text.trim()), child: const Text('SAVE')),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (edited == null || edited.isEmpty || edited == data['text']) return;
+    try {
+      await message.reference.update({
+        'text': edited,
+        'editedAt': FieldValue.serverTimestamp(),
+      });
+      await FirebaseFirestore.instance.collection('chats').doc(chatId).set({
+        'lastMessage': edited,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not edit message: $e')),
+      );
+    }
+  }
+
+  Future<void> _deleteMessage(QueryDocumentSnapshot message) async {
+    final data = message.data() as Map<String, dynamic>;
+    if (data['senderUid'] != FirebaseAuth.instance.currentUser?.uid) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: const Color(0xFF171717),
+        title: const Text('Delete message?'),
+        content: const Text('This removes the message for everyone in this chat.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('CANCEL')),
+          ElevatedButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('DELETE')),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await message.reference.delete();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not delete message: $e')),
+      );
+    }
+  }
+
+  Future<void> _pickAndSend(String kind) async {
+    if (kind != 'image' && kind != 'video') return;
+    final img.XFile? file = kind == 'image'
+        ? await _picker.pickImage(source: img.ImageSource.gallery, imageQuality: 70)
+        : await _picker.pickVideo(source: img.ImageSource.gallery);
+    if (file == null || !mounted) return;
+
+    setState(() => _uploading = true);
+    try {
+      final url = await uploadToCloudinary(File(file.path), kind);
+      if (url == null) throw StateError('Upload failed - please try again.');
+
+      final me = FirebaseAuth.instance.currentUser;
+      if (me == null) throw StateError('Please sign in again.');
+      final otherUid = await _resolveOtherUid();
+      final chatRef = FirebaseFirestore.instance.collection('chats').doc(chatId);
+      final label = kind == 'image' ? 'Photo' : 'Video';
+      await chatRef.set({
+        'lastMessage': label,
+        'lastSender': widget.myName,
+        'lastSenderUid': me.uid,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      final messageRef = await chatRef.collection('messages').add({
+        'from': widget.myName,
+        'to': widget.otherName,
+        'senderUid': me.uid,
+        'recipientUid': otherUid,
+        'type': kind,
+        'text': '',
+        'url': url,
+        'fileName': p.basename(file.path),
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      await _notifyNewMessage(chatId, messageRef.id);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not send $kind: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _uploading = false);
+    }
+  }
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFF101010),
+      appBar: AppBar(
+        title: FutureBuilder<String>(
+          future: _otherUidFuture,
+          builder: (context, uidSnapshot) {
+            if (!uidSnapshot.hasData) return Text(widget.otherName);
+            return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+              stream: FirebaseFirestore.instance.collection('publicProfiles')
+                  .doc(uidSnapshot.data!).snapshots(),
+              builder: (context, profileSnapshot) {
+                final profile = profileSnapshot.data?.data();
+                final lastSeen = profile?['lastSeen'];
+                final online = profile != null && profile['online'] == true &&
+                    lastSeen is Timestamp &&
+                    DateTime.now().difference(lastSeen.toDate()) <= const Duration(minutes: 2);
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      ((profile?['displayName'] ?? '').toString().trim().isNotEmpty &&
+                              (profile?['displayName'] ?? '').toString().trim() != uidSnapshot.data)
+                          ? (profile?['displayName'] ?? widget.otherName).toString()
+                          : widget.otherName,
+                      style: const TextStyle(fontSize: 18),
+                    ),
+                    Text(online ? 'Online' : 'Offline',
+                      style: TextStyle(fontSize: 11, color: online ? const Color(0xFFD4AF37) : Colors.white54)),
+                  ],
+                );
+              },
+            );
+          },
+        ),
+        backgroundColor: const Color(0xFF101010),
+        foregroundColor: const Color(0xFFD4AF37),
+        actions: [
+          IconButton(tooltip: 'Voice call', icon: const Icon(Icons.call), onPressed: () => _startChatCall(false)),
+          IconButton(tooltip: 'Video call', icon: const Icon(Icons.videocam), onPressed: () => _startChatCall(true)),
+        ],
+      ),
+      body: ColoredBox(
+        color: const Color(0xFF101010),
+        child: Column(
+        children: [
+          if (_uploading) const LinearProgressIndicator(color: Color(0xFFD4AF37)),
+          Expanded(
+            child: !_chatReady
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (_chatSetupError == null)
+                            const CircularProgressIndicator(color: Color(0xFFD4AF37))
+                          else
+                            const Icon(Icons.cloud_off, color: Colors.orangeAccent, size: 36),
+                          const SizedBox(height: 12),
+                          Text(
+                            _chatSetupError == null
+                                ? 'Preparing your secure chat…'
+                                : 'Could not prepare this chat: $_chatSetupError',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(color: Colors.white70),
+                          ),
+                          if (_chatSetupError != null)
+                            TextButton(
+                              onPressed: () {
+                                setState(() {
+                                  _chatReady = false;
+                                  _chatSetupError = null;
+                                });
+                                unawaited(_ensureChatReady());
+                              },
+                              child: const Text('TRY AGAIN'),
+                            ),
+                        ],
+                      ),
+                    ),
+                  )
+                : StreamBuilder<QuerySnapshot>(
+              stream: FirebaseFirestore.instance.collection('chats').doc(chatId).collection('messages').snapshots(),
+              builder: (c, s) {
+                if (s.hasError) return Center(child: Padding(padding: const EdgeInsets.all(20), child: Text('Cannot load messages from Firebase: ${s.error}', textAlign: TextAlign.center)));
+                if (s.connectionState == ConnectionState.waiting && !s.hasData) {
+                  return const Center(child: CircularProgressIndicator(color: Color(0xFFD4AF37)));
+                }
+                if (!s.hasData) {
+                  return const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(24),
+                      child: Text('Messages are not available yet. Check your connection and try again.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: Colors.white70)),
+                    ),
+                  );
+                }
+                final msgs = List<QueryDocumentSnapshot>.from(s.data!.docs)
+                  ..sort((a, b) {
+                    final aData = a.data() as Map<String, dynamic>;
+                    final bData = b.data() as Map<String, dynamic>;
+                    final aValue = aData['createdAt'];
+                    final bValue = bData['createdAt'];
+                    final aTime = aValue is Timestamp ? aValue : null;
+                    final bTime = bValue is Timestamp ? bValue : null;
+                    if (aTime == null && bTime == null) return 0;
+                    if (aTime == null) return -1;
+                    if (bTime == null) return 1;
+                    return aTime.compareTo(bTime);
+                  });
+                if (msgs.isEmpty) {
+                  return const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(28),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.chat_bubble_outline, color: Color(0xFFD4AF37), size: 42),
+                          SizedBox(height: 12),
+                          Text('No messages yet', style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w600)),
+                          SizedBox(height: 6),
+                          Text('Send a message to start this conversation.', textAlign: TextAlign.center, style: TextStyle(color: Colors.white70)),
+                        ],
+                      ),
+                    ),
+                  );
+                }
+                for (final message in msgs) { unawaited(_markMessageRead(message)); }
+                return ColoredBox(
+                  color: const Color(0xFF101010),
+                  child: ListView.builder(
+                  itemCount: msgs.length,
+                  itemBuilder: (c, i) {
+                    final message = msgs[i];
+                    try {
+                      final raw = message.data();
+                      if (raw is! Map) {
+                        return const ListTile(
+                          title: Text('Unsupported message format', style: TextStyle(color: Colors.white70)),
+                        );
+                      }
+                      final data = Map<String, dynamic>.from(raw);
+                      final currentUid = FirebaseAuth.instance.currentUser?.uid ?? '';
+                      final senderUid = (data['senderUid'] ?? '').toString();
+                      final mine = senderUid.isNotEmpty
+                          ? senderUid == currentUid
+                          : (data['from'] ?? '').toString().trim().toLowerCase() == widget.myName.trim().toLowerCase();
+                      final type = (data['type'] ?? 'text').toString().toLowerCase();
+                      final replyRaw = data['replyTo'];
+                      final reply = replyRaw is Map ? Map<String, dynamic>.from(replyRaw) : null;
+                      final textValue = (data['text'] ?? '').toString();
+                      final url = (data['url'] ?? '').toString();
+                      final fileName = (data['fileName'] ?? '').toString();
+                      final children = <Widget>[];
+                      if (reply != null) {
+                        children.add(Container(
+                          margin: const EdgeInsets.only(bottom: 5),
+                          padding: const EdgeInsets.all(6),
+                          decoration: const BoxDecoration(
+                            color: Colors.black26,
+                            border: Border(left: BorderSide(color: Color(0xFFD4AF37), width: 3)),
+                          ),
+                          child: Text(
+                            'Reply to ${(reply['from'] ?? 'message').toString()}: ${(reply['text'] ?? '').toString()}',
+                            style: const TextStyle(fontSize: 11, color: Colors.white70),
+                          ),
+                        ));
+                      }
+                      if (type == 'text') {
+                        children.add(Text(textValue, style: const TextStyle(color: Colors.white, fontSize: 15)));
+                      } else if (type == 'image') {
+                        children.add(ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: url.isEmpty
+                              ? const Text('Image unavailable', style: TextStyle(color: Colors.white70))
+                              : Image.network(url, width: 200, errorBuilder: (_, __, ___) =>
+                                  const Text('Image could not be loaded', style: TextStyle(color: Colors.white70))),
+                        ));
+                      } else if (type == 'video') {
+                        children.add(Text('🎥 Video: $fileName\n$url', style: const TextStyle(fontSize: 12, color: Colors.white)));
+                      } else if (type == 'voice') {
+                        children.add(Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              icon: Icon(
+                                _playingVoiceId == message.id && !_voicePaused
+                                    ? Icons.pause_circle_filled
+                                    : Icons.play_circle_fill,
+                                color: const Color(0xFFD4AF37),
+                                size: 32,
+                              ),
+                              onPressed: url.isEmpty ? null : () => _toggleVoicePlayback(message.id, url),
+                            ),
+                            const Text('Voice message', style: TextStyle(color: Colors.white)),
+                          ],
+                        ));
+                      } else {
+                        children.add(Text('Unsupported message type: $type',
+                            style: const TextStyle(color: Colors.white70)));
+                      }
+                      children.add(const SizedBox(height: 4));
+                      children.add(Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(mine ? 'You' : widget.otherName,
+                              style: const TextStyle(fontSize: 10, color: Colors.grey)),
+                          const SizedBox(width: 7),
+                          Text(_formatMessageTime(data['createdAt']),
+                              style: const TextStyle(fontSize: 10, color: Colors.white54)),
+                          if (mine && data['readAt'] != null)
+                            const Padding(
+                              padding: EdgeInsets.only(left: 5),
+                              child: Icon(Icons.done_all, size: 13, color: Color(0xFF4FC3F7)),
+                            ),
+                          if (data['forwarded'] == true)
+                            const Padding(
+                              padding: EdgeInsets.only(left: 5),
+                              child: Text('Forwarded', style: TextStyle(fontSize: 9, color: Colors.white54)),
+                            ),
+                          if (data['editedAt'] != null)
+                            const Padding(
+                              padding: EdgeInsets.only(left: 6),
+                              child: Text('edited', style: TextStyle(fontSize: 9, color: Colors.white54)),
+                            ),
+                          PopupMenuButton<String>(
+                            padding: EdgeInsets.zero,
+                            iconSize: 18,
+                            onSelected: (action) {
+                              if (action == 'reply') _setReply(message);
+                              if (action == 'forward') _forwardMessage(message);
+                              if (action == 'translate') _translateMessage(message);
+                              if (action == 'edit') _editMessage(message);
+                              if (action == 'delete') _deleteMessage(message);
+                            },
+                            itemBuilder: (_) => [
+                              const PopupMenuItem(value: 'reply', child: Text('Reply')),
+                              const PopupMenuItem(value: 'forward', child: Text('Forward')),
+                              if (type == 'text') const PopupMenuItem(value: 'translate', child: Text('Translate')),
+                              if (mine && type == 'text') const PopupMenuItem(value: 'edit', child: Text('Edit')),
+                              if (mine) const PopupMenuItem(value: 'delete', child: Text('Delete')),
+                            ],
+                          ),
+                        ],
+                      ));
+                      return Align(
+                        alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+                        child: Container(
+                          margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: mine ? const Color(0xFF332A16) : const Color(0xFF242424),
+                            border: Border.all(color: mine ? const Color(0xFFD4AF37) : Colors.white12),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: children,
+                          ),
+                        ),
+                      );
+                    } catch (e, stack) {
+                      debugPrint('Chat message render failed for ${message.id}: $e');
+                      debugPrintStack(stackTrace: stack);
+                      return Container(
+                        margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF242424),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: Colors.orangeAccent.withValues(alpha: 0.5)),
+                        ),
+                        child: Text(
+                          'Message display error: ${e.toString()}',
+                          style: const TextStyle(color: Colors.orangeAccent),
+                        ),
+                      );
+                    }
+                  },
+                  ),
+                );
+              },
+            ),
+          ),
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(8),
+              child: Row(
+                children: [
+                  IconButton(tooltip: 'Send photo', icon: const Icon(Icons.photo, color: Color(0xFFD4AF37)), onPressed: _uploading ? null : () => _pickAndSend('image')),
+                  IconButton(tooltip: 'Send video', icon: const Icon(Icons.videocam, color: Color(0xFFD4AF37)), onPressed: _uploading ? null : () => _pickAndSend('video')),
+                  IconButton(
+                    tooltip: _isRecordingVoice ? 'Stop and send voice message' : 'Record voice message',
+                    icon: Icon(_isRecordingVoice ? Icons.stop_circle : Icons.mic,
+                        color: _isRecordingVoice ? Colors.redAccent : const Color(0xFFD4AF37)),
+                    onPressed: _uploading ? null : (_isRecordingVoice ? _stopAndSendVoice : _startVoiceRecording),
+                  ),
+                                    Expanded(child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    if (_replyTo != null) Container(width: double.infinity, padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5), decoration: const BoxDecoration(color: Color(0xFF332A16), border: Border(left: BorderSide(color: Color(0xFFD4AF37), width: 3))), child: Row(children: [Expanded(child: Text('Replying to ${_replyTo!['from']}: ${_replyTo!['text']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11))), IconButton(icon: const Icon(Icons.close, size: 16), onPressed: () => setState(() { _replyTo = null; _replyToId = null; }))])),
+                    TextField(controller: _msgCtrl, enabled: _chatReady && !_isRecordingVoice && !_sendingText, style: const TextStyle(color: Colors.white), decoration: InputDecoration(hintText: _isRecordingVoice ? 'Recording voice message...' : 'Message...', border: OutlineInputBorder(borderRadius: BorderRadius.circular(30)))),
+                  ])),
+                  const SizedBox(width: 6),
+                  CircleAvatar(backgroundColor: const Color(0xFFD4AF37), child: IconButton(icon: Icon(_sendingText ? Icons.hourglass_top : Icons.send, color: Colors.black), onPressed: (_chatReady && !_sendingText) ? _sendText : null)),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+      ),
+    );
+  }
+}
+
+// ===== HAMZA AI ASSISTANT =====
+class HamzaAIChatScreen extends StatefulWidget {
+  const HamzaAIChatScreen({super.key});
+  @override State<HamzaAIChatScreen> createState() => _HamzaAIChatScreenState();
+}
+class _HamzaAIChatScreenState extends State<HamzaAIChatScreen> {
+  final _controller = TextEditingController();
+  final _scrollController = ScrollController();
+  final List<Map<String, String>> _messages = [];
+  bool _sending = false;
+
+  @override
+  void dispose() { _controller.dispose(); _scrollController.dispose(); super.dispose(); }
+
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scrollController.hasClients) {
+        _scrollController.animateTo(_scrollController.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 220), curve: Curves.easeOut);
+      }
+    });
+  }
+
+  Future<void> _sendMessage() async {
+    final prompt = _controller.text.trim();
+    if (prompt.isEmpty || _sending) return;
+    final previous = _messages.length > 10
+        ? _messages.sublist(_messages.length - 10)
+        : List<Map<String, String>>.from(_messages);
+    final history = previous.map((item) => {
+      'role': item['role'] == 'assistant' ? 'model' : 'user',
+      'text': item['text'] ?? '',
+    }).toList();
+    _controller.clear();
+    setState(() { _messages.add({'role': 'user', 'text': prompt}); _sending = true; });
+    _scrollToBottom();
+    try {
+      final callable = FirebaseFunctions.instance.httpsCallable('askHamzaAI');
+      final result = await callable.call({'message': prompt, 'history': history});
+      final data = result.data;
+      final reply = data is Map ? (data['reply'] ?? '').toString() : '';
+      if (reply.trim().isEmpty) throw StateError('Hamza AI returned an empty answer.');
+      if (!mounted) return;
+      setState(() => _messages.add({'role': 'assistant', 'text': reply}));
+    } catch (e) {
+      if (mounted) setState(() => _messages.add({
+        'role': 'assistant',
+        'text': 'Hamza AI is not ready yet. The app administrator may need to configure its secure AI service. Details: $e',
+      }));
+    } finally {
+      if (mounted) { setState(() => _sending = false); _scrollToBottom(); }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFF000000),
+      appBar: AppBar(title: const Text('Hamza AI', style: TextStyle(color: Color(0xFFD4AF37))), backgroundColor: const Color(0xFF101010)),
+      body: Column(children: [
+        Expanded(
+          child: _messages.isEmpty
+            ? const Center(child: Padding(
+                padding: EdgeInsets.all(28),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(Icons.auto_awesome, color: Color(0xFFD4AF37), size: 54),
+                  SizedBox(height: 14),
+                  Text('Hello! I’m Hamza AI.', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+                  SizedBox(height: 8),
+                  Text('Ask a question to get started.', style: TextStyle(color: Colors.white60)),
+                ]),
+              ))
+            : ListView.builder(
+                controller: _scrollController, padding: const EdgeInsets.all(14),
+                itemCount: _messages.length + (_sending ? 1 : 0),
+                itemBuilder: (context, index) {
+                  if (_sending && index == _messages.length) {
+                    return const Align(alignment: Alignment.centerLeft, child: Padding(
+                      padding: EdgeInsets.all(12), child: Text('Hamza AI is thinking…', style: TextStyle(color: Color(0xFFD4AF37))),
+                    ));
+                  }
+                  final item = _messages[index];
+                  final mine = item['role'] == 'user';
+                  return Align(
+                    alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+                    child: Container(
+                      constraints: const BoxConstraints(maxWidth: 320),
+                      margin: const EdgeInsets.symmetric(vertical: 5),
+                      padding: const EdgeInsets.all(13),
+                      decoration: BoxDecoration(
+                        color: mine ? const Color(0xFF332A16) : const Color(0xFF202020),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: mine ? const Color(0xFF8A6D1D) : const Color(0xFF333333)),
+                      ),
+                      child: SelectableText(item['text'] ?? ''),
+                    ),
+                  );
+                },
+              ),
+        ),
+        SafeArea(child: Padding(
+          padding: const EdgeInsets.fromLTRB(10, 6, 10, 10),
+          child: Row(children: [
+            Expanded(child: TextField(
+              controller: _controller, minLines: 1, maxLines: 4,
+              textInputAction: TextInputAction.send, onSubmitted: (_) => _sendMessage(),
+              decoration: InputDecoration(
+                hintText: 'Ask Hamza AI…', filled: true, fillColor: const Color(0xFF171717),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(24)),
+              ),
+            )),
+            const SizedBox(width: 8),
+            CircleAvatar(backgroundColor: const Color(0xFFD4AF37), child: IconButton(
+              onPressed: _sending ? null : _sendMessage,
+              icon: const Icon(Icons.send, color: Colors.black),
+            )),
+          ]),
+        )),
+      ]),
+    );
+  }
+}
+
+// ===== PROFILE HUB (WHATSAPP-STYLE "YOU" TAB) =====
+class ProfileHubScreen extends StatelessWidget {
+  final String myName;
+  const ProfileHubScreen({super.key, required this.myName});
+
+  @override
+  Widget build(BuildContext context) {
+    final user = FirebaseAuth.instance.currentUser;
+    final uid = user?.uid;
+    final profileStream = uid == null ? null :
+        FirebaseFirestore.instance.collection('publicProfiles').doc(uid).snapshots();
+    const cardColor = Color(0xFF171717);
+    const gold = Color(0xFFD4AF37);
+
+    Widget row(IconData icon, String title, {String? trailing, VoidCallback? onTap, bool external = false}) {
+      return ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 2),
+        leading: Icon(icon, color: Colors.white, size: 27),
+        title: Text(title, style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w500)),
+        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+          if (trailing != null) Text(trailing, style: const TextStyle(color: Colors.white54, fontSize: 15)),
+          Icon(external ? Icons.north_east : Icons.chevron_right, color: Colors.white54, size: 23),
+        ]),
+        onTap: onTap,
+      );
+    }
+
+    void comingSoon(String feature) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('$feature is not available yet.')),
+      );
+    }
+
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(18, 10, 18, 24),
+          children: [
+            Row(children: [
+              const Spacer(),
+              OutlinedButton.icon(
+                onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => SettingsScreen(myName: myName))),
+                icon: const Icon(Icons.add_circle_outline, color: Color(0xFF25D366)),
+                label: const Text('Account', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                style: OutlinedButton.styleFrom(
+                  backgroundColor: cardColor, side: const BorderSide(color: Color(0xFF333333)),
+                  shape: const StadiumBorder(), padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                ),
+              ),
+              const SizedBox(width: 10),
+              IconButton(
+                tooltip: 'Settings',
+                onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => SettingsScreen(myName: myName))),
+                icon: const Icon(Icons.settings, color: Colors.white, size: 29),
+                style: IconButton.styleFrom(backgroundColor: cardColor, shape: const CircleBorder(), padding: const EdgeInsets.all(14)),
+              ),
+            ]),
+            const SizedBox(height: 18),
+            StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+              stream: profileStream,
+              builder: (context, snapshot) {
+                final data = snapshot.data?.data() ?? <String, dynamic>{};
+                final displayName = (data['displayName'] ?? user?.displayName ?? myName).toString();
+                final photo = (data['photoUrl'] ?? user?.photoURL)?.toString();
+                final about = (data['about'] ?? 'Hey there! I am using Hamza Jani.').toString();
+                return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Align(alignment: Alignment.centerLeft, child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+                    decoration: BoxDecoration(color: cardColor, borderRadius: BorderRadius.circular(28)),
+                    child: Text(about, style: const TextStyle(color: Colors.white60, fontSize: 14)),
+                  )),
+                  const SizedBox(height: 22),
+                  Row(children: [
+                    CircleAvatar(
+                      radius: 49, backgroundColor: const Color(0xFF292929),
+                      backgroundImage: photo == null || photo.isEmpty ? null : NetworkImage(photo),
+                      child: photo == null || photo.isEmpty ? const Icon(Icons.person, color: Colors.white70, size: 48) : null,
+                    ),
+                    const SizedBox(width: 20),
+                    Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(displayName, style: const TextStyle(color: Colors.white, fontSize: 27, fontWeight: FontWeight.bold)),
+                      const SizedBox(height: 5),
+                      Text('@$myName', style: const TextStyle(color: Colors.white70, fontSize: 16)),
+                      if (user?.email != null) Text(user!.email!, style: const TextStyle(color: Colors.white54, fontSize: 13)),
+                    ])),
+                  ]),
+                ]);
+              },
+            ),
+            const SizedBox(height: 26),
+            Row(children: [
+              Expanded(child: _profileAction(context, 'Edit', Icons.edit_outlined, () =>
+                Navigator.push(context, MaterialPageRoute(builder: (_) => ProfileScreen(myName: myName))))),
+              const SizedBox(width: 12),
+              Expanded(child: _profileAction(context, 'Share', Icons.share_outlined, () async {
+                final link = 'Hamza Jani profile: @$myName';
+                await Clipboard.setData(ClipboardData(text: link));
+                if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Profile link copied to clipboard.')),
+                );
+              })),
+            ]),
+            const SizedBox(height: 28),
+            _profileGroup([row(Icons.workspace_premium_outlined, 'Subscriptions', onTap: () => comingSoon('Subscriptions'), external: true)]),
+            const SizedBox(height: 18),
+            _profileGroup([
+              row(Icons.near_me_outlined, 'Live location', trailing: 'None', onTap: () => comingSoon('Live location')),
+              const Divider(height: 1, indent: 70, endIndent: 18, color: Color(0xFF333333)),
+              row(Icons.devices_outlined, 'Linked devices', trailing: 'None', onTap: () => comingSoon('Linked devices')),
+            ]),
+            const SizedBox(height: 18),
+            _profileGroup([
+              row(Icons.star_border, 'Starred', onTap: () => comingSoon('Starred messages')),
+              const Divider(height: 1, indent: 70, endIndent: 18, color: Color(0xFF333333)),
+              row(Icons.event_outlined, 'Events', onTap: () => comingSoon('Events')),
+            ]),
+            const SizedBox(height: 18),
+            _profileGroup([
+              row(Icons.contact_page_outlined, 'Lists', onTap: () => comingSoon('Lists')),
+              const Divider(height: 1, indent: 70, endIndent: 18, color: Color(0xFF333333)),
+              row(Icons.campaign_outlined, 'Broadcasts', onTap: () => comingSoon('Broadcasts')),
+            ]),
+            const SizedBox(height: 18),
+            _profileGroup([row(Icons.newspaper_outlined, 'What’s new on Hamza Jani', onTap: () => comingSoon('News'), external: true)]),
+            const SizedBox(height: 24),
+            const Center(child: Text('Settings are available at the top of this screen.', style: TextStyle(color: Colors.white54))),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _profileGroup(List<Widget> children) => Container(
+    decoration: BoxDecoration(color: const Color(0xFF171717), borderRadius: BorderRadius.circular(28)),
+    child: Column(mainAxisSize: MainAxisSize.min, children: children),
+  );
+
+  Widget _profileAction(BuildContext context, String label, IconData icon, VoidCallback onTap) =>
+    OutlinedButton.icon(
+      onPressed: onTap, icon: Icon(icon, color: Colors.white), label: Text(label, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+      style: OutlinedButton.styleFrom(
+        backgroundColor: const Color(0xFF171717), side: BorderSide.none,
+        shape: const StadiumBorder(), padding: const EdgeInsets.symmetric(vertical: 15),
+      ),
+    );
+}
+
+// ===== PROFILE =====
+class ProfileScreen extends StatefulWidget {
+  final String myName;
+  const ProfileScreen({super.key, required this.myName});
+  @override
+  State<ProfileScreen> createState() => _ProfileScreenState();
+}
+
+class _ProfileScreenState extends State<ProfileScreen> {
+  final _name = TextEditingController();
+  final _phoneController = TextEditingController();
+  final _otpController = TextEditingController();
+  final _picker = img.ImagePicker();
+  bool _loading = true;
+  bool _saving = false;
+  bool _discoverable = true;
+  bool _phoneBusy = false;
+  String? _verificationId;
+  String _phoneMessage = '';
+  String? _photo;
+  String? _phone;
+  String? _loadError;
+  String _profileUsername = '';
+
+  User? get _user => FirebaseAuth.instance.currentUser;
+  DocumentReference<Map<String, dynamic>> get _userRef =>
+      FirebaseFirestore.instance.collection('users').doc(
+        _profileUsername.isNotEmpty ? _profileUsername : widget.myName);
+  DocumentReference<Map<String, dynamic>>? get _publicRef {
+    final uid = _user?.uid;
+    if (uid == null) return null;
+    return FirebaseFirestore.instance.collection('publicProfiles').doc(uid);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final user = _user;
+      if (user == null) throw StateError('Please sign in again.');
+      // Resolve the stable username before reading users/{username}; Auth
+      // displayName is a display label and is not the account username.
+      _profileUsername = await resolveCurrentUsername();
+      final results = await Future.wait([
+        _userRef.get(),
+        FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid).get(),
+      ]);
+      final userData = results[0].data() ?? <String, dynamic>{};
+      final publicData = results[1].data() ?? <String, dynamic>{};
+      final data = <String, dynamic>{...publicData, ...userData};
+      _name.text = (data['displayName'] ?? data['username'] ?? user.displayName ?? widget.myName).toString();
+      _photo = (data['photoUrl'] ?? user.photoURL)?.toString();
+      _phone = (data['phoneNumber'] ?? user.phoneNumber)?.toString();
+      _phoneController.text = _phone ?? '';
+      _discoverable = data['discoverableByPhone'] != false;
+    } catch (e) {
+      _loadError = e.toString();
+      _name.text = _user?.displayName ?? widget.myName;
+    }
+    if (mounted) setState(() => _loading = false);
+  }
+
+  Future<void> _sendPhoneOtp() async {
+    if (_phoneBusy) return;
+    final number = _phoneController.text.trim().replaceAll(RegExp(r'[\s()-]'), '');
+    if (!RegExp(r'^\+[1-9][0-9]{7,14}$').hasMatch(number)) {
+      setState(() => _phoneMessage = 'Enter the full number with country code, for example +971501234567.');
+      return;
+    }
+    final user = _user;
+    if (user == null) {
+      setState(() => _phoneMessage = 'Please sign in again.');
+      return;
+    }
+    setState(() { _phoneBusy = true; _phoneMessage = 'Sending verification code…'; });
+    try {
+      await FirebaseAuth.instance.verifyPhoneNumber(
+        phoneNumber: number,
+        timeout: const Duration(seconds: 60),
+        verificationCompleted: (credential) async {
+          try {
+            final linked = await user.linkWithCredential(credential);
+            await _storeLinkedPhone(linked.user!, number);
+            if (mounted) setState(() { _phoneBusy = false; _phoneMessage = 'Phone number linked and verified.'; });
+          } catch (e) {
+            if (mounted) setState(() { _phoneBusy = false; _phoneMessage = 'Could not link phone: $e'; });
+          }
+        },
+        verificationFailed: (error) {
+          if (mounted) setState(() { _phoneBusy = false; _phoneMessage = 'Phone verification failed: ${error.message ?? error.code}'; });
+        },
+        codeSent: (id, _) {
+          if (mounted) setState(() { _verificationId = id; _phoneBusy = false; _phoneMessage = 'Code sent. Enter the 6-digit code.'; });
+        },
+        codeAutoRetrievalTimeout: (id) { _verificationId = id; if (mounted) setState(() => _phoneBusy = false); },
+      );
+    } catch (e) {
+      if (mounted) setState(() { _phoneBusy = false; _phoneMessage = 'Could not send code: $e'; });
+    }
+  }
+
+  Future<void> _verifyAndLinkPhone() async {
+    final id = _verificationId;
+    final code = _otpController.text.trim();
+    final number = _phoneController.text.trim().replaceAll(RegExp(r'[\s()-]'), '');
+    if (id == null || code.length != 6) {
+      setState(() => _phoneMessage = 'Enter the 6-digit verification code.');
+      return;
+    }
+    final user = _user;
+    if (user == null) return;
+    setState(() => _phoneBusy = true);
+    try {
+      final credential = PhoneAuthProvider.credential(verificationId: id, smsCode: code);
+      final linked = await user.linkWithCredential(credential);
+      await _storeLinkedPhone(linked.user!, number);
+      if (mounted) setState(() { _verificationId = null; _otpController.clear(); _phoneBusy = false; _phoneMessage = 'Phone number linked and verified.'; });
+    } on FirebaseAuthException catch (e) {
+      if (mounted) setState(() { _phoneBusy = false; _phoneMessage = e.code == 'credential-already-in-use' ? 'This phone number is already linked to another account.' : (e.message ?? 'Phone verification failed.'); });
+    } catch (e) {
+      if (mounted) setState(() { _phoneBusy = false; _phoneMessage = 'Could not link phone: $e'; });
+    }
+  }
+
+  Future<void> _storeLinkedPhone(User user, String number) async {
+    _phone = number;
+    await FirebaseFirestore.instance.collection('privateUsers').doc(user.uid)
+        .set({'phoneNumber': number}, SetOptions(merge: true));
+    final digits = number.replaceAll(RegExp(r'[^0-9]'), '');
+    if (_discoverable) {
+      await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid)
+          .set({'phoneNumber': number, 'phoneSearch': digits, 'discoverableByPhone': true}, SetOptions(merge: true));
+      await _userRef.set({'phoneNumber': number, 'phoneSearch': digits, 'discoverableByPhone': true}, SetOptions(merge: true));
+    } else {
+      await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid)
+          .set({'phoneNumber': FieldValue.delete(), 'phoneSearch': FieldValue.delete(), 'discoverableByPhone': false}, SetOptions(merge: true));
+      await _userRef.set({'phoneNumber': FieldValue.delete(), 'phoneSearch': FieldValue.delete(), 'discoverableByPhone': false}, SetOptions(merge: true));
+    }
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    final name = _name.text.trim();
+    final user = _user;
+    if (name.isEmpty || user == null) return;
+    setState(() => _saving = true);
+    try {
+      final phoneDigits = _phone?.replaceAll(RegExp(r'[^0-9]'), '');
+      final currentUsername = _profileUsername.isNotEmpty
+          ? _profileUsername : widget.myName.trim().toLowerCase();
+      final isPhoneUsername = currentUsername.startsWith('+') &&
+          RegExp(r'^\+[1-9][0-9]{7,14}$').hasMatch(currentUsername);
+      final publicUsername = isPhoneUsername && !_discoverable
+          ? 'user_${user.uid.substring(0, 8)}'
+          : currentUsername;
+      await _userRef.set({
+        'uid': user.uid,
+        'username': publicUsername,
+        'displayName': name,
+        'displayNameLower': name.toLowerCase(),
+        'photoUrl': _photo,
+        'discoverableByPhone': _discoverable,
+        if (_discoverable && _phone != null) 'phoneNumber': _phone,
+        if (_discoverable && phoneDigits != null && phoneDigits.isNotEmpty)
+          'phoneSearch': phoneDigits,
+        if (!_discoverable) 'phoneNumber': FieldValue.delete(),
+        if (!_discoverable) 'phoneSearch': FieldValue.delete(),
+      }, SetOptions(merge: true));
+      await FirebaseFirestore.instance.collection('privateUsers').doc(user.uid)
+          .set({if (_phone != null) 'phoneNumber': _phone}, SetOptions(merge: true));
+      await _publicRef!.set({
+        'uid': user.uid,
+        'username': publicUsername,
+        'displayName': name,
+        'displayNameLower': name.toLowerCase(),
+        'photoUrl': _photo,
+        'discoverableByPhone': _discoverable,
+        'online': true,
+        if (_discoverable && _phone != null) 'phoneNumber': _phone,
+        if (_discoverable && phoneDigits != null && phoneDigits.isNotEmpty)
+          'phoneSearch': phoneDigits,
+        if (!_discoverable) 'phoneNumber': FieldValue.delete(),
+        if (!_discoverable) 'phoneSearch': FieldValue.delete(),
+      }, SetOptions(merge: true));
+      // Keep both exact-key discovery directories in sync with profile edits.
+      // Otherwise changing a display name/photo or repairing an older profile
+      // can leave the username directory pointing at stale profile data.
+      final db = FirebaseFirestore.instance;
+      await db.collection('usernameDirectory').doc(publicUsername.toLowerCase()).set({
+        'uid': user.uid,
+        'username': publicUsername.toLowerCase(),
+        'displayName': name,
+        'photoUrl': _photo ?? '',
+        'online': true,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+
+      final verifiedEmail = user.email?.trim().toLowerCase();
+      if (verifiedEmail != null && verifiedEmail.isNotEmpty && user.emailVerified) {
+        await db.collection('emailDirectory').doc(verifiedEmail).set({
+          'uid': user.uid,
+          'email': verifiedEmail,
+          'username': publicUsername.toLowerCase(),
+          'displayName': name,
+          'photoUrl': _photo ?? '',
+          'online': true,
+          'updatedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      }
+      _profileUsername = publicUsername.toLowerCase();
+      await user.updateDisplayName(name);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Profile saved successfully')),
+      );
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not save profile: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _changePhoto() async {
+    try {
+      final file = await _picker.pickImage(
+        source: img.ImageSource.gallery,
+        imageQuality: 75,
+      );
+      if (file == null) return;
+      setState(() => _loading = true);
+      final url = await uploadToCloudinary(File(file.path), 'image');
+      if (url == null) throw StateError('Photo upload failed. Please try again.');
+      final user = _user;
+      if (user == null) throw StateError('Please sign in again.');
+      await _userRef.set({'photoUrl': url}, SetOptions(merge: true));
+      await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid)
+          .set({'photoUrl': url}, SetOptions(merge: true));
+      final verifiedEmail = user.email?.trim().toLowerCase();
+      if (verifiedEmail != null && verifiedEmail.isNotEmpty && user.emailVerified) {
+        await FirebaseFirestore.instance.collection('emailDirectory').doc(verifiedEmail)
+            .set({'photoUrl': url, 'updatedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true));
+      }
+      if (mounted) setState(() { _photo = url; _loading = false; });
+    } catch (e) {
+      if (mounted) {
+        setState(() => _loading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not update photo: $e')),
+        );
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _phoneController.dispose();
+    _otpController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFF000000),
+      appBar: AppBar(
+        title: const Text('My Profile'),
+        backgroundColor: const Color(0xFF101010),
+        foregroundColor: const Color(0xFFD4AF37),
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator(color: Color(0xFFD4AF37)))
+          : ListView(
+              padding: const EdgeInsets.all(22),
+              children: [
+                if (_loadError != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Text('Some profile details could not be loaded. You can still update your profile. ($_loadError)',
+                      style: const TextStyle(color: Colors.orangeAccent)),
+                  ),
+                Center(
+                  child: GestureDetector(
+                    onTap: _changePhoto,
+                    child: CircleAvatar(
+                      radius: 54,
+                      backgroundColor: const Color(0xFF332A16),
+                      backgroundImage: _photo == null || _photo!.isEmpty
+                          ? null : NetworkImage(_photo!),
+                      child: _photo == null || _photo!.isEmpty
+                          ? const Icon(Icons.add_a_photo, size: 38, color: Color(0xFFD4AF37))
+                          : null,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                const Center(child: Text('Tap photo to change it', style: TextStyle(color: Colors.white60))),
+                const SizedBox(height: 24),
+                TextField(
+                  controller: _name,
+                  style: const TextStyle(color: Colors.white),
+                  decoration: const InputDecoration(
+                    labelText: 'Display name',
+                    prefixIcon: Icon(Icons.person_outline),
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.alternate_email, color: Color(0xFFD4AF37)),
+                  title: const Text('Username'),
+                  subtitle: Text('@${widget.myName}'),
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.email_outlined, color: Color(0xFFD4AF37)),
+                  title: const Text('Email'),
+                  subtitle: Text(_user?.email ?? 'Not linked'),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _phoneController,
+                  keyboardType: TextInputType.phone,
+                  style: const TextStyle(color: Colors.white),
+                  decoration: const InputDecoration(
+                    labelText: 'Link phone number',
+                    hintText: '+971501234567',
+                    helperText: 'Include your country code. We will verify it by SMS.',
+                    prefixIcon: Icon(Icons.phone, color: Color(0xFFD4AF37)),
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                if (_verificationId != null) ...[
+                  TextField(
+                    controller: _otpController,
+                    keyboardType: TextInputType.number,
+                    maxLength: 6,
+                    decoration: const InputDecoration(
+                      labelText: 'SMS verification code',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ],
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton(
+                    onPressed: _phoneBusy ? null : (_verificationId == null ? _sendPhoneOtp : _verifyAndLinkPhone),
+                    child: Text(_phoneBusy ? 'PLEASE WAIT…' : (_verificationId == null ? 'SEND SMS CODE' : 'VERIFY & LINK PHONE')),
+                  ),
+                ),
+                if (_phoneMessage.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6, bottom: 8),
+                    child: Text(_phoneMessage, style: const TextStyle(color: Colors.orangeAccent)),
+                  ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Allow people to find me by phone'),
+                  value: _discoverable,
+                  onChanged: (value) => setState(() => _discoverable = value),
+                  activeThumbColor: const Color(0xFFD4AF37),
+                ),
+                const SizedBox(height: 12),
+                ElevatedButton(
+                  onPressed: _saving ? null : _save,
+                  child: Text(_saving ? 'SAVING…' : 'SAVE PROFILE'),
+                ),
+              ],
+            ),
+    );
+  }
+}
+
+// ===== STATUS: TEXT OR PHOTO, EXPIRES AFTER 24 HOURS =====
+class StatusScreen extends StatefulWidget{final String myName;const StatusScreen({super.key,required this.myName});@override State<StatusScreen> createState()=>_StatusScreenState();}
+class _StatusScreenState extends State<StatusScreen>{
+ final _picker=img.ImagePicker();bool _uploading=false;
+ Future<void> _save(String type,{String text='',String? url})async{final u=(await FirebaseFirestore.instance.collection('users').doc(widget.myName).get()).data()??{};final user=FirebaseAuth.instance.currentUser;if(user==null)throw StateError('Please sign in again.');final now=DateTime.now();await FirebaseFirestore.instance.collection('statuses').add({'owner':widget.myName,'ownerUid':user.uid,'displayName':u['displayName']??widget.myName,'photoUrl':u['photoUrl'],'type':type,'text':text,'mediaUrl':url,'createdAt':Timestamp.fromDate(now),'expiresAt':Timestamp.fromDate(now.add(const Duration(hours:24)))});}
+ Future<void> _textStatus()async{final c=TextEditingController();final v=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Share text status'),content:TextField(controller:c,maxLength:500,maxLines:4,decoration:const InputDecoration(hintText:'What is happening?')),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('CANCEL')),ElevatedButton(onPressed:()=>Navigator.pop(ctx,c.text.trim()),child:const Text('SHARE'))]));c.dispose();if(v!=null&&v.isNotEmpty){try{await _save('text',text:v);}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));}}}
+ Future<void> _photoStatus()async{final f=await _picker.pickImage(source:img.ImageSource.gallery,imageQuality:80);if(f==null)return;setState(()=>_uploading=true);try{final u=await uploadToCloudinary(File(f.path),'image');if(u==null)throw StateError('Upload failed');await _save('image',url:u);}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));}finally{if(mounted)setState(()=>_uploading=false);}}
+ @override Widget build(BuildContext context)=>Column(children:[
+  Padding(padding:const EdgeInsets.all(12),child:Row(children:[Expanded(child:OutlinedButton.icon(onPressed:_uploading?null:_textStatus,icon:const Icon(Icons.edit),label:const Text('Text status'))),const SizedBox(width:8),Expanded(child:ElevatedButton.icon(onPressed:_uploading?null:_photoStatus,icon:const Icon(Icons.photo),label:Text(_uploading?'Uploading':'Photo status')))])),
+  Expanded(child:StreamBuilder<QuerySnapshot>(stream:FirebaseFirestore.instance.collection('statuses').where('expiresAt',isGreaterThan:Timestamp.now()).snapshots(),builder:(context,s){
+   if(s.hasError)return Center(child:Text('Status error: ${s.error}'));if(!s.hasData)return const Center(child:CircularProgressIndicator());
+   final docs=s.data!.docs.toList()..sort((a,b){final x=(a.data() as Map<String,dynamic>)['createdAt'] as Timestamp?,y=(b.data() as Map<String,dynamic>)['createdAt'] as Timestamp?;if(x==null&&y==null)return 0;if(x==null)return 1;if(y==null)return -1;return y.compareTo(x);});
+   if(docs.isEmpty)return const Center(child:Text('No status yet. Share your first update.'));
+   return ListView.builder(itemCount:docs.length,itemBuilder:(context,i){final d=docs[i].data() as Map<String,dynamic>;final n=(d['displayName']??d['owner']??'User').toString();final p=d['photoUrl']?.toString();final t=d['createdAt'] as Timestamp?;final age=t==null?'':DateTime.now().difference(t.toDate()).inHours.toString()+'h ago';
+    return ListTile(leading:CircleAvatar(backgroundImage:p==null||p.isEmpty?null:NetworkImage(p),child:p==null||p.isEmpty?Text(n.isNotEmpty?n[0].toUpperCase():'?'):null),title:Text(d['owner']==widget.myName?'My status':n),subtitle:Text(d['type']=='image'?'Photo • $age':'${d['text']??''} • $age',maxLines:1,overflow:TextOverflow.ellipsis),onTap:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>StatusViewer(data:d))));
+   });
+  })),
+ ]);}
+class StatusViewer extends StatelessWidget {
+  final Map<String, dynamic> data;
+  const StatusViewer({super.key, required this.data});
+
+  Future<void> _messagePoster(BuildContext context) async {
+    final me = FirebaseAuth.instance.currentUser;
+    if (me == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please sign in to message this person.')),
+      );
+      return;
+    }
+    final ownerUid = (data['ownerUid'] ?? '').toString();
+    if (ownerUid.isNotEmpty && ownerUid == me.uid) return;
+
+    try {
+      var username = (data['owner'] ?? '').toString().trim();
+      if (ownerUid.isNotEmpty) {
+        final profile = await FirebaseFirestore.instance
+            .collection('publicProfiles').doc(ownerUid).get();
+        final verifiedUsername = profile.data()?['username']?.toString().trim();
+        if (verifiedUsername != null && verifiedUsername.isNotEmpty) {
+          username = verifiedUsername;
+        }
+      }
+      if (username.isEmpty) {
+        throw StateError('This status owner has no available chat username.');
+      }
+      final myName = await resolveCurrentUsername();
+      if (!context.mounted) return;
+      await Navigator.push(context, MaterialPageRoute(
+        builder: (_) => ChatScreen(myName: myName, otherName: username,
+          otherUid: ownerUid.isEmpty ? null : ownerUid),
+      ));
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not open chat: $e')),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final image = data['type'] == 'image';
+    final me = FirebaseAuth.instance.currentUser;
+    final ownerUid = (data['ownerUid'] ?? '').toString();
+    final isMine = (ownerUid.isNotEmpty && ownerUid == me?.uid) ||
+        (ownerUid.isEmpty && (data['owner'] ?? '') == me?.displayName);
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
+        title: Text((data['displayName'] ?? 'Status').toString()),
+      ),
+      body: Center(
+        child: image
+            ? InteractiveViewer(child: Image.network(
+                (data['mediaUrl'] ?? '').toString(), fit: BoxFit.contain))
+            : Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text((data['text'] ?? '').toString(),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.white, fontSize: 26)),
+              ),
+      ),
+      bottomNavigationBar: isMine
+          ? null
+          : SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                child: ElevatedButton.icon(
+                  onPressed: () => _messagePoster(context),
+                  icon: const Icon(Icons.chat_bubble_outline),
+                  label: const Text('Message'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFD4AF37),
+                    foregroundColor: Colors.black,
+                    minimumSize: const Size.fromHeight(48),
+                  ),
+                ),
+              ),
+            ),
+    );
+  }
+}
+// ===== CALL SCREEN =====
+class CallScreen extends StatefulWidget {
+  final String callId; final String myName; final String otherName; final bool isCaller; final bool isVideo;
+  const CallScreen({super.key, required this.callId, required this.myName, required this.otherName, required this.isCaller, required this.isVideo});
+  @override
+  State<CallScreen> createState() => _CallScreenState();
+}
+
+class _CallScreenState extends State<CallScreen> {
+  RTCPeerConnection? _pc;
+  final _local = RTCVideoRenderer();
+  final _remote = RTCVideoRenderer();
+  MediaStream? _localStream;
+  bool _muted = false; bool _speaker = false; bool _connected = false; bool _front = true;
+  bool _localVideoExpanded = false;
+  String _callStatus = 'Starting call...';
+  StreamSubscription? _callSub; StreamSubscription? _candSub;
+  Timer? _callTimeout;
+  bool _remoteDescriptionReady = false;
+  bool _handlingOffer = false;
+  bool _handlingAnswer = false;
+  bool _ending = false;
+  final List<RTCIceCandidate> _pendingCandidates = [];
+  final TextEditingController _inCallMsgController = TextEditingController();
+  bool _showInCallChat = false;
+  bool _inCallChatLoading = false;
+  bool _sendingInCallMessage = false;
+  String? _inCallChatId;
+  String? _inCallOtherUid;
+  String? _inCallChatError;
+
+  @override
+  void initState() {
+    super.initState();
+    // Keep the display awake while the user is actively on a call.
+    unawaited(WakelockPlus.enable().catchError((Object e) {
+      debugPrint('Could not keep call screen awake: $e');
+    }));
+    _callTimeout = Timer(const Duration(seconds: 45), () async {
+      if (!_connected && mounted) {
+        try {
+          await FirebaseFirestore.instance.collection('calls').doc(widget.callId)
+              .set({'status': 'missed', 'endedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true));
+        } catch (e) { debugPrint('Call timeout update failed: $e'); }
+        _endLocal();
+      }
+    });
+    _init();
+  }
+
+  Future<void> _init() async {
+    try {
+    if (mounted) setState(() => _callStatus = 'Preparing call...');
+    await _local.initialize(); await _remote.initialize();
+    // Start calls on the private earpiece; the in-call button can switch to loudspeaker.
+    await Helper.setSpeakerphoneOn(false);
+    _localStream = await navigator.mediaDevices.getUserMedia({'audio': true, 'video': widget.isVideo ? {'facingMode': 'user'} : false});
+    _local.srcObject = _localStream;
+    final iceServers = await _loadIceServers();
+    _pc = await createPeerConnection({
+      'iceServers': iceServers,
+      // Gather candidates early so direct peer-to-peer paths can be tested
+      // quickly while TURN remains optional.
+      'iceCandidatePoolSize': 10,
+    });
+    _pc!.onTrack = (e) {
+      debugPrint('WebRTC remote track received: ${e.track.kind}, streams=${e.streams.length}');
+      if (e.streams.isNotEmpty && mounted) {
+        setState(() => _remote.srcObject = e.streams[0]);
+      }
+    };
+    _pc!.onIceConnectionState = (state) {
+      debugPrint('WebRTC ICE connection state: $state');
+      if (!mounted) return;
+      final label = state.toString().split('.').last;
+      if (label.toLowerCase().contains('failed')) {
+        setState(() => _callStatus = 'Direct network path failed. This network may require a TURN relay.');
+      } else if (label.toLowerCase().contains('checking')) {
+        setState(() => _callStatus = 'Checking network path...');
+      } else if (label.toLowerCase().contains('connected') || label.toLowerCase().contains('completed')) {
+        setState(() => _callStatus = 'Network path established; waiting for media...');
+      }
+    };
+    _pc!.onIceCandidate = (c) async {
+      if (c.candidate == null) return;
+      try {
+        await FirebaseFirestore.instance.collection('calls').doc(widget.callId).collection('candidates').add({
+          'from': widget.myName,
+          'fromUid': FirebaseAuth.instance.currentUser?.uid,
+          'candidate': c.candidate, 'sdpMid': c.sdpMid, 'sdpMLineIndex': c.sdpMLineIndex,
+        });
+      } catch (e) { debugPrint('Saving ICE candidate failed: $e'); }
+    };
+    _pc!.onConnectionState = (state) {
+      if (!mounted) return;
+      debugPrint('WebRTC peer connection state: $state');
+      if (state == RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
+        _callTimeout?.cancel();
+        unawaited(stopRingtone());
+        setState(() { _connected = true; _callStatus = 'Connected'; });
+        unawaited(FirebaseFirestore.instance.collection('calls').doc(widget.callId)
+            .set({'status': 'connected', 'connectedAt': FieldValue.serverTimestamp()},
+                SetOptions(merge: true))
+            .catchError((Object e) => debugPrint('Updating connected call status failed: $e')));
+      } else if (state == RTCPeerConnectionState.RTCPeerConnectionStateConnecting) {
+        setState(() => _callStatus = 'Connecting audio and video...');
+      } else if (state == RTCPeerConnectionState.RTCPeerConnectionStateFailed) {
+        setState(() => _callStatus = 'Connection failed. This network may require a TURN relay.');
+      } else if (state == RTCPeerConnectionState.RTCPeerConnectionStateDisconnected) {
+        setState(() => _callStatus = 'Reconnecting...');
+      }
+    };
+    // Wait for every local audio/video track to be attached before creating SDP.
+    // Creating the offer too early can negotiate a call with no media tracks.
+    for (final track in _localStream!.getTracks()) {
+      await _pc!.addTrack(track, _localStream!);
+    }
+    if (widget.isCaller) {
+      var offer = await _pc!.createOffer();
+      await _pc!.setLocalDescription(offer);
+      await FirebaseFirestore.instance.collection('calls').doc(widget.callId).set({'offer': offer.toMap()}, SetOptions(merge: true));
+    }
+    _callSub = FirebaseFirestore.instance.collection('calls').doc(widget.callId).snapshots().listen((doc) async {
+      if (!doc.exists) return;
+      var d = doc.data()!;
+      if (widget.isCaller && ['accepted','connected','ended','missed','rejected'].contains(d['status'])) unawaited(stopRingtone());
+      if (d['status'] == 'ended' || d['status'] == 'missed' || d['status'] == 'rejected') { _endLocal(); return; }
+      if (!widget.isCaller && d['offer'] != null && !_handlingOffer && !_remoteDescriptionReady) {
+        _handlingOffer = true;
+        try {
+          await _pc!.setRemoteDescription(RTCSessionDescription(d['offer']['sdp'], d['offer']['type']));
+          _remoteDescriptionReady = true;
+          await _flushPendingCandidates();
+          final answer = await _pc!.createAnswer();
+          await _pc!.setLocalDescription(answer);
+          await FirebaseFirestore.instance.collection('calls').doc(widget.callId).set(
+            {'answer': answer.toMap(), 'status': 'accepted'}, SetOptions(merge: true));
+        } finally {
+          _handlingOffer = false;
+        }
+      }
+      if (widget.isCaller && d['answer'] != null && !_handlingAnswer && !_remoteDescriptionReady) {
+        _handlingAnswer = true;
+        try {
+          await _pc!.setRemoteDescription(RTCSessionDescription(d['answer']['sdp'], d['answer']['type']));
+          _remoteDescriptionReady = true;
+          await _flushPendingCandidates();
+        } finally {
+          _handlingAnswer = false;
+        }
+      }
+    }, onError: (e) { debugPrint('Call signaling listener failed: $e'); if (mounted) _endCall(); });
+    _candSub = FirebaseFirestore.instance.collection('calls').doc(widget.callId).collection('candidates').snapshots().listen((snap) {
+      for (var doc in snap.docChanges) {
+        if (doc.type == DocumentChangeType.added) {
+          var cd = doc.doc.data()!;
+          final myUid = FirebaseAuth.instance.currentUser?.uid;
+          final isOtherUser = cd['fromUid'] != null && myUid != null
+              ? cd['fromUid'] != myUid
+              : cd['from'] != widget.myName;
+          if (isOtherUser && cd['candidate'] != null) {
+            final candidate = RTCIceCandidate(
+              cd['candidate'] as String?,
+              cd['sdpMid'] as String?,
+              (cd['sdpMLineIndex'] as num?)?.toInt(),
+            );
+            if (_remoteDescriptionReady) {
+              _pc!.addCandidate(candidate).catchError((e) => debugPrint('Adding ICE candidate failed: $e'));
+            } else {
+              _pendingCandidates.add(candidate);
+            }
+          }
+        }
+      }
+    }, onError: (e) {
+      debugPrint('ICE candidate listener failed: $e');
+      if (mounted) setState(() => _callStatus = 'Could not receive network candidates');
+    });
+    } catch (e, st) {
+      debugPrint('Call setup failed: $e\\n$st');
+      if (mounted) setState(() => _callStatus = 'Call setup failed: $e');
+    }
+  }
+
+  // Public STUN fallback improves direct peer-to-peer discovery without
+  // requiring billing or exposing any relay credentials in the mobile app.
+  // STUN cannot relay media; some restrictive networks still require TURN.
+  List<Map<String, dynamic>> _directIceServers() => [
+    {'urls': 'stun:stun.l.google.com:19302'},
+    {'urls': 'stun:stun1.l.google.com:19302'},
+    {'urls': 'stun:stun2.l.google.com:19302'},
+    {'urls': 'stun:stun3.l.google.com:19302'},
+    {'urls': 'stun:stun4.l.google.com:19302'},
+  ];
+
+  // Fetch short-lived TURN credentials from our authenticated Worker.
+  // The Cloudflare API secret must never be embedded in this mobile app.
+  Future<List<Map<String, dynamic>>> _loadIceServers() async {
+    const endpoint = String.fromEnvironment('TURN_CONFIG_URL');
+    if (endpoint.isEmpty) {
+      _callStatus = 'Trying a direct connection (TURN not set up)';
+      debugPrint('TURN_CONFIG_URL is empty; trying multiple STUN servers. Some restrictive networks still require TURN.');
+      return _directIceServers();
+    }
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null) throw StateError('You must be signed in to place a call');
+      final token = await user.getIdToken();
+      final response = await http.post(
+        Uri.parse(endpoint),
+        headers: {'Authorization': 'Bearer $token', 'Content-Type': 'application/json'},
+      ).timeout(const Duration(seconds: 10));
+      if (response.statusCode != 200) {
+        throw HttpException('TURN service returned ${response.statusCode}');
+      }
+      final body = jsonDecode(response.body) as Map<String, dynamic>;
+      final servers = body['iceServers'];
+      if (servers is! List || servers.isEmpty) {
+        throw const FormatException('TURN service returned no ICE servers');
+      }
+      _callStatus = 'Connecting securely...';
+      return servers.map((server) => Map<String, dynamic>.from(server as Map)).toList();
+    } catch (e) {
+      debugPrint('TURN credentials unavailable: $e');
+      _callStatus = 'TURN unavailable — trying direct connection';
+      return _directIceServers();
+    }
+  }
+
+  Future<void> _flushPendingCandidates() async {
+    final pending = List<RTCIceCandidate>.from(_pendingCandidates);
+    _pendingCandidates.clear();
+    for (final candidate in pending) {
+      try { await _pc?.addCandidate(candidate); }
+      catch (e) { debugPrint('Queued ICE candidate failed: $e'); }
+    }
+  }
+
+  Future<void> _toggleMute() async {
+    _localStream?.getAudioTracks().forEach((t) => t.enabled = _muted);
+    setState(() => _muted = !_muted);
+  }
+  Future<void> _toggleSpeaker() async {
+    final nextSpeakerState = !_speaker;
+    try {
+      await Helper.setSpeakerphoneOn(nextSpeakerState);
+      if (mounted) setState(() => _speaker = nextSpeakerState);
+    } catch (e) {
+      debugPrint('Changing call audio output failed: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not change audio output: $e')),
+        );
+      }
+    }
+  }
+  Future<void> _switchCamera() async {
+    try {
+      final tracks = _localStream?.getVideoTracks() ?? <MediaStreamTrack>[];
+      if (tracks.isEmpty) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Camera is not available in this call')),
+        );
+        return;
+      }
+      await Helper.switchCamera(tracks.first);
+      if (mounted) setState(() => _front = !_front);
+    } catch (e) {
+      debugPrint('Camera switch failed: $e');
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not switch camera: $e')),
+      );
+    }
+  }
+  Future<void> _openInCallChat() async {
+    if (_showInCallChat) {
+      if (mounted) setState(() => _showInCallChat = false);
+      return;
+    }
+    if (_inCallChatId != null) {
+      if (mounted) setState(() => _showInCallChat = true);
+      return;
+    }
+    if (mounted) setState(() { _inCallChatLoading = true; _inCallChatError = null; });
+    try {
+      final me = FirebaseAuth.instance.currentUser;
+      if (me == null) throw StateError('Please sign in again.');
+      final call = await FirebaseFirestore.instance.collection('calls').doc(widget.callId).get();
+      final data = call.data();
+      if (!call.exists || data == null) throw StateError('Call details are unavailable.');
+      final callerUid = (data['callerUid'] ?? '').toString();
+      final calleeUid = (data['calleeUid'] ?? '').toString();
+      if (me.uid != callerUid && me.uid != calleeUid) {
+        throw StateError('You are not a participant in this call.');
+      }
+      final otherUid = me.uid == callerUid ? calleeUid : callerUid;
+      if (otherUid.isEmpty || otherUid == me.uid) throw StateError('The other caller account could not be identified.');
+      final ownUsername = await resolveCurrentUsername();
+      final otherUsername = (me.uid == callerUid
+          ? data['calleeUsername'] : data['callerUsername'])
+          ?.toString().trim().toLowerCase();
+      final chatOtherUsername = (otherUsername == null || otherUsername.isEmpty)
+          ? widget.otherName.trim().toLowerCase() : otherUsername;
+      final pairs = <MapEntry<String, String>>[
+        MapEntry(ownUsername, me.uid),
+        MapEntry(chatOtherUsername, otherUid),
+      ]..sort((a, b) => a.key.compareTo(b.key));
+      final chatId = '${pairs[0].key}_${pairs[1].key}';
+      final chatRef = FirebaseFirestore.instance.collection('chats').doc(chatId);
+      await chatRef.set({
+        'participants': pairs.map((p) => p.key).toList(),
+        'participantUids': pairs.map((p) => p.value).toList(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      if (mounted) setState(() {
+        _inCallChatId = chatId;
+        _inCallOtherUid = otherUid;
+        _showInCallChat = true;
+      });
+    } catch (e) {
+      if (mounted) setState(() => _inCallChatError = e.toString().replaceFirst('Bad state: ', ''));
+    } finally {
+      if (mounted) setState(() => _inCallChatLoading = false);
+    }
+  }
+
+  Future<void> _sendInCallMessage() async {
+    final text = _inCallMsgController.text.trim();
+    if (text.isEmpty || _sendingInCallMessage || _inCallChatId == null || _inCallOtherUid == null) return;
+    final me = FirebaseAuth.instance.currentUser;
+    if (me == null) return;
+    setState(() => _sendingInCallMessage = true);
+    try {
+      final chatRef = FirebaseFirestore.instance.collection('chats').doc(_inCallChatId);
+      await chatRef.collection('messages').add({
+        'from': widget.myName,
+        'to': widget.otherName,
+        'senderUid': me.uid,
+        'recipientUid': _inCallOtherUid,
+        'type': 'text',
+        'text': text,
+        'url': '',
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      await chatRef.set({
+        'lastMessage': text,
+        'lastSender': widget.myName,
+        'lastSenderUid': me.uid,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      if (mounted) _inCallMsgController.clear();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Message not sent: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _sendingInCallMessage = false);
+    }
+  }
+
+  Widget _buildInCallChatPanel() {
+    final user = FirebaseAuth.instance.currentUser;
+    if (_inCallChatError != null) {
+      return Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(color: const Color(0xFF171717), borderRadius: BorderRadius.circular(16)),
+        child: Text(_inCallChatError!, style: const TextStyle(color: Colors.white)),
+      );
+    }
+    if (_inCallChatId == null || user == null) {
+      return const Center(child: CircularProgressIndicator(color: Color(0xFFD4AF37)));
+    }
+    final stream = FirebaseFirestore.instance.collection('chats').doc(_inCallChatId)
+        .collection('messages').orderBy('createdAt').snapshots();
+    return Container(
+      decoration: BoxDecoration(
+        color: const Color(0xFF171717),
+        border: Border.all(color: const Color(0xFF80651F)),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          child: Row(children: [
+            const Icon(Icons.chat_bubble_outline, color: Color(0xFFD4AF37), size: 18),
+            const SizedBox(width: 8),
+            const Expanded(child: Text('In-call messages', style: TextStyle(color: Color(0xFFD4AF37), fontWeight: FontWeight.bold))),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              onPressed: () => setState(() => _showInCallChat = false),
+              icon: const Icon(Icons.keyboard_arrow_down, color: Colors.white),
+            ),
+          ]),
+        ),
+        Expanded(
+          child: StreamBuilder<QuerySnapshot>(
+            stream: stream,
+            builder: (context, snapshot) {
+              if (snapshot.hasError) return Center(child: Text('Could not load messages: ${snapshot.error}', style: const TextStyle(color: Colors.white70, fontSize: 12)));
+              if (!snapshot.hasData) return const Center(child: CircularProgressIndicator(color: Color(0xFFD4AF37)));
+              final docs = snapshot.data!.docs;
+              if (docs.isEmpty) return const Center(child: Text('Say hello while you talk.', style: TextStyle(color: Colors.white54)));
+              return ListView.builder(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                itemCount: docs.length,
+                itemBuilder: (context, index) {
+                  final data = docs[index].data() as Map<String, dynamic>;
+                  final mine = data['senderUid'] == user.uid;
+                  final created = data['createdAt'];
+                  final time = created is Timestamp
+                      ? TimeOfDay.fromDateTime(created.toDate()).format(context)
+                      : 'Sending…';
+                  return Align(
+                    alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+                    child: Container(
+                      constraints: const BoxConstraints(maxWidth: 250),
+                      margin: const EdgeInsets.symmetric(vertical: 3),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                      decoration: BoxDecoration(
+                        color: mine ? const Color(0xFF493A16) : const Color(0xFF292929),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                        Align(alignment: Alignment.centerLeft, child: Text((data['text'] ?? '').toString(), style: const TextStyle(color: Colors.white))),
+                        Text(time, style: const TextStyle(color: Colors.white54, fontSize: 10)),
+                      ]),
+                    ),
+                  );
+                },
+              );
+            },
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+          child: Row(children: [
+            Expanded(child: TextField(
+              controller: _inCallMsgController,
+              style: const TextStyle(color: Colors.white),
+              minLines: 1,
+              maxLines: 2,
+              textInputAction: TextInputAction.send,
+              onSubmitted: (_) => _sendInCallMessage(),
+              decoration: InputDecoration(
+                hintText: 'Message…',
+                hintStyle: const TextStyle(color: Colors.white54),
+                isDense: true,
+                filled: true,
+                fillColor: const Color(0xFF292929),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(22), borderSide: BorderSide.none),
+              ),
+            )),
+            IconButton(
+              onPressed: _sendingInCallMessage ? null : _sendInCallMessage,
+              icon: _sendingInCallMessage
+                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFFD4AF37)))
+                  : const Icon(Icons.send, color: Color(0xFFD4AF37)),
+            ),
+          ]),
+        ),
+      ]),
+    );
+  }
+
+  Future<void> _endCall() async {
+    await stopRingtone();
+    await FirebaseFirestore.instance.collection('calls').doc(widget.callId).set({'status': 'ended'}, SetOptions(merge: true));
+    _endLocal();
+  }
+  void _endLocal() async {
+    if (_ending) return;
+    _ending = true;
+    await stopRingtone();
+    _callTimeout?.cancel();
+    await _callSub?.cancel(); await _candSub?.cancel();
+    await _pc?.close(); await _localStream?.dispose();
+    _local.dispose(); _remote.dispose();
+    if (mounted && Navigator.of(context).canPop()) Navigator.pop(context);
+  }
+  @override
+  void dispose() {
+    unawaited(WakelockPlus.disable().catchError((Object e) {
+      debugPrint('Could not release call screen wakelock: $e');
+    }));
+    _callTimeout?.cancel();
+    _callSub?.cancel(); _candSub?.cancel();
+    _pc?.close(); _localStream?.dispose(); _local.dispose(); _remote.dispose();
+    _inCallMsgController.dispose();
+    super.dispose();
+  }
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: SafeArea(
+        child: Stack(
+          children: [
+            if (widget.isVideo)
+              Positioned.fill(
+                child: GestureDetector(
+                  onTap: () => setState(() => _localVideoExpanded = !_localVideoExpanded),
+                  child: RTCVideoView(
+                    _localVideoExpanded ? _local : _remote,
+                    mirror: _localVideoExpanded ? _front : false,
+                  ),
+                ),
+              )
+            else
+              Positioned.fill(
+                child: Center(child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  CircleAvatar(radius: 60, child: Text(widget.otherName[0].toUpperCase(), style: const TextStyle(fontSize: 40))),
+                  const SizedBox(height: 16),
+                  Text(widget.otherName, style: const TextStyle(color: Colors.white, fontSize: 24)),
+                  Text(_callStatus, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70)),
+                ])),
+              ),
+            if (widget.isVideo)
+              Positioned(
+                top: 16, right: 16, width: 120, height: 170,
+                child: GestureDetector(
+                  onTap: () => setState(() => _localVideoExpanded = !_localVideoExpanded),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        RTCVideoView(
+                          _localVideoExpanded ? _remote : _local,
+                          mirror: _localVideoExpanded ? false : _front,
+                        ),
+                        Positioned(
+                          right: 6, bottom: 6,
+                          child: Container(
+                            padding: const EdgeInsets.all(5),
+                            decoration: BoxDecoration(
+                              color: Colors.black54,
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: const Icon(Icons.swap_horiz, color: Colors.white, size: 18),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            if (widget.isVideo) Positioned(
+              top: 16, left: 16, right: 150,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(8)),
+                child: Text(_callStatus, style: const TextStyle(color: Colors.white, fontSize: 12)),
+              ),
+            ),
+            if (_showInCallChat)
+              Positioned(
+                left: 12, right: 12, bottom: 104, height: 260,
+                child: _buildInCallChatPanel(),
+              ),
+            Positioned(bottom: 30, left: 0, right: 0, child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+              FloatingActionButton(
+                heroTag: 'in_call_chat_${widget.callId}',
+                backgroundColor: _showInCallChat ? const Color(0xFFD4AF37) : Colors.grey.shade800,
+                onPressed: _inCallChatLoading ? null : _openInCallChat,
+                child: _inCallChatLoading
+                    ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black))
+                    : Icon(_showInCallChat ? Icons.chat : Icons.chat_bubble_outline, color: _showInCallChat ? Colors.black : Colors.white),
+              ),
+              FloatingActionButton(backgroundColor: _muted ? Colors.white : Colors.grey.shade800, onPressed: _toggleMute, child: Icon(_muted ? Icons.mic_off : Icons.mic, color: _muted ? Colors.black : Colors.white)),
+              FloatingActionButton(backgroundColor: _speaker ? Colors.white : Colors.grey.shade800, onPressed: _toggleSpeaker, child: Icon(Icons.volume_up, color: _speaker ? Colors.black : Colors.white)),
+              if (widget.isVideo) FloatingActionButton(backgroundColor: Colors.grey.shade800, onPressed: _switchCamera, child: const Icon(Icons.switch_camera, color: Colors.white)),
+              FloatingActionButton(backgroundColor: Colors.red, onPressed: _endCall, child: const Icon(Icons.call_end, color: Colors.white)),
+            ])),
+          ],
+        ),
+      ),
+    );
+  }
+}
+).hasMatch(query)) {
       final callable = FirebaseFunctions.instanceFor(region: 'us-central1')
           .httpsCallable('findContactsOnHamzaJani');
       final response = await callable.call({'phoneNumbers': [phoneDigits]});
