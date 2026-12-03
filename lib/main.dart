@@ -1657,15 +1657,45 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final snapshot = await profileRef.get();
     final data = snapshot.data() ?? <String, dynamic>{};
     final stored = (data['username'] ?? '').toString().trim().toLowerCase();
+
+    // Recover the original account name before using an email/phone fallback.
+    // This preserves the same deterministic chat ID used by older installs.
+    var legacyUsername = '';
+    var pendingUsername = '';
+    try {
+      final privateDoc = await FirebaseFirestore.instance
+          .collection('privateUsers').doc(user.uid).get();
+      pendingUsername = (privateDoc.data()?['pendingUsername'] ?? '')
+          .toString().trim().toLowerCase();
+    } catch (e) {
+      debugPrint('Private username recovery skipped: $e');
+    }
+    try {
+      final legacyDocs = await FirebaseFirestore.instance.collection('users')
+          .where('uid', isEqualTo: user.uid).limit(1).get();
+      if (legacyDocs.docs.isNotEmpty) {
+        legacyUsername = (legacyDocs.docs.first.data()['username'] ?? '')
+            .toString().trim().toLowerCase();
+      }
+    } catch (e) {
+      debugPrint('Legacy username recovery skipped: $e');
+    }
+    final authUsername = (user.displayName ?? '').trim().toLowerCase();
     final fallback = myName.trim().toLowerCase();
     final emailFallback = (user.email ?? '').trim().toLowerCase().split('@').first;
     final username = stored.isNotEmpty
         ? stored
-        : (fallback.isNotEmpty && fallback != user.uid.toLowerCase()
-            ? fallback
-            : (emailFallback.isNotEmpty
-                ? emailFallback
-                : (user.phoneNumber ?? '').trim().toLowerCase()));
+        : (pendingUsername.isNotEmpty
+            ? pendingUsername
+            : (legacyUsername.isNotEmpty
+                ? legacyUsername
+                : (authUsername.isNotEmpty
+                    ? authUsername
+                    : (fallback.isNotEmpty && fallback != user.uid.toLowerCase()
+                        ? fallback
+                        : (emailFallback.isNotEmpty
+                            ? emailFallback
+                            : (user.phoneNumber ?? '').trim().toLowerCase())))));
     if (username.isEmpty) {
       throw StateError('Your account username is missing. Please update your profile before chatting.');
     }
