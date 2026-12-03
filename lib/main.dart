@@ -2787,8 +2787,24 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   final me = FirebaseAuth.instance.currentUser;
                   if (me == null) throw StateError('Please sign in again.');
                   final ownProfile = await FirebaseFirestore.instance.collection('publicProfiles').doc(me.uid).get();
-                  final ownUsername = (ownProfile.data()?['username'] ?? '').toString().trim().toLowerCase();
-                  if (ownUsername.isEmpty) throw StateError('Your username is not ready. Please reopen your profile.');
+                  final profileData = ownProfile.data() ?? <String, dynamic>{};
+                  // Older accounts can have their username in the signed-in app
+                  // state/Auth profile while publicProfiles/{uid} is missing it.
+                  // Recover that stable username and repair the public profile
+                  // before opening an existing conversation.
+                  final ownUsername = (profileData['username'] ?? myName ??
+                      me.displayName ?? me.email?.split('@').first ?? '')
+                      .toString().trim().toLowerCase();
+                  if (ownUsername.isEmpty) {
+                    throw StateError('Your account username is missing. Please contact support.');
+                  }
+                  if ((profileData['username'] ?? '').toString().trim().isEmpty) {
+                    await FirebaseFirestore.instance.collection('publicProfiles').doc(me.uid).set({
+                      'uid': me.uid,
+                      'username': ownUsername,
+                      'displayName': (profileData['displayName'] ?? me.displayName ?? ownUsername).toString(),
+                    }, SetOptions(merge: true));
+                  }
                   if (otherUid.isEmpty) throw StateError('This chat has no linked user account. Search and add this user again.');
                   if (!context.mounted) return;
                   await Navigator.push(context, MaterialPageRoute(builder: (_) =>
