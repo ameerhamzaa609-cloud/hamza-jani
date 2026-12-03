@@ -3071,9 +3071,18 @@ class IncomingCallDialog extends StatelessWidget {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceEvenly,
               children: [
-                FloatingActionButton.large(backgroundColor: Colors.red, onPressed: () async {
+                FloatingActionButton.large(backgroundColor: Colors.red, onPressed: () {
                   onRejected();
-                  await FirebaseFirestore.instance.collection('calls').doc(callId).set({'status': 'ended'}, SetOptions(merge: true));
+                  // Close the incoming-call UI immediately. Network writes must
+                  // not make Reject appear stuck when the phone is offline.
+                  unawaited(
+                    FirebaseFirestore.instance.collection('calls').doc(callId).set({
+                      'status': 'rejected',
+                      'endedAt': FieldValue.serverTimestamp(),
+                    }, SetOptions(merge: true)).timeout(const Duration(seconds: 5)).catchError((Object e) {
+                      debugPrint('Could not sync rejected call: $e');
+                    }),
+                  );
                   Navigator.pop(context);
                 }, child: const Icon(Icons.call_end, color: Colors.white)),
                 FloatingActionButton.large(backgroundColor: const Color(0xFFD4AF37), onPressed: () async {
