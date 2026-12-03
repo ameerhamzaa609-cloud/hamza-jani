@@ -5205,20 +5205,34 @@ class _CallScreenState extends State<CallScreen> {
     );
   }
 
-  Future<void> _endCall() async {
-    await stopRingtone();
-    await FirebaseFirestore.instance.collection('calls').doc(widget.callId).set({'status': 'ended'}, SetOptions(merge: true));
+  void _endCall() {
+    if (_ending) return;
+    // End the local UI immediately; a slow or offline Firestore write must
+    // never leave the hang-up button appearing unresponsive.
+    unawaited(stopRingtone().catchError((Object e) {
+      debugPrint('Stopping call ringtone failed: $e');
+    }));
+    unawaited(
+      FirebaseFirestore.instance.collection('calls').doc(widget.callId).set({
+        'status': 'ended',
+        'endedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true)).timeout(const Duration(seconds: 5)).catchError((Object e) {
+        debugPrint('Could not sync call end state: $e');
+      }),
+    );
     _endLocal();
   }
-  void _endLocal() async {
+
+  void _endLocal() {
     if (_ending) return;
     _ending = true;
-    await stopRingtone();
     _callTimeout?.cancel();
-    await _callSub?.cancel(); await _candSub?.cancel();
-    await _pc?.close(); await _localStream?.dispose();
-    _local.dispose(); _remote.dispose();
-    if (mounted && Navigator.of(context).canPop()) Navigator.pop(context);
+    if (mounted) {
+      final navigator = Navigator.of(context);
+      if (navigator.canPop()) navigator.pop();
+    }
+    // dispose() releases WebRTC tracks, renderers, and listeners after the
+    // route has closed. Do not wait for network or media cleanup before exit.
   }
   @override
   void dispose() {
