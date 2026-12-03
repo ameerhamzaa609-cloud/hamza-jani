@@ -4782,7 +4782,8 @@ class _CallScreenState extends State<CallScreen> {
       if (!_connected && mounted) {
         try {
           await FirebaseFirestore.instance.collection('calls').doc(widget.callId)
-              .set({'status': 'missed', 'endedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true));
+              .set({'status': 'missed', 'endedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true))
+              .timeout(const Duration(seconds: 5));
         } catch (e) { debugPrint('Call timeout update failed: $e'); }
         _endLocal();
       }
