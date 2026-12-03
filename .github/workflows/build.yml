@@ -6,6 +6,7 @@ on:
     branches:
       - main
       - repair/android-build-and-auth
+      - repair/chat-identity-and-entry-points
 
 permissions:
   contents: read
