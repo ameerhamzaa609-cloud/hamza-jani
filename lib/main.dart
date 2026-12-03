@@ -2853,19 +2853,21 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   ),
                 ]),
               ),
-              onTap: () async {
-                try {
-                  final me = FirebaseAuth.instance.currentUser;
-                  if (me == null) throw StateError('Please sign in again.');
-                  final ownUsername = await _ensureOwnChatUsername();
-                  if (otherUid.isEmpty) throw StateError('This chat has no linked user account. Search and add this user again.');
-                  if (!context.mounted) return;
-                  await Navigator.push(context, MaterialPageRoute(builder: (_) =>
-                    ChatScreen(myName: ownUsername, otherName: other, otherUid: otherUid)));
-                } catch (e) {
-                  if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Could not open chat: $e')));
+              onTap: () {
+                final me = FirebaseAuth.instance.currentUser;
+                if (me == null) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Please sign in again.')));
+                  return;
                 }
+                if (otherUid.isEmpty) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('This chat has no linked user account. Search and add this user again.')));
+                  return;
+                }
+                // Navigate immediately; do not block the tap on profile reloads.
+                Navigator.push(context, MaterialPageRoute(builder: (_) =>
+                  ChatScreen(myName: myName, otherName: other, otherUid: otherUid)));
               },
             ),
             const Divider(height: 1, indent: 88, endIndent: 14, color: Color(0xFF252525)),
