@@ -19,6 +19,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:record/record.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
 
 
 // ===== HAMZA JANI - CLOUDINARY =====
@@ -1645,6 +1646,62 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final email = user?.email ?? '';
     if (email.isNotEmpty) return email.replaceAll('@hamzajani.app', '').split('@').first;
     return user?.phoneNumber ?? user?.uid ?? 'user';
+  }
+
+  // Resolve the signed-in username consistently for every chat entry point.
+  Future<String> _ensureMyUsername() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) throw StateError('Please sign in again.');
+    final profileRef = FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid);
+    final snapshot = await profileRef.get();
+    final data = snapshot.data() ?? <String, dynamic>{};
+    final stored = (data['username'] ?? '').toString().trim().toLowerCase();
+    var legacyUsername = '';
+    var pendingUsername = '';
+    try {
+      final privateDoc = await FirebaseFirestore.instance.collection('privateUsers').doc(user.uid).get();
+      pendingUsername = (privateDoc.data()?['pendingUsername'] ?? '').toString().trim().toLowerCase();
+    } catch (e) {
+      debugPrint('Private username recovery skipped: ' + e.toString());
+    }
+    try {
+      final legacyDocs = await FirebaseFirestore.instance.collection('users').where('uid', isEqualTo: user.uid).limit(1).get();
+      if (legacyDocs.docs.isNotEmpty) {
+        legacyUsername = (legacyDocs.docs.first.data()['username'] ?? '').toString().trim().toLowerCase();
+      }
+    } catch (e) {
+      debugPrint('Legacy username recovery skipped: ' + e.toString());
+    }
+    bool looksLikePhoneNumber(String value) {
+      final trimmed = value.trim();
+      final digits = trimmed.replaceAll(RegExp(r'[^0-9]'), '');
+      return digits.length >= 7 && digits.length <= 15 &&
+          (trimmed.startsWith('+') || RegExp(r'^[0-9]+$').hasMatch(trimmed));
+    }
+    final authValue = (user.displayName ?? '').trim().toLowerCase();
+    final authUsername = looksLikePhoneNumber(authValue) ? '' : authValue;
+    final fallbackValue = myName.trim().toLowerCase();
+    final fallback = looksLikePhoneNumber(fallbackValue) ? '' : fallbackValue;
+    final emailValue = (user.email ?? '').trim().toLowerCase().split('@').first;
+    final emailFallback = looksLikePhoneNumber(emailValue) ? '' : emailValue;
+    final username = stored.isNotEmpty ? stored :
+        (pendingUsername.isNotEmpty ? pendingUsername :
+        (legacyUsername.isNotEmpty ? legacyUsername :
+        (authUsername.isNotEmpty ? authUsername :
+        (fallback.isNotEmpty && fallback != user.uid.toLowerCase() ? fallback : emailFallback))));
+    if (username.isEmpty) {
+      throw StateError('Your account username is missing. Please update your profile before chatting.');
+    }
+    if (stored.isEmpty) {
+      final displayName = (data['displayName'] ?? user.displayName ?? username).toString().trim();
+      await profileRef.set({
+        'uid': user.uid,
+        'username': username,
+        'displayName': displayName.isEmpty ? username : displayName,
+        'displayNameLower': (displayName.isEmpty ? username : displayName).toLowerCase(),
+      }, SetOptions(merge: true));
+    }
+    return username;
   }
 
   @override
