@@ -2582,6 +2582,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     style: TextStyle(color: online ? const Color(0xFFD4AF37) : Colors.grey));
                 },
               ),
+              onTap: username.isEmpty || uid.isEmpty ? null : () async {
+                try {
+                  await _saveEmailSearchResult(person);
+                  final myUsername = await _ensureOwnChatUsername();
+                  if (!mounted) return;
+                  await Navigator.push(context, MaterialPageRoute(
+                    builder: (_) => ChatScreen(myName: myUsername, otherName: username, otherUid: uid),
+                  ));
+                } catch (e) {
+                  if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Could not open chat: $e')),
+                  );
+                }
+              },
               trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                 IconButton(
                   tooltip: 'Add contact',
@@ -2717,6 +2731,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       ? 'Hamza Jani user${displayName.isNotEmpty ? ' • $displayName' : ''} • ${online ? 'Online' : 'Offline'}'
                       : (contact['phoneNumber'] ?? '').toString() + ' • Not on Hamza Jani',
                     style: TextStyle(color: isUser ? const Color(0xFFD4AF37) : Colors.grey)),
+                  onTap: isUser && username.isNotEmpty && matchedUid.isNotEmpty ? () async {
+                    try {
+                      final ownUsername = await _ensureOwnChatUsername();
+                      if (!mounted) return;
+                      await Navigator.push(context, MaterialPageRoute(builder: (_) =>
+                        ChatScreen(myName: ownUsername, otherName: username, otherUid: matchedUid)));
+                    } catch (e) {
+                      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Could not open chat: $e')));
+                    }
+                  } : null,
                   trailing: isUser ? Row(mainAxisSize: MainAxisSize.min, children: [
                     IconButton(
                       tooltip: 'Message',
