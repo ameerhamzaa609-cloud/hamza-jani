@@ -2943,13 +2943,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (me == null) throw StateError('Please sign in again.');
       final otherUid = targetUid?.trim().isNotEmpty == true
           ? targetUid!.trim()
-          : await _resolveSavedContactUid(other);
+          : await _resolveSavedContactUid(other).timeout(
+              const Duration(seconds: 8),
+              onTimeout: () => throw TimeoutException('Finding this contact took too long. Please try again.'),
+            );
       if (otherUid == me.uid) throw StateError('You cannot call your own account.');
       await FirebaseFirestore.instance.collection('calls').doc(callId).set({
         'caller': myName, 'callee': other, 'participants': [myName, other],
         'callerUid': me.uid, 'calleeUid': otherUid, 'participantUids': [me.uid, otherUid],
         'isVideo': isVideo, 'status': 'calling', 'createdAt': FieldValue.serverTimestamp(),
-      });
+      }).timeout(
+        const Duration(seconds: 12),
+        onTimeout: () => throw TimeoutException('The call server is taking too long. Check your internet and try again.'),
+      );
       unawaited(playOutgoingRingback());
       if (!mounted) { await stopRingtone(); return; }
       await Navigator.push(context, MaterialPageRoute(builder: (_) => CallScreen(
@@ -4695,15 +4701,25 @@ class _CallScreenState extends State<CallScreen> {
     await _local.initialize(); await _remote.initialize();
     // Start calls on the private earpiece; the in-call button can switch to loudspeaker.
     await Helper.setSpeakerphoneOn(false);
-    _localStream = await navigator.mediaDevices.getUserMedia({'audio': true, 'video': widget.isVideo ? {'facingMode': 'user'} : false});
+    _localStream = await navigator.mediaDevices.getUserMedia({
+      'audio': true,
+      'video': widget.isVideo ? {'facingMode': 'user'} : false,
+    }).timeout(
+      const Duration(seconds: 20),
+      onTimeout: () => throw TimeoutException('Microphone or camera permission timed out. Check app permissions and try again.'),
+    );
     _local.srcObject = _localStream;
-    final iceServers = await _loadIceServers();
+    final iceServers = await _loadIceServers().timeout(
+      const Duration(seconds: 12),
+      onTimeout: () => _directIceServers(),
+    );
     _pc = await createPeerConnection({
       'iceServers': iceServers,
-      // Gather candidates early so direct peer-to-peer paths can be tested
-      // quickly while TURN remains optional.
       'iceCandidatePoolSize': 10,
-    });
+    }).timeout(
+      const Duration(seconds: 12),
+      onTimeout: () => throw TimeoutException('Could not prepare the internet connection. Please try again.'),
+    );
     _pc!.onTrack = (e) {
       debugPrint('WebRTC remote track received: ${e.track.kind}, streams=${e.streams.length}');
       if (e.streams.isNotEmpty && mounted) {
@@ -4765,12 +4781,18 @@ class _CallScreenState extends State<CallScreen> {
       await _pc!.addTrack(track, _localStream!);
     }
     if (widget.isCaller) {
-      var offer = await _pc!.createOffer();
-      await _pc!.setLocalDescription(offer);
+      final offer = await _pc!.createOffer().timeout(
+        const Duration(seconds: 12),
+        onTimeout: () => throw TimeoutException('Call offer preparation timed out.'),
+      );
+      await _pc!.setLocalDescription(offer).timeout(const Duration(seconds: 12));
       await FirebaseFirestore.instance.collection('calls').doc(widget.callId).set({
         'offer': offer.toMap(),
         'offerRevision': _localIceRevision,
-      }, SetOptions(merge: true));
+      }, SetOptions(merge: true)).timeout(
+        const Duration(seconds: 12),
+        onTimeout: () => throw TimeoutException('Could not send the call setup to the other phone.'),
+      );
     }
     _callSub = FirebaseFirestore.instance.collection('calls').doc(widget.callId).snapshots().listen((doc) async {
       if (!doc.exists) return;
@@ -5190,29 +5212,50 @@ class _CallScreenState extends State<CallScreen> {
   }
 
   Future<void> _endCall() async {
-    await stopRingtone();
-    await FirebaseFirestore.instance.collection('calls').doc(widget.callId).set({'status': 'ended'}, SetOptions(merge: true));
+    if (_ending) return;
+    // Never wait for Firestore before dismissing the call screen. A weak or
+    // disconnected network must not make the red hang-up button appear stuck.
+    unawaited(
+      FirebaseFirestore.instance.collection('calls').doc(widget.callId)
+          .set({'status': 'ended', 'endedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true))
+          .timeout(const Duration(seconds: 4))
+          .catchError((Object e) => debugPrint('Saving call end status failed: $e')),
+    );
     _endLocal();
   }
-  void _endLocal() async {
+
+  void _endLocal() {
     if (_ending) return;
     _ending = true;
-    await stopRingtone();
     _callTimeout?.cancel();
     _iceRestartTimer?.cancel();
-    await _callSub?.cancel(); await _candSub?.cancel();
-    await _pc?.close(); await _localStream?.dispose();
-    _local.dispose(); _remote.dispose();
-    await _disableCallScreenWakeLock();
-    if (mounted && Navigator.of(context).canPop()) Navigator.pop(context);
+
+    // Pop immediately; dispose/close operations are best-effort and must not
+    // hold the user on a frozen call screen.
+    if (mounted && Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    }
+
+    unawaited(stopRingtone());
+    unawaited(_callSub?.cancel() ?? Future<void>.value());
+    unawaited(_candSub?.cancel() ?? Future<void>.value());
+    unawaited(_pc?.close() ?? Future<void>.value());
+    unawaited(_localStream?.dispose() ?? Future<void>.value());
+    unawaited(_local.dispose());
+    unawaited(_remote.dispose());
+    unawaited(_disableCallScreenWakeLock());
   }
   @override
   void dispose() {
-    _disableCallScreenWakeLock();
     _callTimeout?.cancel();
     _iceRestartTimer?.cancel();
-    _callSub?.cancel(); _candSub?.cancel();
-    _pc?.close(); _localStream?.dispose(); _local.dispose(); _remote.dispose();
+    unawaited(_callSub?.cancel() ?? Future<void>.value());
+    unawaited(_candSub?.cancel() ?? Future<void>.value());
+    unawaited(_pc?.close() ?? Future<void>.value());
+    unawaited(_localStream?.dispose() ?? Future<void>.value());
+    unawaited(_local.dispose());
+    unawaited(_remote.dispose());
+    unawaited(_disableCallScreenWakeLock());
     _inCallMsgController.dispose();
     super.dispose();
   }
