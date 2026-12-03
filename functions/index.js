@@ -41,10 +41,10 @@ exports.notifyIncomingCall = onDocumentCreated(
     try {
       await getMessaging().send({
         token,
-        notification: {
-          title: "Hamza Jani - Incoming Call",
-          body: caller + (isVideo ? " is video calling you" : " is calling you"),
-        },
+        // Send a high-priority data-only call event. Android notification
+        // payloads are rendered directly by FCM and bypass our local
+        // full-screen call notification configuration in the background
+        // handler. The app renders this event through hamza_calls instead.
         data: {
           type: "call",
           callId,
@@ -54,11 +54,6 @@ exports.notifyIncomingCall = onDocumentCreated(
         android: {
           priority: "high",
           ttl: 60 * 1000,
-          notification: {
-            channelId: "hamza_calls",
-            sound: "default",
-            visibility: "public",
-          },
         },
         apns: {
           headers: { "apns-priority": "10", "apns-expiration": "0" },
