@@ -21,6 +21,92 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:record/record.dart';
 
 
+// Resolve the signed-in account's public username from its canonical records.
+// Auth displayName is a display label (for example "Hamza Jani"), not a
+// username, so it must never be used to construct a private chat ID.
+Future<String> resolveCurrentUsername() async {
+  final user = FirebaseAuth.instance.currentUser;
+  if (user == null) throw StateError('Please sign in again.');
+  final db = FirebaseFirestore.instance;
+  final profileRef = db.collection('publicProfiles').doc(user.uid);
+  final profileSnapshot = await profileRef.get();
+  final profile = profileSnapshot.data() ?? <String, dynamic>{};
+  var username = (profile['username'] ?? '').toString().trim().toLowerCase();
+
+  final email = (user.email ?? '').trim().toLowerCase();
+  if (username.isEmpty && user.emailVerified && email.isNotEmpty) {
+    try {
+      final directory = await db.collection('emailDirectory').doc(email).get();
+      username = (directory.data()?['username'] ?? '').toString().trim().toLowerCase();
+    } catch (e) {
+      debugPrint('Email username recovery skipped: $e');
+    }
+  }
+
+  if (username.isEmpty) {
+    try {
+      final legacy = await db.collection('users')
+          .where('uid', isEqualTo: user.uid).limit(1).get();
+      if (legacy.docs.isNotEmpty) {
+        final data = legacy.docs.first.data();
+        username = (data['username'] ?? legacy.docs.first.id).toString().trim().toLowerCase();
+      }
+    } catch (e) {
+      debugPrint('Legacy username recovery skipped: $e');
+    }
+  }
+
+  if (username.isEmpty && user.emailVerified && email.contains('@')) {
+    final localPart = email.split('@').first
+        .toLowerCase().replaceAll(RegExp(r'[^a-z0-9_]'), '');
+    if (localPart.length >= 3) username = localPart;
+  }
+  if (username.isEmpty) username = 'user_${user.uid.substring(0, 8)}';
+
+  // Never overwrite another account's exact username directory entry.
+  final directoryRef = db.collection('usernameDirectory').doc(username);
+  if (user.emailVerified) {
+    try {
+      final existing = await directoryRef.get();
+      final existingUid = (existing.data()?['uid'] ?? '').toString();
+      if (existing.exists && existingUid.isNotEmpty && existingUid != user.uid) {
+        username = 'user_${user.uid.substring(0, 8)}';
+      }
+    } catch (e) {
+      debugPrint('Username directory check skipped: $e');
+    }
+  }
+
+  await profileRef.set({
+    'uid': user.uid,
+    'username': username,
+    'displayName': (profile['displayName'] ?? user.displayName ?? username).toString(),
+  }, SetOptions(merge: true));
+
+  if (user.emailVerified) {
+    await db.collection('usernameDirectory').doc(username).set({
+      'uid': user.uid,
+      'username': username,
+      'displayName': (profile['displayName'] ?? user.displayName ?? username).toString(),
+      'photoUrl': (profile['photoUrl'] ?? '').toString(),
+      'online': profile['online'] == true,
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+    if (email.isNotEmpty) {
+      await db.collection('emailDirectory').doc(email).set({
+        'uid': user.uid,
+        'email': email,
+        'username': username,
+        'displayName': (profile['displayName'] ?? user.displayName ?? username).toString(),
+        'photoUrl': (profile['photoUrl'] ?? '').toString(),
+        'online': profile['online'] == true,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+    }
+  }
+  return username;
+}
+
 // ===== HAMZA JANI - CLOUDINARY =====
 const String cloudName = 'ajritqmx';
 const String uploadPreset = 'hamza_jani';
@@ -2418,92 +2504,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         (b['username'] ?? '').toString()));
   }
 
-  // Resolve the signed-in account's public username from its canonical records.
-  // Auth displayName is a display label (for example "Hamza Jani"), not a
-  // username, so it must never be used to construct a private chat ID.
-  Future<String> _resolveOwnUsername() async {
-    final user = FirebaseAuth.instance.currentUser;
-    if (user == null) throw StateError('Please sign in again.');
-    final db = FirebaseFirestore.instance;
-    final profileRef = db.collection('publicProfiles').doc(user.uid);
-    final profileSnapshot = await profileRef.get();
-    final profile = profileSnapshot.data() ?? <String, dynamic>{};
-    var username = (profile['username'] ?? '').toString().trim().toLowerCase();
-
-    final email = (user.email ?? '').trim().toLowerCase();
-    if (username.isEmpty && user.emailVerified && email.isNotEmpty) {
-      try {
-        final directory = await db.collection('emailDirectory').doc(email).get();
-        username = (directory.data()?['username'] ?? '').toString().trim().toLowerCase();
-      } catch (e) {
-        debugPrint('Email username recovery skipped: $e');
-      }
-    }
-
-    if (username.isEmpty) {
-      try {
-        final legacy = await db.collection('users')
-            .where('uid', isEqualTo: user.uid).limit(1).get();
-        if (legacy.docs.isNotEmpty) {
-          final data = legacy.docs.first.data();
-          username = (data['username'] ?? legacy.docs.first.id).toString().trim().toLowerCase();
-        }
-      } catch (e) {
-        debugPrint('Legacy username recovery skipped: $e');
-      }
-    }
-
-    if (username.isEmpty && user.emailVerified && email.contains('@')) {
-      final localPart = email.split('@').first
-          .toLowerCase().replaceAll(RegExp(r'[^a-z0-9_]'), '');
-      if (localPart.length >= 3) username = localPart;
-    }
-    if (username.isEmpty) username = 'user_${user.uid.substring(0, 8)}';
-
-    // Never overwrite another account's exact username directory entry.
-    final directoryRef = db.collection('usernameDirectory').doc(username);
-    if (user.emailVerified) {
-      try {
-        final existing = await directoryRef.get();
-        final existingUid = (existing.data()?['uid'] ?? '').toString();
-        if (existing.exists && existingUid.isNotEmpty && existingUid != user.uid) {
-          username = 'user_${user.uid.substring(0, 8)}';
-        }
-      } catch (e) {
-        debugPrint('Username directory check skipped: $e');
-      }
-    }
-
-    await profileRef.set({
-      'uid': user.uid,
-      'username': username,
-      'displayName': (profile['displayName'] ?? user.displayName ?? username).toString(),
-    }, SetOptions(merge: true));
-
-    if (user.emailVerified) {
-      await db.collection('usernameDirectory').doc(username).set({
-        'uid': user.uid,
-        'username': username,
-        'displayName': (profile['displayName'] ?? user.displayName ?? username).toString(),
-        'photoUrl': (profile['photoUrl'] ?? '').toString(),
-        'online': profile['online'] == true,
-        'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
-      if (email.isNotEmpty) {
-        await db.collection('emailDirectory').doc(email).set({
-          'uid': user.uid,
-          'email': email,
-          'username': username,
-          'displayName': (profile['displayName'] ?? user.displayName ?? username).toString(),
-          'photoUrl': (profile['photoUrl'] ?? '').toString(),
-          'online': profile['online'] == true,
-          'updatedAt': FieldValue.serverTimestamp(),
-        }, SetOptions(merge: true));
-      }
-    }
-    return username;
-  }
-
   Future<void> _saveEmailSearchResult(Map<String, dynamic> person) async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) throw StateError('Please sign in again.');
@@ -2591,7 +2591,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ),
               onTap: username.isEmpty || uid.isEmpty ? null : () async {
                 try {
-                  final ownUsername = await _resolveOwnUsername();
+                  final ownUsername = await resolveCurrentUsername();
                   await _saveEmailSearchResult(person);
                   if (!mounted) return;
                   await Navigator.push(context, MaterialPageRoute(
@@ -2626,7 +2626,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   onPressed: username.isEmpty ? null : () async {
                     try {
                       await _saveEmailSearchResult(person);
-                      final myUsername = await _resolveOwnUsername();
+                      final myUsername = await resolveCurrentUsername();
                       if (!mounted) return;
                       await Navigator.push(context, MaterialPageRoute(
                         builder: (_) => ChatScreen(myName: myUsername, otherName: username, otherUid: uid),
@@ -2738,7 +2738,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     style: TextStyle(color: isUser ? const Color(0xFFD4AF37) : Colors.grey)),
                   onTap: isUser && username.isNotEmpty && matchedUid.isNotEmpty ? () async {
                     try {
-                      final ownUsername = await _resolveOwnUsername();
+                      final ownUsername = await resolveCurrentUsername();
                       if (!context.mounted) return;
                       await Navigator.push(context, MaterialPageRoute(builder: (_) =>
                         ChatScreen(myName: ownUsername, otherName: username, otherUid: matchedUid)));
@@ -2750,7 +2750,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   trailing: isUser ? Row(mainAxisSize: MainAxisSize.min, children: [
                     IconButton(tooltip: 'Message', icon: const Icon(Icons.chat, color: Color(0xFFD4AF37)), onPressed: username.isEmpty ? null : () async {
                       try {
-                        final ownUsername = await _resolveOwnUsername();
+                        final ownUsername = await resolveCurrentUsername();
                         if (!context.mounted) return;
                         await Navigator.push(context, MaterialPageRoute(builder: (_) =>
                           ChatScreen(myName: ownUsername, otherName: username, otherUid: matchedUid)));
@@ -2866,7 +2866,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 try {
                   final me = FirebaseAuth.instance.currentUser;
                   if (me == null) throw StateError('Please sign in again.');
-                  final ownUsername = await _resolveOwnUsername();
+                  final ownUsername = await resolveCurrentUsername();
                   if (otherUid.isEmpty) throw StateError('This chat has no linked user account. Search and add this user again.');
                   if (!context.mounted) return;
                   await Navigator.push(context, MaterialPageRoute(builder: (_) =>
@@ -4587,7 +4587,7 @@ class StatusViewer extends StatelessWidget {
       if (username.isEmpty) {
         throw StateError('This status owner has no available chat username.');
       }
-      final myName = await _resolveOwnUsername();
+      final myName = await resolveCurrentUsername();
       if (!context.mounted) return;
       await Navigator.push(context, MaterialPageRoute(
         builder: (_) => ChatScreen(myName: myName, otherName: username),
