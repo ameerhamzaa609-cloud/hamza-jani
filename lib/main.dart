@@ -6,6 +6,7 @@ import 'dart:io';
 import 'dart:math' show cos, pi, sin;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -4603,6 +4604,8 @@ class _CallScreenState extends State<CallScreen> {
   @override
   void initState() {
     super.initState();
+    // Keep the display awake while the in-call screen is visible.
+    _enableCallScreenWakeLock();
     _callTimeout = Timer(const Duration(seconds: 45), () async {
       if (!_connected && mounted) {
         try {
@@ -4613,6 +4616,22 @@ class _CallScreenState extends State<CallScreen> {
       }
     });
     _init();
+  }
+
+  Future<void> _enableCallScreenWakeLock() async {
+    try {
+      await WakelockPlus.enable();
+    } catch (e) {
+      debugPrint('Could not keep call screen awake: $e');
+    }
+  }
+
+  Future<void> _disableCallScreenWakeLock() async {
+    try {
+      await WakelockPlus.disable();
+    } catch (e) {
+      debugPrint('Could not release call screen wake lock: $e');
+    }
   }
 
   Future<void> _init() async {
@@ -5037,10 +5056,12 @@ class _CallScreenState extends State<CallScreen> {
     await _callSub?.cancel(); await _candSub?.cancel();
     await _pc?.close(); await _localStream?.dispose();
     _local.dispose(); _remote.dispose();
+    await _disableCallScreenWakeLock();
     if (mounted && Navigator.of(context).canPop()) Navigator.pop(context);
   }
   @override
   void dispose() {
+    _disableCallScreenWakeLock();
     _callTimeout?.cancel();
     _callSub?.cancel(); _candSub?.cancel();
     _pc?.close(); _localStream?.dispose(); _local.dispose(); _remote.dispose();
