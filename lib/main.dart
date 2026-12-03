@@ -4602,7 +4602,25 @@ class _ProfileScreenState extends State<ProfileScreen> {
 class StatusScreen extends StatefulWidget{final String myName;const StatusScreen({super.key,required this.myName});@override State<StatusScreen> createState()=>_StatusScreenState();}
 class _StatusScreenState extends State<StatusScreen>{
  final _picker=img.ImagePicker();bool _uploading=false;
- Future<void> _save(String type,{String text='',String? url})async{final u=(await FirebaseFirestore.instance.collection('users').doc(widget.myName).get()).data()??{};final user=FirebaseAuth.instance.currentUser;if(user==null)throw StateError('Please sign in again.');final now=DateTime.now();await FirebaseFirestore.instance.collection('statuses').add({'owner':widget.myName,'ownerUid':user.uid,'displayName':u['displayName']??widget.myName,'photoUrl':u['photoUrl'],'type':type,'text':text,'mediaUrl':url,'createdAt':Timestamp.fromDate(now),'expiresAt':Timestamp.fromDate(now.add(const Duration(hours:24)))});}
+ Future<void> _save(String type,{String text='',String? url})async{
+  final user=FirebaseAuth.instance.currentUser;
+  if(user==null)throw StateError('Please sign in again.');
+  final profile=(await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid).get()).data()??{};
+  final username=(profile['username']??'').toString().trim().toLowerCase();
+  if(username.isEmpty)throw StateError('Your username is not ready. Reopen your profile and try again.');
+  final now=DateTime.now();
+  await FirebaseFirestore.instance.collection('statuses').add({
+   'owner':username,
+   'ownerUid':user.uid,
+   'displayName':(profile['displayName']??widget.myName).toString(),
+   'photoUrl':profile['photoUrl'],
+   'type':type,
+   'text':text,
+   'mediaUrl':url,
+   'createdAt':Timestamp.fromDate(now),
+   'expiresAt':Timestamp.fromDate(now.add(const Duration(hours:24))),
+  });
+ }
  Future<void> _textStatus()async{final c=TextEditingController();final v=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Share text status'),content:TextField(controller:c,maxLength:500,maxLines:4,decoration:const InputDecoration(hintText:'What is happening?')),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('CANCEL')),ElevatedButton(onPressed:()=>Navigator.pop(ctx,c.text.trim()),child:const Text('SHARE'))]));c.dispose();if(v!=null&&v.isNotEmpty){try{await _save('text',text:v);}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));}}}
  Future<void> _photoStatus()async{final f=await _picker.pickImage(source:img.ImageSource.gallery,imageQuality:80);if(f==null)return;setState(()=>_uploading=true);try{final u=await uploadToCloudinary(File(f.path),'image');if(u==null)throw StateError('Upload failed');await _save('image',url:u);}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));}finally{if(mounted)setState(()=>_uploading=false);}}
  @override Widget build(BuildContext context)=>Column(children:[
