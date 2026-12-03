@@ -654,24 +654,9 @@ Future<void> _publishVerifiedEmailProfile(User user) async {
   });
 }
 
-// Publish a verified account before signing out, then reveal the AuthGate's
-// sign-in screen instead of leaving a pushed Settings/verification page open.
+// Sign out immediately. Profile/directory sync must never block logout;
+// AuthGate listens to userChanges() and switches to LoginScreen after signOut.
 Future<void> _signOutAndReturnToLogin(BuildContext context) async {
-  final user = FirebaseAuth.instance.currentUser;
-  if (user != null) {
-    try {
-      await user.reload();
-      final refreshed = FirebaseAuth.instance.currentUser;
-      if (refreshed != null && refreshed.emailVerified &&
-          !(refreshed.email ?? '').toLowerCase().endsWith('@hamzajani.app')) {
-        await refreshed.getIdToken(true);
-        await _publishVerifiedEmailProfile(refreshed);
-      }
-    } catch (e) {
-      // A directory sync failure must never prevent the user from signing out.
-      debugPrint('Pre-logout profile sync skipped: $e');
-    }
-  }
   await FirebaseAuth.instance.signOut();
   if (context.mounted) {
     Navigator.of(context, rootNavigator: true).popUntil((route) => route.isFirst);
@@ -1544,7 +1529,7 @@ class AccountSettingsScreen extends StatelessWidget {
             _row(context, 'Ad preferences for Status & Channels', onTap: () => _message(context, 'Ad preferences', 'Ad preferences are not available yet.')),
             _divider(),
             _row(context, 'Log out', danger: true, onTap: () async {
-              try { await FirebaseAuth.instance.signOut(); }
+              try { await _signOutAndReturnToLogin(context); }
               catch (e) { if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not log out: $e'))); }
             }),
           ]),
@@ -1708,21 +1693,30 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   // Startup profile publication is asynchronous, so tapping a chat immediately
   // after launch must not race it and show "username is not ready".
   Future<String> _ensureOwnChatUsername() async {
-    final initialUser = FirebaseAuth.instance.currentUser;
-    if (initialUser == null) throw StateError('Please sign in again.');
-    await initialUser.reload();
-    final user = FirebaseAuth.instance.currentUser ?? initialUser;
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) throw StateError('Please sign in again.');
     final db = FirebaseFirestore.instance;
-    var profile = await db.collection('publicProfiles').doc(user.uid).get();
+    DocumentSnapshot<Map<String, dynamic>> profile;
+    try {
+      profile = await db.collection('publicProfiles').doc(user.uid).get()
+          .timeout(const Duration(seconds: 10));
+    } on TimeoutException {
+      throw StateError('Could not load your chat profile. Check your connection and try again.');
+    }
     var username = (profile.data()?['username'] ?? '').toString().trim().toLowerCase();
 
     final email = (user.email ?? '').trim().toLowerCase();
     if (username.isEmpty && user.emailVerified &&
         email.isNotEmpty && !email.endsWith('@hamzajani.app')) {
-      await user.getIdToken(true);
-      await _publishVerifiedEmailProfile(user);
-      profile = await db.collection('publicProfiles').doc(user.uid).get();
-      username = (profile.data()?['username'] ?? '').toString().trim().toLowerCase();
+      try {
+        await user.getIdToken(true).timeout(const Duration(seconds: 10));
+        await _publishVerifiedEmailProfile(user).timeout(const Duration(seconds: 10));
+        profile = await db.collection('publicProfiles').doc(user.uid).get()
+            .timeout(const Duration(seconds: 10));
+        username = (profile.data()?['username'] ?? '').toString().trim().toLowerCase();
+      } on TimeoutException {
+        throw StateError('Your chat profile is still syncing. Please try again in a moment.');
+      }
     }
 
     if (username.isEmpty) {
@@ -1831,9 +1825,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _incomingSub = FirebaseFirestore.instance.collection('calls')
         .where('participantUids', arrayContains: uid)
         .snapshots().listen((snap) {
+      final now = DateTime.now();
       for (final doc in snap.docs) {
         final data = doc.data();
-        if (data['calleeUid'] == uid && data['status'] == 'calling') {
+        final callerUid = (data['callerUid'] ?? '').toString();
+        final createdAt = data['createdAt'];
+        // Ignore stale "calling" documents left behind by a previous session.
+        // Only a recent call explicitly addressed to this signed-in UID can ring.
+        final isRecent = createdAt is Timestamp &&
+            now.difference(createdAt.toDate()).abs() <= const Duration(minutes: 2);
+        if (data['calleeUid'] == uid &&
+            callerUid.isNotEmpty && callerUid != uid &&
+            data['status'] == 'calling' && isRecent) {
           _showIncoming(doc.id, (data['caller'] ?? 'Unknown').toString(), data['isVideo'] == true);
         }
       }
@@ -3017,7 +3020,7 @@ class _ChatScreenState extends State<ChatScreen> {
         'participants': ordered.map((entry) => entry.key).toList(),
         'participantUids': ordered.map((entry) => entry.value).toList(),
         'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
+      }, SetOptions(merge: true)).timeout(const Duration(seconds: 10));
       if (mounted) {
         setState(() {
           _chatReady = true;
@@ -3184,7 +3187,8 @@ class _ChatScreenState extends State<ChatScreen> {
     final saved = await FirebaseFirestore.instance
         .collection('savedContacts').doc(me.uid).collection('contacts')
         .where('username', isEqualTo: widget.otherName.trim().toLowerCase())
-        .limit(1).get();
+        .limit(1).get()
+        .timeout(const Duration(seconds: 10));
     if (saved.docs.isEmpty) {
       throw StateError('This person is not in your saved contacts. Add them by email first.');
     }
