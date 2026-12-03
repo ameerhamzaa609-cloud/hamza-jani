@@ -3001,7 +3001,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         SnackBar(content: Text('Could not start call: $e')),
       );
     }
-  }}
+  }
+}
 
 // ===== INCOMING CALL DIALOG - WITH RINGTONE =====
 class IncomingCallDialog extends StatelessWidget {
