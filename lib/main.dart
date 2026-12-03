@@ -12,6 +12,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:image_picker/image_picker.dart' as img;
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
@@ -4699,6 +4700,10 @@ class _CallScreenState extends State<CallScreen> {
   @override
   void initState() {
     super.initState();
+    // Keep the display awake while the user is actively on a call.
+    unawaited(WakelockPlus.enable().catchError((Object e) {
+      debugPrint('Could not keep call screen awake: $e');
+    }));
     _callTimeout = Timer(const Duration(seconds: 45), () async {
       if (!_connected && mounted) {
         try {
@@ -5143,6 +5148,9 @@ class _CallScreenState extends State<CallScreen> {
   }
   @override
   void dispose() {
+    unawaited(WakelockPlus.disable().catchError((Object e) {
+      debugPrint('Could not release call screen wakelock: $e');
+    }));
     _callTimeout?.cancel();
     _callSub?.cancel(); _candSub?.cancel();
     _pc?.close(); _localStream?.dispose(); _local.dispose(); _remote.dispose();
