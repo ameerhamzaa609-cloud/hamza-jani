@@ -3759,31 +3759,49 @@ class _ChatScreenState extends State<ChatScreen> {
         title: FutureBuilder<String>(
           future: _otherUidFuture,
           builder: (context, uidSnapshot) {
-            if (!uidSnapshot.hasData) return Text(widget.otherName);
+            if (!uidSnapshot.hasData) {
+              return Row(children: [
+                CircleAvatar(radius: 19, backgroundColor: const Color(0xFF332A16),
+                  child: Text(widget.otherName.isNotEmpty ? widget.otherName[0].toUpperCase() : '?',
+                    style: const TextStyle(color: Color(0xFFD4AF37)))),
+                const SizedBox(width: 10),
+                Expanded(child: Text(widget.otherName, maxLines: 1, overflow: TextOverflow.ellipsis)),
+              ]);
+            }
             return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
               stream: FirebaseFirestore.instance.collection('publicProfiles')
                   .doc(uidSnapshot.data!).snapshots(),
               builder: (context, profileSnapshot) {
                 final profile = profileSnapshot.data?.data();
                 final lastSeen = profile?['lastSeen'];
+                final photo = (profile?['photoUrl'] ?? profile?['photoURL'] ?? '').toString();
+                final display = (profile?['displayName'] ?? profile?['username'] ?? '').toString().trim();
+                final safeName = display.isNotEmpty && display != uidSnapshot.data
+                    ? display : widget.otherName;
                 final online = profile != null && profile['online'] == true &&
                     lastSeen is Timestamp &&
                     DateTime.now().difference(lastSeen.toDate()) <= const Duration(minutes: 2);
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      ((profile?['displayName'] ?? '').toString().trim().isNotEmpty &&
-                              (profile?['displayName'] ?? '').toString().trim() != uidSnapshot.data)
-                          ? (profile?['displayName'] ?? widget.otherName).toString()
-                          : widget.otherName,
-                      style: const TextStyle(fontSize: 18),
-                    ),
-                    Text(online ? 'Online' : 'Offline',
-                      style: TextStyle(fontSize: 11, color: online ? const Color(0xFFD4AF37) : Colors.white54)),
-                  ],
-                );
+                return Row(children: [
+                  CircleAvatar(
+                    radius: 19,
+                    backgroundColor: const Color(0xFF332A16),
+                    backgroundImage: photo.startsWith('http') ? NetworkImage(photo) : null,
+                    child: photo.startsWith('http') ? null : Text(
+                      safeName.isNotEmpty ? safeName[0].toUpperCase() : '?',
+                      style: const TextStyle(color: Color(0xFFD4AF37), fontWeight: FontWeight.bold)),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(safeName, maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 18)),
+                      Text(online ? 'Online' : 'Offline',
+                        style: TextStyle(fontSize: 11, color: online ? const Color(0xFFD4AF37) : Colors.white54)),
+                    ],
+                  )),
+                ]);
               },
             );
           },
