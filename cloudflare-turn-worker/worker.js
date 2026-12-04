@@ -12,6 +12,15 @@ export default {
       "Cache-Control": "no-store",
     };
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+    const url = new URL(request.url);
+    if (request.method === "GET" && url.pathname === "/health") {
+      return Response.json({
+        ok: Boolean(env.TURN_KEY_ID && env.TURN_API_TOKEN && env.FIREBASE_WEB_API_KEY),
+        turnKeyIdConfigured: Boolean(env.TURN_KEY_ID),
+        turnApiTokenConfigured: Boolean(env.TURN_API_TOKEN),
+        firebaseApiKeyConfigured: Boolean(env.FIREBASE_WEB_API_KEY),
+      }, { status: 200, headers: cors });
+    }
     if (request.method !== "POST") return Response.json({ error: "Method not allowed" }, { status: 405, headers: cors });
     if (!env.TURN_KEY_ID || !env.TURN_API_TOKEN || !env.FIREBASE_WEB_API_KEY) {
       return Response.json({ error: "TURN service is not configured" }, { status: 503, headers: cors });
@@ -37,12 +46,35 @@ export default {
           body: JSON.stringify({ ttl: 3600, customIdentifier: identity.users[0].localId }),
         },
       );
-      const payload = await turnResponse.json();
-      if (!turnResponse.ok || !Array.isArray(payload.iceServers)) {
-        return Response.json({ error: "Could not issue TURN credentials" }, { status: 502, headers: cors });
+      const responseText = await turnResponse.text();
+      let payload;
+      try { payload = responseText ? JSON.parse(responseText) : {}; }
+      catch (_) { payload = { rawResponse: responseText.slice(0, 500) }; }
+      if (!turnResponse.ok || !Array.isArray(payload.iceServers) || payload.iceServers.length === 0) {
+        // Log provider diagnostics without ever logging the TURN secret or issued credentials.
+        console.error("Cloudflare TURN credential request failed", {
+          status: turnResponse.status,
+          response: payload,
+        });
+        return Response.json({
+          error: "Could not issue TURN credentials",
+          upstreamStatus: turnResponse.status,
+          providerErrors: Array.isArray(payload.errors) ? payload.errors : undefined,
+          providerMessage: typeof payload.message === "string" ? payload.message : undefined,
+        }, { status: 502, headers: cors });
+      }
+      const hasTurnUrl = payload.iceServers.some((server) => {
+        const urls = Array.isArray(server?.urls) ? server.urls : [server?.urls];
+        return urls.some((value) => typeof value === "string" &&
+          (value.toLowerCase().startsWith("turn:") || value.toLowerCase().startsWith("turns:")));
+      });
+      if (!hasTurnUrl) {
+        console.error("Cloudflare returned ICE servers without a TURN URL");
+        return Response.json({ error: "Cloudflare response contains no TURN relay URL" }, { status: 502, headers: cors });
       }
       return Response.json({ iceServers: payload.iceServers }, { status: 200, headers: cors });
-    } catch (_) {
+    } catch (error) {
+      console.error("TURN credential service exception", String(error));
       return Response.json({ error: "TURN credential service failed" }, { status: 500, headers: cors });
     }
   },
