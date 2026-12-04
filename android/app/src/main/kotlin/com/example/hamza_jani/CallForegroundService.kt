@@ -35,7 +35,12 @@ class CallForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
             stopSelf()
             return START_NOT_STICKY
         }
@@ -43,7 +48,7 @@ class CallForegroundService : Service() {
         val isVideo = intent?.getBooleanExtra(EXTRA_VIDEO, false) == true
         val notification: Notification = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CHANNEL_ID)
-                .setSmallIcon(applicationInfo.icon)
+                .setSmallIcon(android.R.drawable.sym_action_call)
                 .setContentTitle("Hamza Jani call active")
                 .setContentText(if (isVideo) "Video call in progress" else "Voice call in progress")
                 .setCategory(Notification.CATEGORY_CALL)
