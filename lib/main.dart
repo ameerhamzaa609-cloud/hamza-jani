@@ -4645,8 +4645,8 @@ class _CallScreenState extends State<CallScreen> {
     final iceServers = await _loadIceServers();
     _pc = await createPeerConnection({
       'iceServers': iceServers,
-      // Gather candidates early so direct peer-to-peer paths can be tested
-      // quickly while TURN remains optional.
+      // Use direct and relay candidates; TURN is selected when required.
+      'iceTransportPolicy': 'all',
       'iceCandidatePoolSize': 10,
     });
     _pc!.onTrack = (e) {
@@ -4788,29 +4788,54 @@ class _CallScreenState extends State<CallScreen> {
       debugPrint('TURN_CONFIG_URL is empty; trying multiple STUN servers. Some restrictive networks still require TURN.');
       return _directIceServers();
     }
-    try {
-      final user = FirebaseAuth.instance.currentUser;
-      if (user == null) throw StateError('You must be signed in to place a call');
-      final token = await user.getIdToken();
-      final response = await http.post(
-        Uri.parse(endpoint),
-        headers: {'Authorization': 'Bearer $token', 'Content-Type': 'application/json'},
-      ).timeout(const Duration(seconds: 10));
-      if (response.statusCode != 200) {
-        throw HttpException('TURN service returned ${response.statusCode}');
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) throw StateError('You must be signed in to place a call');
+    Object? lastError;
+    // Retry once for brief mobile-network or Worker cold-start failures.
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        final token = await user.getIdToken(true);
+        final response = await http.post(
+          Uri.parse(endpoint),
+          headers: {'Authorization': 'Bearer $token', 'Content-Type': 'application/json'},
+        ).timeout(const Duration(seconds: 12));
+        if (response.statusCode != 200) {
+          throw HttpException('TURN Worker HTTP ${response.statusCode}: ${response.body}');
+        }
+        final body = jsonDecode(response.body) as Map<String, dynamic>;
+        final rawServers = body['iceServers'];
+        if (rawServers is! List || rawServers.isEmpty) {
+          throw const FormatException('TURN Worker returned no ICE servers');
+        }
+        final servers = rawServers
+            .map((server) => Map<String, dynamic>.from(server as Map))
+            .toList();
+        final hasTurnRelay = servers.any((server) {
+          final urls = server['urls'];
+          final values = urls is String ? <String>[urls]
+              : urls is List ? urls.whereType<String>().toList()
+              : <String>[];
+          return values.any((url) =>
+              url.toLowerCase().startsWith('turn:') ||
+              url.toLowerCase().startsWith('turns:'));
+        });
+        if (!hasTurnRelay) {
+          throw const FormatException('TURN Worker response has no TURN relay URL');
+        }
+        _callStatus = 'TURN relay ready — connecting...';
+        debugPrint('TURN credentials loaded successfully (${servers.length} ICE server entries).');
+        return servers;
+      } catch (e) {
+        lastError = e;
+        debugPrint('TURN credential attempt ${attempt + 1} failed: $e');
+        if (attempt == 0) {
+          await Future<void>.delayed(const Duration(milliseconds: 700));
+        }
       }
-      final body = jsonDecode(response.body) as Map<String, dynamic>;
-      final servers = body['iceServers'];
-      if (servers is! List || servers.isEmpty) {
-        throw const FormatException('TURN service returned no ICE servers');
-      }
-      _callStatus = 'Connecting securely...';
-      return servers.map((server) => Map<String, dynamic>.from(server as Map)).toList();
-    } catch (e) {
-      debugPrint('TURN credentials unavailable: $e');
-      _callStatus = 'TURN unavailable — trying direct connection';
-      return _directIceServers();
     }
+    debugPrint('TURN credentials unavailable after retry: $lastError');
+    _callStatus = 'TURN unavailable: ${lastError.toString()} — trying direct connection';
+    return _directIceServers();
   }
 
   Future<void> _flushPendingCandidates() async {
