@@ -85,6 +85,7 @@ Future<void> playHamzaRingtone() async {
   try {
     await outgoingRingPlayer.stop();
     await incomingRingPlayer.setReleaseMode(ReleaseMode.loop);
+    await incomingRingPlayer.setVolume(1.0);
     await incomingRingPlayer.play(BytesSource(_makeIncomingRingtoneWav()));
   } catch (e) {
     debugPrint('Incoming ringtone failed: $e');
@@ -136,7 +137,7 @@ Uint8List _makeIncomingRingtoneWav() {
     final softHarmonic = frequency == 0
         ? 0.0
         : 0.22 * sin(2 * pi * frequency * 2 * t);
-    final sample = 0.17 * envelope * (fundamental + softHarmonic);
+    final sample = 0.52 * envelope * (fundamental + softHarmonic);
     header.setInt16(44 + i * 2, (sample * 32767).round(), Endian.little);
   }
   return bytes;
@@ -174,7 +175,7 @@ Uint8List _makeTelephoneRingbackWav() {
     final ringing = (t % seconds) < 2.0;
     var sample = 0.0;
     if (ringing) {
-      sample = (0.16 * (sin(2 * pi * 440 * t) + sin(2 * pi * 480 * t)) / 2);
+      sample = (0.45 * (sin(2 * pi * 440 * t) + sin(2 * pi * 480 * t)) / 2);
     }
     header.setInt16(44 + i * 2, (sample * 32767).round(), Endian.little);
   }
@@ -185,6 +186,7 @@ Future<void> playOutgoingRingback() async {
   try {
     await incomingRingPlayer.stop();
     await outgoingRingPlayer.setReleaseMode(ReleaseMode.loop);
+    await outgoingRingPlayer.setVolume(1.0);
     await outgoingRingPlayer.play(BytesSource(_makeTelephoneRingbackWav()));
   } catch (e) {
     debugPrint('Outgoing ringback failed: $e');
