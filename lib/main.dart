@@ -7,6 +7,7 @@ import 'dart:math' show cos, pi, sin;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -20,6 +21,8 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:record/record.dart';
+
+const MethodChannel _callForegroundChannel = MethodChannel('com.hamza_jani/call_service');
 
 
 // Resolve the signed-in account's public username from its canonical records.
@@ -1231,7 +1234,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
           }
           return ListView(
             children: snapshot.data!.docs.map((doc) {
-              final data = doc.data() as Map<String, dynamic>;
+              final data = doc.data();
               return ListTile(
                 leading: const CircleAvatar(backgroundColor: Color(0xFF2A2415), child: Icon(Icons.groups, color: Color(0xFFD4AF37))),
                 title: Text((data['name'] ?? 'Community').toString()),
@@ -1344,7 +1347,7 @@ class _CommunityChatScreenState extends State<CommunityChatScreen> {
                 reverse: true,
                 padding: const EdgeInsets.all(12),
                 children: snapshot.data!.docs.map((doc) {
-                  final data = doc.data() as Map<String, dynamic>;
+                  final data = doc.data();
                   final mine = data['senderUid'] == user.uid;
                   return Align(
                     alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
@@ -1729,6 +1732,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Future<List<Map<String, dynamic>>>? _emailSearchFuture;
   String? _emailSearchValue;
   Timer? _presenceHeartbeat;
+  late final Stream<QuerySnapshot<Map<String, dynamic>>> _chatsStream;
+  late final Stream<QuerySnapshot<Map<String, dynamic>>> _callsHistoryStream;
+  final Map<String, Future<DocumentSnapshot<Map<String, dynamic>>>> _profileLookups = {};
+  Future<String>? _ownUsernameFuture;
 
   String get myName {
     final user = FirebaseAuth.instance.currentUser;
@@ -1742,6 +1749,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid != null) {
+      _chatsStream = FirebaseFirestore.instance.collection('chats')
+          .where('participantUids', arrayContains: uid).snapshots();
+      _callsHistoryStream = FirebaseFirestore.instance.collection('calls')
+          .where('participantUids', arrayContains: uid).limit(100).snapshots();
+    } else {
+      _chatsStream = const Stream.empty();
+      _callsHistoryStream = const Stream.empty();
+    }
     WidgetsBinding.instance.addObserver(this);
     unawaited(_updatePresence(true));
     _presenceHeartbeat = Timer.periodic(
@@ -1975,7 +1992,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         return;
       }
       final data = call.data()!;
-      caller = (data['caller'] ?? caller).toString();
+      final callerUid = (data['callerUid'] ?? '').toString();
+      final callerProfile = callerUid.isEmpty
+          ? null
+          : (await FirebaseFirestore.instance.collection('publicProfiles').doc(callerUid).get()).data();
+      final savedCallerName = (data['callerUsername'] ??
+              callerProfile?['username'] ??
+              callerProfile?['displayName'] ??
+              data['caller'] ??
+              caller).toString().trim();
+      caller = savedCallerName.isEmpty || savedCallerName == callerUid
+          ? 'Hamza Jani user'
+          : savedCallerName;
       isVideo = data['isVideo'] == true;
     } catch (e) {
       debugPrint('Checking incoming call failed: $e');
@@ -2695,7 +2723,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ),
               onTap: username.isEmpty || uid.isEmpty ? null : () async {
                 try {
-                  final ownUsername = await resolveCurrentUsername();
+                  final ownUsername = await (_ownUsernameFuture ??= resolveCurrentUsername());
                   await _saveEmailSearchResult(person);
                   if (!mounted) return;
                   await Navigator.push(context, MaterialPageRoute(
@@ -2842,7 +2870,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     style: TextStyle(color: isUser ? const Color(0xFFD4AF37) : Colors.grey)),
                   onTap: isUser && username.isNotEmpty && matchedUid.isNotEmpty ? () async {
                     try {
-                      final ownUsername = await resolveCurrentUsername();
+                      final ownUsername = await (_ownUsernameFuture ??= resolveCurrentUsername());
                       if (!context.mounted) return;
                       await Navigator.push(context, MaterialPageRoute(builder: (_) =>
                         ChatScreen(myName: ownUsername, otherName: username, otherUid: matchedUid)));
@@ -2854,7 +2882,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   trailing: isUser ? Row(mainAxisSize: MainAxisSize.min, children: [
                     IconButton(tooltip: 'Message', icon: const Icon(Icons.chat, color: Color(0xFFD4AF37)), onPressed: username.isEmpty ? null : () async {
                       try {
-                        final ownUsername = await resolveCurrentUsername();
+                        final ownUsername = await (_ownUsernameFuture ??= resolveCurrentUsername());
                         if (!context.mounted) return;
                         await Navigator.push(context, MaterialPageRoute(builder: (_) =>
                           ChatScreen(myName: ownUsername, otherName: username, otherUid: matchedUid)));
@@ -2871,17 +2899,21 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     ]);
   }
 
+  Future<DocumentSnapshot<Map<String, dynamic>>> _profileLookup(String uid) {
+    return _profileLookups.putIfAbsent(uid, () =>
+        FirebaseFirestore.instance.collection('publicProfiles').doc(uid).get());
+  }
+
   Widget _chatsList() {
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return const Center(child: Text('Please sign in again.'));
-    return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance.collection('chats')
-          .where('participantUids', arrayContains: uid).snapshots(),
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: _chatsStream,
       builder: (context, snapshot) {
         if (snapshot.hasError) return Center(child: Text('Could not load chats: ${snapshot.error}'));
         if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
         final docs = snapshot.data!.docs.where((doc) {
-          final data = doc.data() as Map<String, dynamic>;
+          final data = doc.data();
           final names = (data['participants'] as List?)?.map((e) => e.toString()).toList() ?? <String>[];
           final uids = (data['participantUids'] as List?)?.map((e) => e.toString()).toList() ?? <String>[];
           final myIndex = uids.indexOf(uid);
@@ -2898,8 +2930,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               (data['lastMessage'] ?? '').toString().toLowerCase().contains(_search);
         }).toList()
           ..sort((a, b) {
-            final ad = a.data() as Map<String, dynamic>;
-            final bd = b.data() as Map<String, dynamic>;
+            final ad = a.data();
+            final bd = b.data();
             final at = ad['updatedAt'] as Timestamp?;
             final bt = bd['updatedAt'] as Timestamp?;
             if (at == null && bt == null) return 0;
@@ -2910,7 +2942,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         if (docs.isEmpty) return const Center(child: Text('No chats yet. Find a contact in Calls to start chatting.'));
         return ListView.builder(itemCount: docs.length, itemBuilder: (context, index) {
           final doc = docs[index];
-          final data = doc.data() as Map<String, dynamic>;
+          final data = doc.data();
           final names = (data['participants'] as List?)?.map((e) => e.toString()).toList() ?? <String>[];
           final uids = (data['participantUids'] as List?)?.map((e) => e.toString()).toList() ?? <String>[];
           final myIndex = uids.indexOf(uid);
@@ -2927,7 +2959,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
               minVerticalPadding: 8,
               leading: FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-                future: otherUid.isEmpty ? null : FirebaseFirestore.instance.collection('publicProfiles').doc(otherUid).get(),
+                future: otherUid.isEmpty ? null : _profileLookup(otherUid),
                 builder: (context, profile) {
                   final p = profile.data?.data() ?? <String, dynamic>{};
                   final photo = (p['photoURL'] ?? p['photoUrl'] ?? p['avatarUrl'] ?? '').toString();
@@ -2942,7 +2974,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ),
               title: Row(children: [
                 Expanded(child: FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-                  future: otherUid.isEmpty ? null : FirebaseFirestore.instance.collection('publicProfiles').doc(otherUid).get(),
+                  future: otherUid.isEmpty ? null : _profileLookup(otherUid),
                   builder: (context, profile) {
                     final p = profile.data?.data() ?? <String, dynamic>{};
                     final displayName = (p['displayName'] ?? '').toString().trim();
@@ -2970,7 +3002,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 try {
                   final me = FirebaseAuth.instance.currentUser;
                   if (me == null) throw StateError('Please sign in again.');
-                  final ownUsername = await resolveCurrentUsername();
+                  final ownUsername = await (_ownUsernameFuture ??= resolveCurrentUsername());
                   if (otherUid.isEmpty) throw StateError('This chat has no linked user account. Search and add this user again.');
                   if (!context.mounted) return;
                   await Navigator.push(context, MaterialPageRoute(builder: (_) =>
@@ -2989,8 +3021,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Widget _historyList() {
-    return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance.collection('calls').where('participantUids', arrayContains: FirebaseAuth.instance.currentUser?.uid).limit(100).snapshots(),
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: _callsHistoryStream,
       builder: (c, s) {
         if (s.hasError) {
           return Center(
@@ -3016,10 +3048,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         if (s.data!.docs.isEmpty) return const Center(child: Text('No call history yet'));
         final historyDocs = List<QueryDocumentSnapshot>.from(s.data!.docs);
         historyDocs.sort((a, b) {
-          final aData = a.data() as Map<String, dynamic>;
-          final bData = b.data() as Map<String, dynamic>;
-          final aTime = aData['createdAt'] as Timestamp?;
-          final bTime = bData['createdAt'] as Timestamp?;
+          final aData = a.data();
+          final bData = b.data();
+          final aTime = aData?['createdAt'] as Timestamp?;
+          final bTime = bData?['createdAt'] as Timestamp?;
           if (aTime == null && bTime == null) return 0;
           if (aTime == null) return 1;
           if (bTime == null) return -1;
@@ -3417,6 +3449,8 @@ class _ChatScreenState extends State<ChatScreen> {
       await FirebaseFirestore.instance.collection('calls').doc(callId).set({
         'caller': widget.myName,
         'callee': widget.otherName,
+        'callerUsername': widget.myName.trim().toLowerCase(),
+        'calleeUsername': widget.otherName.trim().toLowerCase(),
         'callerUid': me.uid,
         'calleeUid': otherUid,
         'participantUids': [me.uid, otherUid],
@@ -3725,31 +3759,49 @@ class _ChatScreenState extends State<ChatScreen> {
         title: FutureBuilder<String>(
           future: _otherUidFuture,
           builder: (context, uidSnapshot) {
-            if (!uidSnapshot.hasData) return Text(widget.otherName);
+            if (!uidSnapshot.hasData) {
+              return Row(children: [
+                CircleAvatar(radius: 19, backgroundColor: const Color(0xFF332A16),
+                  child: Text(widget.otherName.isNotEmpty ? widget.otherName[0].toUpperCase() : '?',
+                    style: const TextStyle(color: Color(0xFFD4AF37)))),
+                const SizedBox(width: 10),
+                Expanded(child: Text(widget.otherName, maxLines: 1, overflow: TextOverflow.ellipsis)),
+              ]);
+            }
             return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
               stream: FirebaseFirestore.instance.collection('publicProfiles')
                   .doc(uidSnapshot.data!).snapshots(),
               builder: (context, profileSnapshot) {
                 final profile = profileSnapshot.data?.data();
                 final lastSeen = profile?['lastSeen'];
+                final photo = (profile?['photoUrl'] ?? profile?['photoURL'] ?? '').toString();
+                final display = (profile?['displayName'] ?? profile?['username'] ?? '').toString().trim();
+                final safeName = display.isNotEmpty && display != uidSnapshot.data
+                    ? display : widget.otherName;
                 final online = profile != null && profile['online'] == true &&
                     lastSeen is Timestamp &&
                     DateTime.now().difference(lastSeen.toDate()) <= const Duration(minutes: 2);
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      ((profile?['displayName'] ?? '').toString().trim().isNotEmpty &&
-                              (profile?['displayName'] ?? '').toString().trim() != uidSnapshot.data)
-                          ? (profile?['displayName'] ?? widget.otherName).toString()
-                          : widget.otherName,
-                      style: const TextStyle(fontSize: 18),
-                    ),
-                    Text(online ? 'Online' : 'Offline',
-                      style: TextStyle(fontSize: 11, color: online ? const Color(0xFFD4AF37) : Colors.white54)),
-                  ],
-                );
+                return Row(children: [
+                  CircleAvatar(
+                    radius: 19,
+                    backgroundColor: const Color(0xFF332A16),
+                    backgroundImage: photo.startsWith('http') ? NetworkImage(photo) : null,
+                    child: photo.startsWith('http') ? null : Text(
+                      safeName.isNotEmpty ? safeName[0].toUpperCase() : '?',
+                      style: const TextStyle(color: Color(0xFFD4AF37), fontWeight: FontWeight.bold)),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(safeName, maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 18)),
+                      Text(online ? 'Online' : 'Offline',
+                        style: TextStyle(fontSize: 11, color: online ? const Color(0xFFD4AF37) : Colors.white54)),
+                    ],
+                  )),
+                ]);
               },
             );
           },
@@ -3821,10 +3873,10 @@ class _ChatScreenState extends State<ChatScreen> {
                 }
                 final msgs = List<QueryDocumentSnapshot>.from(s.data!.docs)
                   ..sort((a, b) {
-                    final aData = a.data() as Map<String, dynamic>;
-                    final bData = b.data() as Map<String, dynamic>;
-                    final aValue = aData['createdAt'];
-                    final bValue = bData['createdAt'];
+                    final aData = a.data();
+                    final bData = b.data();
+                    final aValue = aData?['createdAt'];
+                    final bValue = bData?['createdAt'];
                     final aTime = aValue is Timestamp ? aValue : null;
                     final bTime = bValue is Timestamp ? bValue : null;
                     if (aTime == null && bTime == null) return 0;
@@ -4838,11 +4890,21 @@ class _CallScreenState extends State<CallScreen> {
   String _callStatus = 'Starting call...';
   StreamSubscription? _callSub; StreamSubscription? _candSub;
   Timer? _callTimeout;
+  Timer? _reconnectTimer;
   bool _remoteDescriptionReady = false;
+  bool _initialOfferApplied = false;
+  bool _initialAnswerApplied = false;
   bool _handlingOffer = false;
   bool _handlingAnswer = false;
+  bool _handlingRestartOffer = false;
+  bool _handlingRestartAnswer = false;
+  bool _restartInProgress = false;
   bool _ending = false;
-  final List<RTCIceCandidate> _pendingCandidates = [];
+  int _iceGeneration = 0;
+  int _lastHandledRestartGeneration = 0;
+  int _lastAppliedRestartAnswerGeneration = 0;
+  int _iceRestartAttempts = 0;
+  final Map<int, List<RTCIceCandidate>> _pendingCandidatesByGeneration = {};
   final TextEditingController _inCallMsgController = TextEditingController();
   bool _showInCallChat = false;
   bool _inCallChatLoading = false;
@@ -4878,6 +4940,13 @@ class _CallScreenState extends State<CallScreen> {
     // Start calls on the private earpiece; the in-call button can switch to loudspeaker.
     await Helper.setSpeakerphoneOn(false);
     _localStream = await navigator.mediaDevices.getUserMedia({'audio': true, 'video': widget.isVideo ? {'facingMode': 'user'} : false});
+    // Promote an accepted, permission-granted call to an Android foreground
+    // service so the OS is aware that microphone/camera capture is ongoing.
+    try {
+      await _callForegroundChannel.invokeMethod<bool>('start', {'isVideo': widget.isVideo});
+    } catch (e) {
+      debugPrint('Could not start Android call foreground service: $e');
+    }
     _local.srcObject = _localStream;
     final iceServers = await _loadIceServers();
     _pc = await createPeerConnection({
@@ -4897,7 +4966,13 @@ class _CallScreenState extends State<CallScreen> {
       if (!mounted) return;
       final label = state.toString().split('.').last;
       if (label.toLowerCase().contains('failed')) {
-        setState(() => _callStatus = 'Direct network path failed. This network may require a TURN relay.');
+        setState(() => _callStatus = 'Network path failed; attempting to reconnect...');
+        _scheduleIceRestart(delay: const Duration(seconds: 1));
+      } else if (label.toLowerCase().contains('disconnected')) {
+        setState(() => _callStatus = widget.isCaller
+            ? 'Network interrupted; attempting recovery...'
+            : 'Network interrupted; waiting for the caller to reconnect...');
+        _scheduleIceRestart(delay: const Duration(seconds: 5));
       } else if (label.toLowerCase().contains('checking')) {
         setState(() => _callStatus = 'Checking network path...');
       } else if (label.toLowerCase().contains('connected') || label.toLowerCase().contains('completed')) {
@@ -4910,7 +4985,8 @@ class _CallScreenState extends State<CallScreen> {
         await FirebaseFirestore.instance.collection('calls').doc(widget.callId).collection('candidates').add({
           'from': widget.myName,
           'fromUid': FirebaseAuth.instance.currentUser?.uid,
-          'candidate': c.candidate, 'sdpMid': c.sdpMid, 'sdpMLineIndex': c.sdpMLineIndex,
+          'candidate': c.candidate, 'sdpMid': c.sdpMid,
+          'sdpMLineIndex': c.sdpMLineIndex, 'generation': _iceGeneration,
         });
       } catch (e) { debugPrint('Saving ICE candidate failed: $e'); }
     };
@@ -4919,6 +4995,9 @@ class _CallScreenState extends State<CallScreen> {
       debugPrint('WebRTC peer connection state: $state');
       if (state == RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
         _callTimeout?.cancel();
+        _reconnectTimer?.cancel();
+        _restartInProgress = false;
+        _iceRestartAttempts = 0;
         unawaited(stopRingtone());
         setState(() { _connected = true; _callStatus = 'Connected'; });
         unawaited(FirebaseFirestore.instance.collection('calls').doc(widget.callId)
@@ -4928,9 +5007,13 @@ class _CallScreenState extends State<CallScreen> {
       } else if (state == RTCPeerConnectionState.RTCPeerConnectionStateConnecting) {
         setState(() => _callStatus = 'Connecting audio and video...');
       } else if (state == RTCPeerConnectionState.RTCPeerConnectionStateFailed) {
-        setState(() => _callStatus = 'Connection failed. This network may require a TURN relay.');
+        setState(() => _callStatus = 'Connection failed; attempting network recovery...');
+        _scheduleIceRestart(delay: const Duration(seconds: 1));
       } else if (state == RTCPeerConnectionState.RTCPeerConnectionStateDisconnected) {
-        setState(() => _callStatus = 'Reconnecting...');
+        setState(() => _callStatus = widget.isCaller
+            ? 'Connection interrupted; attempting recovery...'
+            : 'Connection interrupted; waiting for the caller to reconnect...');
+        _scheduleIceRestart(delay: const Duration(seconds: 5));
       }
     };
     // Wait for every local audio/video track to be attached before creating SDP.
@@ -4948,12 +5031,13 @@ class _CallScreenState extends State<CallScreen> {
       var d = doc.data()!;
       if (widget.isCaller && ['accepted','connected','ended','missed','rejected'].contains(d['status'])) unawaited(stopRingtone());
       if (d['status'] == 'ended' || d['status'] == 'missed' || d['status'] == 'rejected') { _endLocal(); return; }
-      if (!widget.isCaller && d['offer'] != null && !_handlingOffer && !_remoteDescriptionReady) {
+      if (!widget.isCaller && d['offer'] != null && !_handlingOffer && !_initialOfferApplied) {
         _handlingOffer = true;
         try {
           await _pc!.setRemoteDescription(RTCSessionDescription(d['offer']['sdp'], d['offer']['type']));
+          _initialOfferApplied = true;
           _remoteDescriptionReady = true;
-          await _flushPendingCandidates();
+          await _flushPendingCandidates(_iceGeneration);
           final answer = await _pc!.createAnswer();
           await _pc!.setLocalDescription(answer);
           await FirebaseFirestore.instance.collection('calls').doc(widget.callId).set(
@@ -4962,14 +5046,74 @@ class _CallScreenState extends State<CallScreen> {
           _handlingOffer = false;
         }
       }
-      if (widget.isCaller && d['answer'] != null && !_handlingAnswer && !_remoteDescriptionReady) {
+      if (widget.isCaller && d['answer'] != null && !_handlingAnswer && !_initialAnswerApplied) {
         _handlingAnswer = true;
         try {
           await _pc!.setRemoteDescription(RTCSessionDescription(d['answer']['sdp'], d['answer']['type']));
+          _initialAnswerApplied = true;
           _remoteDescriptionReady = true;
-          await _flushPendingCandidates();
+          await _flushPendingCandidates(_iceGeneration);
         } finally {
           _handlingAnswer = false;
+        }
+      }
+
+      final restartGeneration = (d['restartGeneration'] as num?)?.toInt() ?? 0;
+      if (!widget.isCaller &&
+          restartGeneration > _lastHandledRestartGeneration &&
+          d['restartOffer'] is Map &&
+          !_handlingRestartOffer) {
+        _handlingRestartOffer = true;
+        try {
+          _iceGeneration = restartGeneration;
+          _remoteDescriptionReady = false;
+          _pendingCandidatesByGeneration.removeWhere((generation, _) => generation < restartGeneration);
+          final restartOffer = Map<String, dynamic>.from(d['restartOffer'] as Map);
+          await _pc!.setRemoteDescription(
+            RTCSessionDescription(restartOffer['sdp'] as String?, restartOffer['type'] as String?),
+          );
+          _remoteDescriptionReady = true;
+          await _flushPendingCandidates(restartGeneration);
+          final restartAnswer = await _pc!.createAnswer();
+          await _pc!.setLocalDescription(restartAnswer);
+          await FirebaseFirestore.instance.collection('calls').doc(widget.callId).set({
+            'restartAnswer': restartAnswer.toMap(),
+            'restartAnswerGeneration': restartGeneration,
+            'status': 'reconnecting',
+          }, SetOptions(merge: true));
+          _lastHandledRestartGeneration = restartGeneration;
+        } catch (e) {
+          debugPrint('Applying ICE restart offer failed: $e');
+          if (mounted) setState(() => _callStatus = 'Could not complete network recovery');
+        } finally {
+          _handlingRestartOffer = false;
+        }
+      }
+
+      final restartAnswerGeneration = (d['restartAnswerGeneration'] as num?)?.toInt() ?? 0;
+      if (widget.isCaller &&
+          restartAnswerGeneration == _iceGeneration &&
+          restartAnswerGeneration > _lastAppliedRestartAnswerGeneration &&
+          d['restartAnswer'] is Map &&
+          !_handlingRestartAnswer) {
+        _handlingRestartAnswer = true;
+        try {
+          final restartAnswer = Map<String, dynamic>.from(d['restartAnswer'] as Map);
+          await _pc!.setRemoteDescription(
+            RTCSessionDescription(restartAnswer['sdp'] as String?, restartAnswer['type'] as String?),
+          );
+          _remoteDescriptionReady = true;
+          await _flushPendingCandidates(restartAnswerGeneration);
+          _lastAppliedRestartAnswerGeneration = restartAnswerGeneration;
+          _restartInProgress = false;
+          _reconnectTimer?.cancel();
+          if (mounted) setState(() => _callStatus = 'Network restored; reconnecting media...');
+        } catch (e) {
+          debugPrint('Applying ICE restart answer failed: $e');
+          _restartInProgress = false;
+          _scheduleIceRestart(delay: const Duration(seconds: 2));
+        } finally {
+          _handlingRestartAnswer = false;
         }
       }
     }, onError: (e) { debugPrint('Call signaling listener failed: $e'); if (mounted) _endCall(); });
@@ -4987,10 +5131,12 @@ class _CallScreenState extends State<CallScreen> {
               cd['sdpMid'] as String?,
               (cd['sdpMLineIndex'] as num?)?.toInt(),
             );
-            if (_remoteDescriptionReady) {
+            final generation = (cd['generation'] as num?)?.toInt() ?? 0;
+            if (generation < _iceGeneration) continue;
+            if (_remoteDescriptionReady && generation == _iceGeneration) {
               _pc!.addCandidate(candidate).catchError((e) => debugPrint('Adding ICE candidate failed: $e'));
             } else {
-              _pendingCandidates.add(candidate);
+              _pendingCandidatesByGeneration.putIfAbsent(generation, () => <RTCIceCandidate>[]).add(candidate);
             }
           }
         }
@@ -5050,12 +5196,70 @@ class _CallScreenState extends State<CallScreen> {
     }
   }
 
-  Future<void> _flushPendingCandidates() async {
-    final pending = List<RTCIceCandidate>.from(_pendingCandidates);
-    _pendingCandidates.clear();
+  Future<void> _flushPendingCandidates(int generation) async {
+    final pending = List<RTCIceCandidate>.from(
+      _pendingCandidatesByGeneration.remove(generation) ?? const <RTCIceCandidate>[],
+    );
     for (final candidate in pending) {
       try { await _pc?.addCandidate(candidate); }
       catch (e) { debugPrint('Queued ICE candidate failed: $e'); }
+    }
+  }
+
+  void _scheduleIceRestart({required Duration delay}) {
+    if (!widget.isCaller || !mounted || _ending || _restartInProgress ||
+        _reconnectTimer?.isActive == true) return;
+    if (_iceRestartAttempts >= 2) {
+      setState(() => _callStatus = 'Connection could not be restored. Please end and call again.');
+      return;
+    }
+    _reconnectTimer = Timer(delay, () => unawaited(_restartIce()));
+  }
+
+  Future<void> _restartIce() async {
+    final pc = _pc;
+    if (!widget.isCaller || !mounted || _ending || pc == null ||
+        _restartInProgress || _iceRestartAttempts >= 2) return;
+
+    _restartInProgress = true;
+    _iceRestartAttempts += 1;
+    final generation = _iceGeneration + 1;
+    _iceGeneration = generation;
+    _remoteDescriptionReady = false;
+    _pendingCandidatesByGeneration.removeWhere((key, _) => key < generation);
+    if (mounted) {
+      setState(() => _callStatus = 'Restoring network connection (attempt $_iceRestartAttempts of 2)...');
+    }
+
+    try {
+      await pc.restartIce();
+      final offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      await FirebaseFirestore.instance.collection('calls').doc(widget.callId).set({
+        'restartGeneration': generation,
+        'restartOffer': offer.toMap(),
+        'restartRequestedAt': FieldValue.serverTimestamp(),
+        'status': 'reconnecting',
+      }, SetOptions(merge: true)).timeout(const Duration(seconds: 10));
+
+      _reconnectTimer?.cancel();
+      _reconnectTimer = Timer(const Duration(seconds: 12), () {
+        if (!mounted || _ending || !_restartInProgress) return;
+        _restartInProgress = false;
+        if (_iceRestartAttempts < 2) {
+          _scheduleIceRestart(delay: const Duration(seconds: 2));
+        } else {
+          setState(() => _callStatus = 'Connection could not be restored. Please end and call again.');
+        }
+      });
+    } catch (e) {
+      debugPrint('ICE restart attempt failed: $e');
+      _restartInProgress = false;
+      if (_iceRestartAttempts < 2) {
+        _scheduleIceRestart(delay: const Duration(seconds: 2));
+      } else if (mounted) {
+        setState(() => _callStatus = 'Connection could not be restored. Please end and call again.');
+      }
     }
   }
 
@@ -5309,6 +5513,7 @@ class _CallScreenState extends State<CallScreen> {
     if (_ending) return;
     _ending = true;
     _callTimeout?.cancel();
+    _reconnectTimer?.cancel();
     if (mounted) {
       final navigator = Navigator.of(context);
       if (navigator.canPop()) navigator.pop();
@@ -5317,6 +5522,11 @@ class _CallScreenState extends State<CallScreen> {
     // route has closed. Do not wait for network or media cleanup before exit.
   }
   Future<void> _disposeCallResources() async {
+    try {
+      await _callForegroundChannel.invokeMethod<bool>('stop');
+    } catch (e) {
+      debugPrint('Could not stop Android call foreground service: $e');
+    }
     try { await stopRingtone(); } catch (e) { debugPrint('Call ringtone cleanup failed: $e'); }
     try { await _callSub?.cancel(); } catch (e) { debugPrint('Call listener cleanup failed: $e'); }
     try { await _candSub?.cancel(); } catch (e) { debugPrint('ICE listener cleanup failed: $e'); }
@@ -5338,6 +5548,7 @@ class _CallScreenState extends State<CallScreen> {
       debugPrint('Could not release call screen wakelock: $e');
     }));
     _callTimeout?.cancel();
+    _reconnectTimer?.cancel();
     unawaited(_disposeCallResources());
     _inCallMsgController.dispose();
     super.dispose();
