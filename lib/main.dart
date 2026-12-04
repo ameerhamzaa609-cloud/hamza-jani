@@ -1796,6 +1796,62 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Future<void> _setupPush() async {
     try {
+      // A data-only incoming-call push is rendered by the background isolate
+      // as a local full-screen notification. Handle taps here as well as FCM
+      // notification taps so a terminated app opens the actual call screen.
+      await localNotif.initialize(
+        const InitializationSettings(
+          android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+        ),
+        onDidReceiveNotificationResponse: (response) {
+          final payload = response.payload;
+          if (payload == null || payload.isEmpty) return;
+          try {
+            final decoded = jsonDecode(payload);
+            if (decoded is! Map) return;
+            final data = Map<String, dynamic>.from(decoded);
+            if (data['type'] == 'call' || data.containsKey('callId')) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (!mounted) return;
+                _showIncoming(
+                  (data['callId'] ?? '').toString(),
+                  (data['caller'] ?? data['senderName'] ?? 'Unknown').toString(),
+                  data['isVideo'] == true || data['isVideo'] == 'true',
+                );
+              });
+            }
+          } catch (e) {
+            debugPrint('Call notification payload could not be opened: $e');
+          }
+        },
+      );
+
+      // Android may start the process directly from a local notification
+      // without delivering an FCM getInitialMessage event.
+      final notificationLaunch = await localNotif.getNotificationAppLaunchDetails();
+      final launchPayload = notificationLaunch?.notificationResponse?.payload;
+      if (notificationLaunch?.didNotificationLaunchApp == true &&
+          launchPayload != null && launchPayload.isNotEmpty) {
+        try {
+          final decoded = jsonDecode(launchPayload);
+          if (decoded is Map) {
+            final data = Map<String, dynamic>.from(decoded);
+            if (data['type'] == 'call' || data.containsKey('callId')) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (!mounted) return;
+                _showIncoming(
+                  (data['callId'] ?? '').toString(),
+                  (data['caller'] ?? data['senderName'] ?? 'Unknown').toString(),
+                  data['isVideo'] == true || data['isVideo'] == 'true',
+                );
+              });
+            }
+          }
+        } catch (e) {
+          debugPrint('Launched call notification payload could not be opened: $e');
+        }
+      }
+
       await FirebaseMessaging.instance.setAutoInitEnabled(true);
       final permission = await FirebaseMessaging.instance.requestPermission(
         alert: true, badge: true, sound: true,
