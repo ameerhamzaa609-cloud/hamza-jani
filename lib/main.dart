@@ -1325,7 +1325,7 @@ class _CommunityChatScreenState extends State<CommunityChatScreen> {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return const Scaffold(body: Center(child: Text('Please sign in again.')));
     final messages = FirebaseFirestore.instance.collection('communities')
-        .doc(widget.communityId).collection('messages').orderBy('createdAt').snapshots();
+        .doc(widget.communityId).collection('messages').orderBy('createdAt', descending: true).limit(100).snapshots();
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.communityName),
@@ -3794,7 +3794,8 @@ class _ChatScreenState extends State<ChatScreen> {
                     ),
                   )
                 : StreamBuilder<QuerySnapshot>(
-              stream: FirebaseFirestore.instance.collection('chats').doc(chatId).collection('messages').snapshots(),
+              stream: FirebaseFirestore.instance.collection('chats').doc(chatId).collection('messages')
+                  .orderBy('createdAt', descending: true).limit(100).snapshots(),
               builder: (c, s) {
                 if (s.hasError) return Center(child: Padding(padding: const EdgeInsets.all(20), child: Text('Cannot load messages from Firebase: ${s.error}', textAlign: TextAlign.center)));
                 if (s.connectionState == ConnectionState.waiting && !s.hasData) {
@@ -5185,7 +5186,7 @@ class _CallScreenState extends State<CallScreen> {
       return const Center(child: CircularProgressIndicator(color: Color(0xFFD4AF37)));
     }
     final stream = FirebaseFirestore.instance.collection('chats').doc(_inCallChatId)
-        .collection('messages').orderBy('createdAt').snapshots();
+        .collection('messages').orderBy('createdAt', descending: true).limit(50).snapshots();
     return Container(
       decoration: BoxDecoration(
         color: const Color(0xFF171717),
