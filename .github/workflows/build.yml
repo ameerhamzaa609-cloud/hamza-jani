@@ -6,6 +6,7 @@ on:
     branches:
       - main
       - repair/android-build-and-auth
+      - fix/call-ice-reconnect
 
 permissions:
   contents: read
