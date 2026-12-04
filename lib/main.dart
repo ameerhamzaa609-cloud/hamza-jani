@@ -3050,8 +3050,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         historyDocs.sort((a, b) {
           final aData = a.data();
           final bData = b.data();
-          final aTime = aData['createdAt'] as Timestamp?;
-          final bTime = bData['createdAt'] as Timestamp?;
+          final aTime = aData?['createdAt'] as Timestamp?;
+          final bTime = bData?['createdAt'] as Timestamp?;
           if (aTime == null && bTime == null) return 0;
           if (aTime == null) return 1;
           if (bTime == null) return -1;
@@ -3857,8 +3857,8 @@ class _ChatScreenState extends State<ChatScreen> {
                   ..sort((a, b) {
                     final aData = a.data();
                     final bData = b.data();
-                    final aValue = aData['createdAt'];
-                    final bValue = bData['createdAt'];
+                    final aValue = aData?['createdAt'];
+                    final bValue = bData?['createdAt'];
                     final aTime = aValue is Timestamp ? aValue : null;
                     final bTime = bValue is Timestamp ? bValue : null;
                     if (aTime == null && bTime == null) return 0;
