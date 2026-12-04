@@ -48,7 +48,7 @@ class CallForegroundService : Service() {
 
         val isVideo = intent?.getBooleanExtra(EXTRA_VIDEO, false) == true
         val openCallIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
         val contentPendingIntent = PendingIntent.getActivity(
             this,
