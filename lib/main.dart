@@ -7,6 +7,8 @@ import 'dart:math' show cos, pi, sin;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
+const MethodChannel _callForegroundChannel = MethodChannel('com.hamza_jani/call_service');
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -4888,6 +4890,13 @@ class _CallScreenState extends State<CallScreen> {
     // Start calls on the private earpiece; the in-call button can switch to loudspeaker.
     await Helper.setSpeakerphoneOn(false);
     _localStream = await navigator.mediaDevices.getUserMedia({'audio': true, 'video': widget.isVideo ? {'facingMode': 'user'} : false});
+    // Promote an accepted, permission-granted call to an Android foreground
+    // service so the OS is aware that microphone/camera capture is ongoing.
+    try {
+      await _callForegroundChannel.invokeMethod<bool>('start', {'isVideo': widget.isVideo});
+    } catch (e) {
+      debugPrint('Could not start Android call foreground service: $e');
+    }
     _local.srcObject = _localStream;
     final iceServers = await _loadIceServers();
     _pc = await createPeerConnection({
@@ -5463,6 +5472,11 @@ class _CallScreenState extends State<CallScreen> {
     // route has closed. Do not wait for network or media cleanup before exit.
   }
   Future<void> _disposeCallResources() async {
+    try {
+      await _callForegroundChannel.invokeMethod<bool>('stop');
+    } catch (e) {
+      debugPrint('Could not stop Android call foreground service: $e');
+    }
     try { await stopRingtone(); } catch (e) { debugPrint('Call ringtone cleanup failed: $e'); }
     try { await _callSub?.cancel(); } catch (e) { debugPrint('Call listener cleanup failed: $e'); }
     try { await _candSub?.cancel(); } catch (e) { debugPrint('ICE listener cleanup failed: $e'); }
