@@ -1234,7 +1234,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
           }
           return ListView(
             children: snapshot.data!.docs.map((doc) {
-              final data = doc.data() as Map<String, dynamic>;
+              final data = doc.data();
               return ListTile(
                 leading: const CircleAvatar(backgroundColor: Color(0xFF2A2415), child: Icon(Icons.groups, color: Color(0xFFD4AF37))),
                 title: Text((data['name'] ?? 'Community').toString()),
@@ -1347,7 +1347,7 @@ class _CommunityChatScreenState extends State<CommunityChatScreen> {
                 reverse: true,
                 padding: const EdgeInsets.all(12),
                 children: snapshot.data!.docs.map((doc) {
-                  final data = doc.data() as Map<String, dynamic>;
+                  final data = doc.data();
                   final mine = data['senderUid'] == user.uid;
                   return Align(
                     alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
@@ -2902,7 +2902,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         if (snapshot.hasError) return Center(child: Text('Could not load chats: ${snapshot.error}'));
         if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
         final docs = snapshot.data!.docs.where((doc) {
-          final data = doc.data() as Map<String, dynamic>;
+          final data = doc.data();
           final names = (data['participants'] as List?)?.map((e) => e.toString()).toList() ?? <String>[];
           final uids = (data['participantUids'] as List?)?.map((e) => e.toString()).toList() ?? <String>[];
           final myIndex = uids.indexOf(uid);
@@ -2919,8 +2919,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               (data['lastMessage'] ?? '').toString().toLowerCase().contains(_search);
         }).toList()
           ..sort((a, b) {
-            final ad = a.data() as Map<String, dynamic>;
-            final bd = b.data() as Map<String, dynamic>;
+            final ad = a.data();
+            final bd = b.data();
             final at = ad['updatedAt'] as Timestamp?;
             final bt = bd['updatedAt'] as Timestamp?;
             if (at == null && bt == null) return 0;
@@ -2931,7 +2931,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         if (docs.isEmpty) return const Center(child: Text('No chats yet. Find a contact in Calls to start chatting.'));
         return ListView.builder(itemCount: docs.length, itemBuilder: (context, index) {
           final doc = docs[index];
-          final data = doc.data() as Map<String, dynamic>;
+          final data = doc.data();
           final names = (data['participants'] as List?)?.map((e) => e.toString()).toList() ?? <String>[];
           final uids = (data['participantUids'] as List?)?.map((e) => e.toString()).toList() ?? <String>[];
           final myIndex = uids.indexOf(uid);
@@ -3037,8 +3037,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         if (s.data!.docs.isEmpty) return const Center(child: Text('No call history yet'));
         final historyDocs = List<QueryDocumentSnapshot>.from(s.data!.docs);
         historyDocs.sort((a, b) {
-          final aData = a.data() as Map<String, dynamic>;
-          final bData = b.data() as Map<String, dynamic>;
+          final aData = a.data();
+          final bData = b.data();
           final aTime = aData['createdAt'] as Timestamp?;
           final bTime = bData['createdAt'] as Timestamp?;
           if (aTime == null && bTime == null) return 0;
@@ -3842,8 +3842,8 @@ class _ChatScreenState extends State<ChatScreen> {
                 }
                 final msgs = List<QueryDocumentSnapshot>.from(s.data!.docs)
                   ..sort((a, b) {
-                    final aData = a.data() as Map<String, dynamic>;
-                    final bData = b.data() as Map<String, dynamic>;
+                    final aData = a.data();
+                    final bData = b.data();
                     final aValue = aData['createdAt'];
                     final bValue = bData['createdAt'];
                     final aTime = aValue is Timestamp ? aValue : null;
