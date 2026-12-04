@@ -4978,7 +4978,7 @@ class _CallScreenState extends State<CallScreen> {
           await _pc!.setRemoteDescription(RTCSessionDescription(d['offer']['sdp'], d['offer']['type']));
           _initialOfferApplied = true;
           _remoteDescriptionReady = true;
-          await _flushPendingCandidates();
+          await _flushPendingCandidates(_iceGeneration);
           final answer = await _pc!.createAnswer();
           await _pc!.setLocalDescription(answer);
           await FirebaseFirestore.instance.collection('calls').doc(widget.callId).set(
