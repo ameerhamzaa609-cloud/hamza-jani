@@ -1732,6 +1732,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Future<List<Map<String, dynamic>>>? _emailSearchFuture;
   String? _emailSearchValue;
   Timer? _presenceHeartbeat;
+  late final Stream<QuerySnapshot<Map<String, dynamic>>> _chatsStream;
+  late final Stream<QuerySnapshot<Map<String, dynamic>>> _callsHistoryStream;
+  final Map<String, Future<DocumentSnapshot<Map<String, dynamic>>>> _profileLookups = {};
+  Future<String>? _ownUsernameFuture;
 
   String get myName {
     final user = FirebaseAuth.instance.currentUser;
@@ -1745,6 +1749,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid != null) {
+      _chatsStream = FirebaseFirestore.instance.collection('chats')
+          .where('participantUids', arrayContains: uid).snapshots();
+      _callsHistoryStream = FirebaseFirestore.instance.collection('calls')
+          .where('participantUids', arrayContains: uid).limit(100).snapshots();
+    } else {
+      _chatsStream = const Stream.empty();
+      _callsHistoryStream = const Stream.empty();
+    }
     WidgetsBinding.instance.addObserver(this);
     unawaited(_updatePresence(true));
     _presenceHeartbeat = Timer.periodic(
@@ -2698,7 +2712,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ),
               onTap: username.isEmpty || uid.isEmpty ? null : () async {
                 try {
-                  final ownUsername = await resolveCurrentUsername();
+                  final ownUsername = await (_ownUsernameFuture ??= resolveCurrentUsername());
                   await _saveEmailSearchResult(person);
                   if (!mounted) return;
                   await Navigator.push(context, MaterialPageRoute(
@@ -2845,7 +2859,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     style: TextStyle(color: isUser ? const Color(0xFFD4AF37) : Colors.grey)),
                   onTap: isUser && username.isNotEmpty && matchedUid.isNotEmpty ? () async {
                     try {
-                      final ownUsername = await resolveCurrentUsername();
+                      final ownUsername = await (_ownUsernameFuture ??= resolveCurrentUsername());
                       if (!context.mounted) return;
                       await Navigator.push(context, MaterialPageRoute(builder: (_) =>
                         ChatScreen(myName: ownUsername, otherName: username, otherUid: matchedUid)));
@@ -2857,7 +2871,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   trailing: isUser ? Row(mainAxisSize: MainAxisSize.min, children: [
                     IconButton(tooltip: 'Message', icon: const Icon(Icons.chat, color: Color(0xFFD4AF37)), onPressed: username.isEmpty ? null : () async {
                       try {
-                        final ownUsername = await resolveCurrentUsername();
+                        final ownUsername = await (_ownUsernameFuture ??= resolveCurrentUsername());
                         if (!context.mounted) return;
                         await Navigator.push(context, MaterialPageRoute(builder: (_) =>
                           ChatScreen(myName: ownUsername, otherName: username, otherUid: matchedUid)));
@@ -2874,12 +2888,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     ]);
   }
 
+  Future<DocumentSnapshot<Map<String, dynamic>>> _profileLookup(String uid) {
+    return _profileLookups.putIfAbsent(uid, () =>
+        FirebaseFirestore.instance.collection('publicProfiles').doc(uid).get());
+  }
+
   Widget _chatsList() {
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return const Center(child: Text('Please sign in again.'));
-    return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance.collection('chats')
-          .where('participantUids', arrayContains: uid).snapshots(),
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: _chatsStream,
       builder: (context, snapshot) {
         if (snapshot.hasError) return Center(child: Text('Could not load chats: ${snapshot.error}'));
         if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
@@ -2930,7 +2948,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
               minVerticalPadding: 8,
               leading: FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-                future: otherUid.isEmpty ? null : FirebaseFirestore.instance.collection('publicProfiles').doc(otherUid).get(),
+                future: otherUid.isEmpty ? null : _profileLookup(otherUid),
                 builder: (context, profile) {
                   final p = profile.data?.data() ?? <String, dynamic>{};
                   final photo = (p['photoURL'] ?? p['photoUrl'] ?? p['avatarUrl'] ?? '').toString();
@@ -2945,7 +2963,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ),
               title: Row(children: [
                 Expanded(child: FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-                  future: otherUid.isEmpty ? null : FirebaseFirestore.instance.collection('publicProfiles').doc(otherUid).get(),
+                  future: otherUid.isEmpty ? null : _profileLookup(otherUid),
                   builder: (context, profile) {
                     final p = profile.data?.data() ?? <String, dynamic>{};
                     final displayName = (p['displayName'] ?? '').toString().trim();
@@ -2973,7 +2991,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 try {
                   final me = FirebaseAuth.instance.currentUser;
                   if (me == null) throw StateError('Please sign in again.');
-                  final ownUsername = await resolveCurrentUsername();
+                  final ownUsername = await (_ownUsernameFuture ??= resolveCurrentUsername());
                   if (otherUid.isEmpty) throw StateError('This chat has no linked user account. Search and add this user again.');
                   if (!context.mounted) return;
                   await Navigator.push(context, MaterialPageRoute(builder: (_) =>
@@ -2992,8 +3010,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Widget _historyList() {
-    return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance.collection('calls').where('participantUids', arrayContains: FirebaseAuth.instance.currentUser?.uid).limit(100).snapshots(),
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: _callsHistoryStream,
       builder: (c, s) {
         if (s.hasError) {
           return Center(
