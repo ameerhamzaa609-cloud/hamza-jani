@@ -92,6 +92,8 @@ Future<void> playHamzaRingtone() async {
 }
 
 Uint8List _makeIncomingRingtoneWav() {
+  // Original Hamza Jani signature chime: a warm, six-note rising/falling
+  // phrase with soft note attacks and rests, repeated by the looping player.
   const sampleRate = 16000;
   const seconds = 4;
   const sampleCount = sampleRate * seconds;
@@ -118,19 +120,23 @@ Uint8List _makeIncomingRingtoneWav() {
   writeText(36, 'data');
   header.setUint32(40, dataLength, Endian.little);
 
+  const notes = <int>[659, 784, 988, 784, 880, 659, 0];
+  const noteLength = 0.28;
   for (var i = 0; i < sampleCount; i++) {
     final t = i / sampleRate;
-    final phase = t % seconds;
-    var frequency = 0.0;
-    if (phase < 0.32 || (phase >= 0.90 && phase < 1.22)) {
-      frequency = 784;
-    } else if ((phase >= 0.40 && phase < 0.72) ||
-        (phase >= 1.30 && phase < 1.62)) {
-      frequency = 988;
-    }
-    final sample = frequency == 0
+    final noteIndex = (t / noteLength).floor();
+    final frequency = noteIndex < notes.length ? notes[noteIndex] : 0;
+    final notePhase = t - noteIndex * noteLength;
+    final fadeIn = (notePhase / 0.025).clamp(0.0, 1.0);
+    final fadeOut = ((noteLength - notePhase) / 0.045).clamp(0.0, 1.0);
+    final envelope = fadeIn < fadeOut ? fadeIn : fadeOut;
+    final fundamental = frequency == 0
         ? 0.0
-        : 0.18 * sin(2 * pi * frequency * t);
+        : sin(2 * pi * frequency * t);
+    final softHarmonic = frequency == 0
+        ? 0.0
+        : 0.22 * sin(2 * pi * frequency * 2 * t);
+    final sample = 0.17 * envelope * (fundamental + softHarmonic);
     header.setInt16(44 + i * 2, (sample * 32767).round(), Endian.little);
   }
   return bytes;
