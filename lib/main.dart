@@ -1344,6 +1344,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
     ));
   }
 
+  Future<void> _testRingtone() async {
+    try {
+      await playHamzaRingtone();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Playing Hamza Jani ringtone for 8 seconds.')),
+      );
+      await Future<void>.delayed(const Duration(seconds: 8));
+      await incomingRingPlayer.stop();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not play ringtone: $e')),
+      );
+    }
+  }
+
   Future<void> _invite() async {
     await Clipboard.setData(ClipboardData(text: 'Join me on Hamza Jani! My username is @${widget.myName}.'));
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(
@@ -1377,6 +1393,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     bool show(String text) => q.isEmpty || text.toLowerCase().contains(q);
 
     final primary = <Widget>[];
+    if (show('Test ringtone')) primary.add(_tile(Icons.music_note, 'Test ringtone', subtitle: 'Play the incoming ringtone for 8 seconds', onTap: _testRingtone));
     if (show('Account')) primary.add(_tile(Icons.key_outlined, 'Account', onTap: _showAccount));
     if (show('Privacy')) primary.add(_tile(Icons.lock_outline, 'Privacy', onTap: () =>
       Navigator.push(context, MaterialPageRoute(builder: (_) => PrivacySettingsScreen(myName: widget.myName)))));
