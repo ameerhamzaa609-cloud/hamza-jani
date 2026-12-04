@@ -3,6 +3,7 @@ package com.example.hamza_jani
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -46,12 +47,24 @@ class CallForegroundService : Service() {
         }
 
         val isVideo = intent?.getBooleanExtra(EXTRA_VIDEO, false) == true
+        val openCallIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val contentPendingIntent = PendingIntent.getActivity(
+            this,
+            NOTIFICATION_ID,
+            openCallIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+        )
+
         val notification: Notification = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.sym_action_call)
                 .setContentTitle("Hamza Jani call active")
                 .setContentText(if (isVideo) "Video call in progress" else "Voice call in progress")
                 .setCategory(Notification.CATEGORY_CALL)
+                .setContentIntent(contentPendingIntent)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .build()
@@ -61,6 +74,7 @@ class CallForegroundService : Service() {
                 .setSmallIcon(applicationInfo.icon)
                 .setContentTitle("Hamza Jani call active")
                 .setContentText(if (isVideo) "Video call in progress" else "Voice call in progress")
+                .setContentIntent(contentPendingIntent)
                 .setOngoing(true)
                 .build()
         }
