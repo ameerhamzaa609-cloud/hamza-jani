@@ -4586,6 +4586,7 @@ class _CallScreenState extends State<CallScreen> {
   bool _muted = false; bool _speaker = false; bool _connected = false; bool _front = true;
   bool _localVideoExpanded = false;
   String _callStatus = 'Starting call...';
+  String? _turnDiagnostic;
   StreamSubscription? _callSub; StreamSubscription? _candSub;
   Timer? _callTimeout;
   bool _remoteDescriptionReady = false;
@@ -4662,7 +4663,7 @@ class _CallScreenState extends State<CallScreen> {
       if (label.toLowerCase().contains('failed')) {
         setState(() => _callStatus = 'Direct network path failed. This network may require a TURN relay.');
       } else if (label.toLowerCase().contains('checking')) {
-        setState(() => _callStatus = 'Checking network path...');
+        setState(() => _callStatus = 'Checking network path...${_turnDiagnostic == null ? "" : "\\n$_turnDiagnostic"}');
       } else if (label.toLowerCase().contains('connected') || label.toLowerCase().contains('completed')) {
         setState(() => _callStatus = 'Network path established; waiting for media...');
       }
@@ -4689,9 +4690,9 @@ class _CallScreenState extends State<CallScreen> {
                 SetOptions(merge: true))
             .catchError((Object e) => debugPrint('Updating connected call status failed: $e')));
       } else if (state == RTCPeerConnectionState.RTCPeerConnectionStateConnecting) {
-        setState(() => _callStatus = 'Connecting audio and video...');
+        setState(() => _callStatus = 'Connecting audio and video...${_turnDiagnostic == null ? "" : "\\n$_turnDiagnostic"}');
       } else if (state == RTCPeerConnectionState.RTCPeerConnectionStateFailed) {
-        setState(() => _callStatus = 'Connection failed. This network may require a TURN relay.');
+        setState(() => _callStatus = 'Connection failed. ${_turnDiagnostic ?? "Check TURN relay credentials and network access."}');
       } else if (state == RTCPeerConnectionState.RTCPeerConnectionStateDisconnected) {
         setState(() => _callStatus = 'Reconnecting...');
       }
@@ -4822,6 +4823,7 @@ class _CallScreenState extends State<CallScreen> {
         if (!hasTurnRelay) {
           throw const FormatException('TURN Worker response has no TURN relay URL');
         }
+        _turnDiagnostic = null;
         _callStatus = 'TURN relay ready — connecting...';
         debugPrint('TURN credentials loaded successfully (${servers.length} ICE server entries).');
         return servers;
@@ -4834,7 +4836,8 @@ class _CallScreenState extends State<CallScreen> {
       }
     }
     debugPrint('TURN credentials unavailable after retry: $lastError');
-    _callStatus = 'TURN unavailable: ${lastError.toString()} — trying direct connection';
+    _turnDiagnostic = 'TURN unavailable: ${lastError.toString()} — trying direct connection';
+    _callStatus = _turnDiagnostic!;
     return _directIceServers();
   }
 
