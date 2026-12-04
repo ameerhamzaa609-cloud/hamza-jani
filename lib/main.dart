@@ -5316,14 +5316,29 @@ class _CallScreenState extends State<CallScreen> {
     // dispose() releases WebRTC tracks, renderers, and listeners after the
     // route has closed. Do not wait for network or media cleanup before exit.
   }
+  Future<void> _disposeCallResources() async {
+    try { await stopRingtone(); } catch (e) { debugPrint('Call ringtone cleanup failed: $e'); }
+    try { await _callSub?.cancel(); } catch (e) { debugPrint('Call listener cleanup failed: $e'); }
+    try { await _candSub?.cancel(); } catch (e) { debugPrint('ICE listener cleanup failed: $e'); }
+    try { await _pc?.close(); } catch (e) { debugPrint('Peer connection cleanup failed: $e'); }
+    final tracks = _localStream?.getTracks() ?? <MediaStreamTrack>[];
+    for (final track in tracks) {
+      try { await track.stop(); } catch (e) { debugPrint('Media track stop failed: $e'); }
+    }
+    _local.srcObject = null;
+    _remote.srcObject = null;
+    try { await _localStream?.dispose(); } catch (e) { debugPrint('Local media stream cleanup failed: $e'); }
+    try { await _local.dispose(); } catch (e) { debugPrint('Local video renderer cleanup failed: $e'); }
+    try { await _remote.dispose(); } catch (e) { debugPrint('Remote video renderer cleanup failed: $e'); }
+  }
+
   @override
   void dispose() {
     unawaited(WakelockPlus.disable().catchError((Object e) {
       debugPrint('Could not release call screen wakelock: $e');
     }));
     _callTimeout?.cancel();
-    _callSub?.cancel(); _candSub?.cancel();
-    _pc?.close(); _localStream?.dispose(); _local.dispose(); _remote.dispose();
+    unawaited(_disposeCallResources());
     _inCallMsgController.dispose();
     super.dispose();
   }
