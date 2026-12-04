@@ -1992,7 +1992,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         return;
       }
       final data = call.data()!;
-      caller = (data['caller'] ?? caller).toString();
+      final callerUid = (data['callerUid'] ?? '').toString();
+      final callerProfile = callerUid.isEmpty
+          ? null
+          : (await FirebaseFirestore.instance.collection('publicProfiles').doc(callerUid).get()).data();
+      final savedCallerName = (data['callerUsername'] ??
+              callerProfile?['username'] ??
+              callerProfile?['displayName'] ??
+              data['caller'] ??
+              caller).toString().trim();
+      caller = savedCallerName.isEmpty || savedCallerName == callerUid
+          ? 'Hamza Jani user'
+          : savedCallerName;
       isVideo = data['isVideo'] == true;
     } catch (e) {
       debugPrint('Checking incoming call failed: $e');
@@ -3438,6 +3449,8 @@ class _ChatScreenState extends State<ChatScreen> {
       await FirebaseFirestore.instance.collection('calls').doc(callId).set({
         'caller': widget.myName,
         'callee': widget.otherName,
+        'callerUsername': widget.myName.trim().toLowerCase(),
+        'calleeUsername': widget.otherName.trim().toLowerCase(),
         'callerUid': me.uid,
         'calleeUid': otherUid,
         'participantUids': [me.uid, otherUid],
