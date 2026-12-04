@@ -4840,6 +4840,8 @@ class _CallScreenState extends State<CallScreen> {
   Timer? _callTimeout;
   Timer? _reconnectTimer;
   bool _remoteDescriptionReady = false;
+  bool _initialOfferApplied = false;
+  bool _initialAnswerApplied = false;
   bool _handlingOffer = false;
   bool _handlingAnswer = false;
   bool _handlingRestartOffer = false;
@@ -4970,10 +4972,11 @@ class _CallScreenState extends State<CallScreen> {
       var d = doc.data()!;
       if (widget.isCaller && ['accepted','connected','ended','missed','rejected'].contains(d['status'])) unawaited(stopRingtone());
       if (d['status'] == 'ended' || d['status'] == 'missed' || d['status'] == 'rejected') { _endLocal(); return; }
-      if (!widget.isCaller && d['offer'] != null && !_handlingOffer && !_remoteDescriptionReady) {
+      if (!widget.isCaller && d['offer'] != null && !_handlingOffer && !_initialOfferApplied) {
         _handlingOffer = true;
         try {
           await _pc!.setRemoteDescription(RTCSessionDescription(d['offer']['sdp'], d['offer']['type']));
+          _initialOfferApplied = true;
           _remoteDescriptionReady = true;
           await _flushPendingCandidates();
           final answer = await _pc!.createAnswer();
@@ -4984,10 +4987,11 @@ class _CallScreenState extends State<CallScreen> {
           _handlingOffer = false;
         }
       }
-      if (widget.isCaller && d['answer'] != null && !_handlingAnswer && !_remoteDescriptionReady) {
+      if (widget.isCaller && d['answer'] != null && !_handlingAnswer && !_initialAnswerApplied) {
         _handlingAnswer = true;
         try {
           await _pc!.setRemoteDescription(RTCSessionDescription(d['answer']['sdp'], d['answer']['type']));
+          _initialAnswerApplied = true;
           _remoteDescriptionReady = true;
           await _flushPendingCandidates(_iceGeneration);
         } finally {
