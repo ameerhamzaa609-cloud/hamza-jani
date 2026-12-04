@@ -4661,7 +4661,7 @@ class _CallScreenState extends State<CallScreen> {
       if (!mounted) return;
       final label = state.toString().split('.').last;
       if (label.toLowerCase().contains('failed')) {
-        setState(() => _callStatus = 'Direct network path failed. This network may require a TURN relay.');
+        setState(() => _callStatus = 'Network path failed. ${_turnDiagnostic ?? "This network may require a working TURN relay."}');
       } else if (label.toLowerCase().contains('checking')) {
         setState(() => _callStatus = 'Checking network path...${_turnDiagnostic == null ? "" : "\\n$_turnDiagnostic"}');
       } else if (label.toLowerCase().contains('connected') || label.toLowerCase().contains('completed')) {
