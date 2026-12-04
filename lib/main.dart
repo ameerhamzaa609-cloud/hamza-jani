@@ -1341,6 +1341,7 @@ class _CommunityChatScreenState extends State<CommunityChatScreen> {
               if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
               if (snapshot.data!.docs.isEmpty) return const Center(child: Text('Start the community conversation.'));
               return ListView(
+                reverse: true,
                 padding: const EdgeInsets.all(12),
                 children: snapshot.data!.docs.map((doc) {
                   final data = doc.data() as Map<String, dynamic>;
@@ -5216,6 +5217,7 @@ class _CallScreenState extends State<CallScreen> {
               final docs = snapshot.data!.docs;
               if (docs.isEmpty) return const Center(child: Text('Say hello while you talk.', style: TextStyle(color: Colors.white54)));
               return ListView.builder(
+                reverse: true,
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 itemCount: docs.length,
                 itemBuilder: (context, index) {
