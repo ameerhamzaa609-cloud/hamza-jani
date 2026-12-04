@@ -7,6 +7,9 @@ on:
       - main
       - repair/android-build-and-auth
       - fix/call-ice-reconnect
+  pull_request:
+    branches:
+      - repair/android-build-and-auth
 
 permissions:
   contents: read
