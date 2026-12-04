@@ -4843,6 +4843,7 @@ class _CallScreenState extends State<CallScreen> {
   bool _handlingOffer = false;
   bool _handlingAnswer = false;
   bool _handlingRestartOffer = false;
+  bool _handlingRestartAnswer = false;
   bool _restartInProgress = false;
   bool _ending = false;
   int _iceGeneration = 0;
@@ -5030,7 +5031,9 @@ class _CallScreenState extends State<CallScreen> {
       if (widget.isCaller &&
           restartAnswerGeneration == _iceGeneration &&
           restartAnswerGeneration > _lastAppliedRestartAnswerGeneration &&
-          d['restartAnswer'] is Map) {
+          d['restartAnswer'] is Map &&
+          !_handlingRestartAnswer) {
+        _handlingRestartAnswer = true;
         try {
           final restartAnswer = Map<String, dynamic>.from(d['restartAnswer'] as Map);
           await _pc!.setRemoteDescription(
@@ -5046,6 +5049,8 @@ class _CallScreenState extends State<CallScreen> {
           debugPrint('Applying ICE restart answer failed: $e');
           _restartInProgress = false;
           _scheduleIceRestart(delay: const Duration(seconds: 2));
+        } finally {
+          _handlingRestartAnswer = false;
         }
       }
     }, onError: (e) { debugPrint('Call signaling listener failed: $e'); if (mounted) _endCall(); });
