@@ -3187,6 +3187,8 @@ class _ChatScreenState extends State<ChatScreen> {
   String? _replyToId;
   late final Future<String> _otherUidFuture;
   Timer? _presenceRefreshTimer;
+  final Set<String> _readReceiptPendingIds = <String>{};
+  final Set<String> _readReceiptDoneIds = <String>{};
 
   @override
   void initState() {
@@ -3597,11 +3599,16 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _markMessageRead(QueryDocumentSnapshot message) async {
     final data = message.data() as Map<String, dynamic>;
     final me = FirebaseAuth.instance.currentUser;
-    if (me == null || data['recipientUid'] != me.uid || data['readAt'] != null) return;
+    if (me == null || data['recipientUid'] != me.uid || data['readAt'] != null ||
+        _readReceiptPendingIds.contains(message.id) || _readReceiptDoneIds.contains(message.id)) return;
+    _readReceiptPendingIds.add(message.id);
     try {
       await message.reference.update({'readAt': FieldValue.serverTimestamp()});
+      _readReceiptDoneIds.add(message.id);
     } catch (e) {
       debugPrint('Read receipt update failed: $e');
+    } finally {
+      _readReceiptPendingIds.remove(message.id);
     }
   }
 
