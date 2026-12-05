@@ -45,6 +45,8 @@ service cloud.firestore {
           'uid', 'username', 'displayName', 'displayNameLower', 'photoUrl', 'coverPhotoUrl', 'online',
           'discoverableByPhone', 'phoneNumber', 'phoneSearch'
         ])
+        && (!('coverPhotoUrl' in request.resource.data)
+          || request.resource.data.coverPhotoUrl is string)
         && (
           request.resource.data.discoverableByPhone == true
           || (
