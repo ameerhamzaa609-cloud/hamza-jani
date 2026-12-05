@@ -52,6 +52,12 @@ async function main() {
     const alice = env.authenticatedContext('alice').firestore();
     const bob = env.authenticatedContext('bob').firestore();
     const outsider = env.authenticatedContext('outsider').firestore();
+    const verifiedAlice = env.authenticatedContext('alice', {
+      email: 'alice@example.com', email_verified: true,
+    }).firestore();
+    const verifiedBob = env.authenticatedContext('bob', {
+      email: 'bob@example.com', email_verified: true,
+    }).firestore();
     const phoneUser = env.authenticatedContext('phone-user', {
       phone_number: '+971501234567',
     }).firestore();
@@ -68,6 +74,8 @@ async function main() {
       username: 'user_alice12',
       displayName: 'Alice',
       discoverableByPhone: false,
+      displayNameLower: 'alice',
+      coverPhotoUrl: 'https://example.com/cover.jpg',
     }));
     await assertFails(setDoc(doc(alice, 'publicProfiles/alice'), {
       uid: 'alice',
@@ -79,6 +87,27 @@ async function main() {
       username: 'user_alice12',
       discoverableByPhone: false,
       phoneNumber: '+971501234567',
+    }));
+
+    // Profile lookup documents: exact username reads are signed-in only;
+    // writes are owner-scoped, and email lookup is verified-owner only.
+    await assertSucceeds(setDoc(doc(alice, 'usernameDirectory/alice'), {
+      uid: 'alice', username: 'alice', displayName: 'Alice',
+      photoUrl: '', coverPhotoUrl: 'https://example.com/cover.jpg',
+      online: true,
+    }));
+    await assertFails(setDoc(doc(bob, 'usernameDirectory/alice'), {
+      uid: 'bob', username: 'alice', displayName: 'Spoofed',
+    }));
+    await assertSucceeds(setDoc(doc(verifiedAlice, 'emailDirectory/alice@example.com'), {
+      uid: 'alice', email: 'alice@example.com', username: 'alice',
+      displayName: 'Alice', photoUrl: '',
+      coverPhotoUrl: 'https://example.com/cover.jpg', online: true,
+    }));
+    await assertFails(getDoc(doc(verifiedBob, 'emailDirectory/alice@example.com')));
+    await assertFails(setDoc(doc(verifiedBob, 'emailDirectory/alice@example.com'), {
+      uid: 'bob', email: 'alice@example.com', username: 'alice',
+      displayName: 'Spoofed',
     }));
 
     // Saved contacts: support the exact private records written by the app.

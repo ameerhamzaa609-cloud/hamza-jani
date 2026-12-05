@@ -20,6 +20,8 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:record/record.dart';
+import 'package:google_mlkit_language_id/google_mlkit_language_id.dart';
+import 'package:google_mlkit_translation/google_mlkit_translation.dart';
 
 
 // ===== HAMZA JANI - CLOUDINARY =====
@@ -3331,20 +3333,52 @@ class _ChatScreenState extends State<ChatScreen> {
     final data = message.data() as Map<String, dynamic>;
     final original = (data['text'] ?? '').toString().trim();
     if (original.isEmpty) return;
+
+    LanguageIdentifier? identifier;
+    OnDeviceTranslator? translator;
     try {
-      final settings = await FirebaseFirestore.instance.collection('users').doc(widget.myName).get();
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null) throw StateError('Please sign in again to translate messages.');
+
+      // Read the signed-in owner's private preference document, never a
+      // display-name keyed document or another user's profile.
+      final settings = await FirebaseFirestore.instance
+          .collection('users').doc(user.uid).get();
       final language = (settings.data()?['preferredLanguage'] ?? 'English').toString();
-      final callable = FirebaseFunctions.instance.httpsCallable('translateMessage');
-      final result = await callable.call({'text': original, 'targetLanguage': language});
-      final response = result.data;
-      final translated = response is Map ? (response['translation'] ?? '').toString() : '';
+      final target = TranslateLanguage.values.firstWhere(
+        (item) => item.name.toLowerCase() == language.toLowerCase(),
+        orElse: () => TranslateLanguage.english,
+      );
+
+      identifier = LanguageIdentifier(confidenceThreshold: 0.5);
+      final sourceCode = await identifier.identifyLanguage(original);
+      if (sourceCode == 'und') {
+        throw StateError('Could not identify the message language. Try a longer message.');
+      }
+      final sourceMatches = TranslateLanguage.values.where(
+        (item) => item.bcpCode.toLowerCase() == sourceCode.toLowerCase(),
+      ).toList();
+      final source = sourceMatches.isEmpty ? null : sourceMatches.first;
+      if (source == null) {
+        throw StateError('This message language is not supported for on-device translation.');
+      }
+
+      final translated = source == target
+          ? original
+          : await (() async {
+              translator = OnDeviceTranslator(
+                sourceLanguage: source,
+                targetLanguage: target,
+              );
+              return translator!.translateText(original);
+            })();
       if (translated.trim().isEmpty) throw StateError('No translation was returned.');
       if (!mounted) return;
       await showDialog<void>(
         context: context,
         builder: (dialogContext) => AlertDialog(
           backgroundColor: const Color(0xFF171717),
-          title: Text('Translation • $language', style: const TextStyle(color: Color(0xFFD4AF37))),
+          title: Text('Translation • ${target.name}', style: const TextStyle(color: Color(0xFFD4AF37))),
           content: SingleChildScrollView(child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
@@ -3365,6 +3399,9 @@ class _ChatScreenState extends State<ChatScreen> {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Translation is not ready: $e')),
       );
+    } finally {
+      await translator?.close();
+      await identifier?.close();
     }
   }
 
@@ -4068,8 +4105,22 @@ class ProfileHubScreen extends StatelessWidget {
                 final data = snapshot.data?.data() ?? <String, dynamic>{};
                 final displayName = (data['displayName'] ?? user?.displayName ?? myName).toString();
                 final photo = (data['photoUrl'] ?? user?.photoURL)?.toString();
+                final cover = (data['coverPhotoUrl'] ?? '').toString();
                 final about = (data['about'] ?? 'Hey there! I am using Hamza Jani.').toString();
                 return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  if (cover.isNotEmpty) ...[
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(16),
+                      child: Image.network(
+                        cover,
+                        width: double.infinity,
+                        height: 150,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                  ],
                   Align(alignment: Alignment.centerLeft, child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
                     decoration: BoxDecoration(color: cardColor, borderRadius: BorderRadius.circular(28)),
@@ -4171,6 +4222,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   String? _verificationId;
   String _phoneMessage = '';
   String? _photo;
+  String? _coverPhoto;
   String? _phone;
   String? _loadError;
 
@@ -4202,6 +4254,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       final data = <String, dynamic>{...publicData, ...userData};
       _name.text = (data['displayName'] ?? data['username'] ?? user.displayName ?? widget.myName).toString();
       _photo = (data['photoUrl'] ?? user.photoURL)?.toString();
+      _coverPhoto = data['coverPhotoUrl']?.toString();
       _phone = (data['phoneNumber'] ?? user.phoneNumber)?.toString();
       _phoneController.text = _phone ?? '';
       _discoverable = data['discoverableByPhone'] != false;
@@ -4310,6 +4363,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         'displayName': name,
         'displayNameLower': name.toLowerCase(),
         'photoUrl': _photo,
+        'coverPhotoUrl': _coverPhoto,
         'discoverableByPhone': _discoverable,
         if (_discoverable && _phone != null) 'phoneNumber': _phone,
         if (_discoverable && phoneDigits != null && phoneDigits.isNotEmpty)
@@ -4325,6 +4379,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         'displayName': name,
         'displayNameLower': name.toLowerCase(),
         'photoUrl': _photo,
+        'coverPhotoUrl': _coverPhoto,
         'discoverableByPhone': _discoverable,
         'online': true,
         if (_discoverable && _phone != null) 'phoneNumber': _phone,
@@ -4342,6 +4397,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         'username': publicUsername.toLowerCase(),
         'displayName': name,
         'photoUrl': _photo ?? '',
+        'coverPhotoUrl': _coverPhoto ?? '',
         'online': true,
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
@@ -4354,6 +4410,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           'username': publicUsername.toLowerCase(),
           'displayName': name,
           'photoUrl': _photo ?? '',
+          'coverPhotoUrl': _coverPhoto ?? '',
           'online': true,
           'updatedAt': FieldValue.serverTimestamp(),
         }, SetOptions(merge: true));
@@ -4368,6 +4425,42 @@ class _ProfileScreenState extends State<ProfileScreen> {
       );
     } finally {
       if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _changeCoverPhoto() async {
+    try {
+      final file = await _picker.pickImage(
+        source: img.ImageSource.gallery,
+        imageQuality: 82,
+        maxWidth: 1800,
+        maxHeight: 1000,
+      );
+      if (file == null) return;
+      setState(() => _loading = true);
+      final url = await uploadToCloudinary(File(file.path), 'image');
+      if (url == null) throw StateError('Cover photo upload failed. Please try again.');
+      final user = _user;
+      if (user == null) throw StateError('Please sign in again.');
+      await _userRef.set({'coverPhotoUrl': url}, SetOptions(merge: true));
+      await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid)
+          .set({'coverPhotoUrl': url}, SetOptions(merge: true));
+      final username = widget.myName.toLowerCase();
+      await FirebaseFirestore.instance.collection('usernameDirectory').doc(username)
+          .set({'coverPhotoUrl': url, 'updatedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true));
+      final verifiedEmail = user.email?.trim().toLowerCase();
+      if (verifiedEmail != null && verifiedEmail.isNotEmpty && user.emailVerified) {
+        await FirebaseFirestore.instance.collection('emailDirectory').doc(verifiedEmail)
+            .set({'coverPhotoUrl': url, 'updatedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true));
+      }
+      if (mounted) setState(() { _coverPhoto = url; _loading = false; });
+    } catch (e) {
+      if (mounted) {
+        setState(() => _loading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not update cover photo: $e')),
+        );
+      }
     }
   }
 
@@ -4430,6 +4523,47 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     child: Text('Some profile details could not be loaded. You can still update your profile. ($_loadError)',
                       style: const TextStyle(color: Colors.orangeAccent)),
                   ),
+                GestureDetector(
+                  onTap: _changeCoverPhoto,
+                  child: Container(
+                    height: 150,
+                    width: double.infinity,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF332A16),
+                      borderRadius: BorderRadius.circular(16),
+                      image: _coverPhoto != null && _coverPhoto!.isNotEmpty
+                          ? DecorationImage(image: NetworkImage(_coverPhoto!), fit: BoxFit.cover)
+                          : null,
+                    ),
+                    child: Stack(
+                      children: [
+                        if (_coverPhoto == null || _coverPhoto!.isEmpty)
+                          const Center(child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.panorama_outlined, color: Color(0xFFD4AF37), size: 34),
+                              SizedBox(height: 6),
+                              Text('Add a cover photo', style: TextStyle(color: Colors.white70)),
+                            ],
+                          )),
+                        Positioned(
+                          right: 10,
+                          bottom: 10,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(20)),
+                            child: const Row(mainAxisSize: MainAxisSize.min, children: [
+                              Icon(Icons.camera_alt, size: 16, color: Color(0xFFD4AF37)),
+                              SizedBox(width: 6),
+                              Text('EDIT COVER', style: TextStyle(color: Colors.white, fontSize: 11)),
+                            ]),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 18),
                 Center(
                   child: GestureDetector(
                     onTap: _changePhoto,
