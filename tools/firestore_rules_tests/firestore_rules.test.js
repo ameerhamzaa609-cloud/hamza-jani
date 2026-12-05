@@ -75,6 +75,14 @@ async function main() {
     if (alicePublicProfile.data().coverPhotoUrl !== 'https://example.com/alice-cover.jpg') {
       throw new Error('Public profile cover photo was not readable.');
     }
+    // Normalized display-name field supports case-insensitive public discovery.
+    await assertSucceeds(updateDoc(doc(alice, 'publicProfiles/alice'), {
+      displayNameLower: 'alice',
+    }));
+    // Normalized display-name field supports case-insensitive public discovery.
+    await assertSucceeds(updateDoc(doc(alice, 'publicProfiles/alice'), {
+      displayNameLower: 'alice',
+    }));
     await assertFails(setDoc(doc(alice, 'publicProfiles/alice'), {
       uid: 'alice',
       username: '+971501234567',
@@ -101,6 +109,7 @@ async function main() {
       uid: 'bob',
       username: 'bob',
       name: 'Bob',
+      photoUrl: 'https://example.com/bob.jpg',
     }));
     await assertSucceeds(setDoc(doc(alice, 'savedContacts/alice/contacts/bob-phone'), {
       contactType: 'phone_match',
