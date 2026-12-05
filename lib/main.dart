@@ -3569,31 +3569,49 @@ class _ChatScreenState extends State<ChatScreen> {
         title: FutureBuilder<String>(
           future: _otherUidFuture,
           builder: (context, uidSnapshot) {
-            if (!uidSnapshot.hasData) return Text(widget.otherName);
+            if (!uidSnapshot.hasData) {
+              return Row(children: [
+                CircleAvatar(radius: 19, backgroundColor: const Color(0xFF332A16),
+                  child: Text(widget.otherName.isNotEmpty ? widget.otherName[0].toUpperCase() : '?')),
+                const SizedBox(width: 9),
+                Text(widget.otherName),
+              ]);
+            }
             return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
               stream: FirebaseFirestore.instance.collection('publicProfiles')
                   .doc(uidSnapshot.data!).snapshots(),
               builder: (context, profileSnapshot) {
                 final profile = profileSnapshot.data?.data();
+                final photoUrl = (profile?['photoUrl'] ?? '').toString().trim();
                 final lastSeen = profile?['lastSeen'];
                 final online = profile != null && profile['online'] == true &&
                     lastSeen is Timestamp &&
                     DateTime.now().difference(lastSeen.toDate()) <= const Duration(minutes: 2);
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      ((profile?['displayName'] ?? '').toString().trim().isNotEmpty &&
-                              (profile?['displayName'] ?? '').toString().trim() != uidSnapshot.data)
-                          ? (profile?['displayName'] ?? widget.otherName).toString()
-                          : widget.otherName,
-                      style: const TextStyle(fontSize: 18),
+                final displayName = ((profile?['displayName'] ?? '').toString().trim().isNotEmpty &&
+                        (profile?['displayName'] ?? '').toString().trim() != uidSnapshot.data)
+                    ? (profile?['displayName'] ?? widget.otherName).toString()
+                    : widget.otherName;
+                return Row(children: [
+                  CircleAvatar(
+                    radius: 19,
+                    backgroundColor: const Color(0xFF332A16),
+                    backgroundImage: photoUrl.startsWith('https://') ? NetworkImage(photoUrl) : null,
+                    child: photoUrl.startsWith('https://') ? null : Text(
+                      displayName.isNotEmpty ? displayName[0].toUpperCase() : '?',
+                      style: const TextStyle(color: Color(0xFFD4AF37)),
                     ),
-                    Text(online ? 'Online' : 'Offline',
-                      style: TextStyle(fontSize: 11, color: online ? const Color(0xFFD4AF37) : Colors.white54)),
-                  ],
-                );
+                  ),
+                  const SizedBox(width: 9),
+                  Flexible(child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(displayName, style: const TextStyle(fontSize: 18), overflow: TextOverflow.ellipsis),
+                      Text(online ? 'Online' : 'Offline',
+                        style: TextStyle(fontSize: 11, color: online ? const Color(0xFFD4AF37) : Colors.white54)),
+                    ],
+                  )),
+                ]);
               },
             );
           },
@@ -5157,6 +5175,43 @@ class _CallScreenState extends State<CallScreen> {
     _inCallMsgController.dispose();
     super.dispose();
   }
+  Widget _buildOtherCallAvatar({double radius = 60}) {
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: FirebaseFirestore.instance.collection('calls').doc(widget.callId).snapshots(),
+      builder: (context, callSnapshot) {
+        final call = callSnapshot.data?.data();
+        final myUid = FirebaseAuth.instance.currentUser?.uid ?? '';
+        final callerUid = (call?['callerUid'] ?? '').toString();
+        final calleeUid = (call?['calleeUid'] ?? '').toString();
+        final otherUid = myUid == callerUid ? calleeUid : callerUid;
+        if (otherUid.isEmpty) {
+          return CircleAvatar(
+            radius: radius,
+            backgroundColor: const Color(0xFF332A16),
+            child: Text(widget.otherName.isNotEmpty ? widget.otherName[0].toUpperCase() : '?',
+              style: TextStyle(fontSize: radius * 0.65, color: const Color(0xFFD4AF37))),
+          );
+        }
+        return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+          stream: FirebaseFirestore.instance.collection('publicProfiles').doc(otherUid).snapshots(),
+          builder: (context, profileSnapshot) {
+            final profile = profileSnapshot.data?.data();
+            final photoUrl = (profile?['photoUrl'] ?? '').toString().trim();
+            return CircleAvatar(
+              radius: radius,
+              backgroundColor: const Color(0xFF332A16),
+              backgroundImage: photoUrl.startsWith('https://') ? NetworkImage(photoUrl) : null,
+              child: photoUrl.startsWith('https://') ? null : Text(
+                widget.otherName.isNotEmpty ? widget.otherName[0].toUpperCase() : '?',
+                style: TextStyle(fontSize: radius * 0.65, color: const Color(0xFFD4AF37)),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -5177,7 +5232,7 @@ class _CallScreenState extends State<CallScreen> {
             else
               Positioned.fill(
                 child: Center(child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                  CircleAvatar(radius: 60, child: Text(widget.otherName[0].toUpperCase(), style: const TextStyle(fontSize: 40))),
+                  _buildOtherCallAvatar(radius: 60),
                   const SizedBox(height: 16),
                   Text(widget.otherName, style: const TextStyle(color: Colors.white, fontSize: 24)),
                   Text(_callStatus, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70)),
@@ -5216,9 +5271,22 @@ class _CallScreenState extends State<CallScreen> {
             if (widget.isVideo) Positioned(
               top: 16, left: 16, right: 150,
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(8)),
-                child: Text(_callStatus, style: const TextStyle(color: Colors.white, fontSize: 12)),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(10)),
+                child: Row(children: [
+                  _buildOtherCallAvatar(radius: 21),
+                  const SizedBox(width: 8),
+                  Expanded(child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(widget.otherName, maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13)),
+                      Text(_callStatus, maxLines: 2, overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white70, fontSize: 11)),
+                    ],
+                  )),
+                ]),
               ),
             ),
             if (_showInCallChat)
