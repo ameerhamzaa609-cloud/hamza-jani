@@ -42,7 +42,7 @@ service cloud.firestore {
         && uid == request.auth.uid
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.keys().hasOnly([
-          'uid', 'username', 'displayName', 'photoUrl', 'coverPhotoUrl', 'online',
+          'uid', 'username', 'displayName', 'displayNameLower', 'photoUrl', 'coverPhotoUrl', 'online',
           'discoverableByPhone', 'phoneNumber', 'phoneSearch'
         ])
         && (!('coverPhotoUrl' in request.resource.data)
@@ -65,7 +65,7 @@ service cloud.firestore {
     function validSavedContact(data) {
       return data.keys().hasOnly([
           'name', 'phoneNumber', 'phoneSearch', 'createdAt',
-          'contactType', 'email', 'uid', 'username'
+          'contactType', 'email', 'uid', 'username', 'photoUrl'
         ])
         && (!('name' in data) || data.name is string)
         && (!('phoneNumber' in data) || data.phoneNumber is string)
@@ -76,6 +76,7 @@ service cloud.firestore {
         && (!('email' in data) || data.email is string)
         && (!('uid' in data) || data.uid is string)
         && (!('username' in data) || data.username is string)
+        && (!('photoUrl' in data) || data.photoUrl is string)
         && (
           !('contactType' in data)
           || (data.contactType == 'email'
