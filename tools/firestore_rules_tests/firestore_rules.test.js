@@ -67,7 +67,17 @@ async function main() {
       uid: 'alice',
       username: 'user_alice12',
       displayName: 'Alice',
+      coverPhotoUrl: 'https://example.com/alice-cover.jpg',
       discoverableByPhone: false,
+    }));
+    await assertSucceeds(getDoc(doc(bob, 'publicProfiles/alice')));
+    const alicePublicProfile = await getDoc(doc(bob, 'publicProfiles/alice'));
+    if (alicePublicProfile.data().coverPhotoUrl !== 'https://example.com/alice-cover.jpg') {
+      throw new Error('Public profile cover photo was not readable.');
+    }
+    // Normalized display-name field supports case-insensitive public discovery.
+    await assertSucceeds(updateDoc(doc(alice, 'publicProfiles/alice'), {
+      displayNameLower: 'alice',
     }));
     // Normalized display-name field supports case-insensitive public discovery.
     await assertSucceeds(updateDoc(doc(alice, 'publicProfiles/alice'), {
