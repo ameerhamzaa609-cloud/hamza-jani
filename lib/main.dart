@@ -2102,7 +2102,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   style: OutlinedButton.styleFrom(foregroundColor: gold, side: const BorderSide(color: gold)))),
                 const SizedBox(width: 8),
                 Expanded(child: OutlinedButton.icon(onPressed: _addContact,
-                  icon: const Icon(Icons.person_add_alt_1), label: const Text('Add by email'),
+                  icon: const Icon(Icons.person_add_alt_1), label: const Text('Find & add user'),
                   style: OutlinedButton.styleFrom(foregroundColor: gold, side: const BorderSide(color: gold)))),
               ]),
             ),
@@ -2753,25 +2753,50 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               const Padding(padding: EdgeInsets.symmetric(horizontal: 16, vertical: 6), child: Text('MY CONTACTS', style: TextStyle(color: Color(0xFFD4AF37), fontWeight: FontWeight.bold, letterSpacing: 1))),
               if (snapshot.hasError) const Padding(padding: EdgeInsets.all(12), child: Text('Could not load saved contacts.'))
               else if (visible.isEmpty) const Padding(padding: EdgeInsets.fromLTRB(16, 8, 16, 12), child: Text('People you add will appear here.', style: TextStyle(color: Colors.white60)))
-              else ...visible.take(4).map((doc) {
-                final data = doc.data(); final uid = doc.id;
-                final username = (data['username'] ?? '').toString(); final name = (data['name'] ?? username).toString();
-                return ListTile(dense: true,
-                  leading: CircleAvatar(backgroundColor: const Color(0xFF332A16), child: Text(name.isNotEmpty ? name[0].toUpperCase() : '?', style: const TextStyle(color: Color(0xFFD4AF37)))),
-                  title: Text(name, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
-                  subtitle: Text('@$username', style: const TextStyle(color: Colors.white60)),
-                  trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                    IconButton(tooltip: 'Message', icon: const Icon(Icons.chat_bubble_outline, color: Color(0xFFD4AF37)), onPressed: username.isEmpty ? null : () async {
-                      final myUsername = await _ensureOwnChatUsername(); if (!mounted) return;
-                      await Navigator.push(context, MaterialPageRoute(builder: (_) => ChatScreen(myName: myUsername, otherName: username, otherUid: uid)));
-                    }),
-                    IconButton(tooltip: 'Remove contact', icon: const Icon(Icons.person_remove_outlined, color: Colors.white54), onPressed: () async {
-                      await doc.reference.delete(); if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Removed @$username from My Contacts.')));
-                    }),
-                  ]),
-                );
-              }),
-              if (visible.length > 4) Padding(padding: const EdgeInsets.only(left: 16), child: Text('+ ${visible.length - 4} more saved contacts', style: const TextStyle(color: Colors.white54, fontSize: 12))),
+              else
+                SizedBox(
+                  height: visible.length > 4 ? 288 : visible.length * 72.0,
+                  child: ListView.builder(
+                    itemCount: visible.length,
+                    itemBuilder: (context, index) {
+                      final doc = visible[index];
+                      final data = doc.data();
+                      final uid = doc.id;
+                      final username = (data['username'] ?? '').toString();
+                      final name = (data['name'] ?? username).toString();
+                      return ListTile(
+                        dense: true,
+                        leading: CircleAvatar(
+                          backgroundColor: const Color(0xFF332A16),
+                          child: Text(name.isNotEmpty ? name[0].toUpperCase() : '?', style: const TextStyle(color: Color(0xFFD4AF37))),
+                        ),
+                        title: Text(name, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+                        subtitle: Text('@$username', style: const TextStyle(color: Colors.white60)),
+                        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                          IconButton(
+                            tooltip: 'Message',
+                            icon: const Icon(Icons.chat_bubble_outline, color: Color(0xFFD4AF37)),
+                            onPressed: username.isEmpty ? null : () async {
+                              final myUsername = await _ensureOwnChatUsername();
+                              if (!mounted) return;
+                              await Navigator.push(context, MaterialPageRoute(builder: (_) =>
+                                ChatScreen(myName: myUsername, otherName: username, otherUid: uid)));
+                            },
+                          ),
+                          IconButton(
+                            tooltip: 'Remove contact',
+                            icon: const Icon(Icons.person_remove_outlined, color: Colors.white54),
+                            onPressed: () async {
+                              await doc.reference.delete();
+                              if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('Removed @$username from My Contacts.')));
+                            },
+                          ),
+                        ]),
+                      );
+                    },
+                  ),
+                ),
             ]),
           );
         },
