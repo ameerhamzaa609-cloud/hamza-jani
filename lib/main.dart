@@ -3355,9 +3355,10 @@ class _ChatScreenState extends State<ChatScreen> {
       if (sourceCode == 'und') {
         throw StateError('Could not identify the message language. Try a longer message.');
       }
-      final source = TranslateLanguage.values.where(
+      final sourceMatches = TranslateLanguage.values.where(
         (item) => item.bcpCode.toLowerCase() == sourceCode.toLowerCase(),
-      ).firstOrNull;
+      ).toList();
+      final source = sourceMatches.isEmpty ? null : sourceMatches.first;
       if (source == null) {
         throw StateError('This message language is not supported for on-device translation.');
       }
