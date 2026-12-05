@@ -28,6 +28,8 @@ dependencies:
   flutter_local_notifications: ^17.2.2
   audioplayers: ^6.1.0
   record: ^6.1.2
+  local_auth: ^2.3.0
+  shared_preferences: ^2.3.2
 
 dev_dependencies:
   flutter_test:
