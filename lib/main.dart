@@ -4279,8 +4279,63 @@ class ProfileHubScreen extends StatelessWidget {
                 final data = snapshot.data?.data() ?? <String, dynamic>{};
                 final displayName = (data['displayName'] ?? user?.displayName ?? myName).toString();
                 final photo = (data['photoUrl'] ?? user?.photoURL)?.toString();
+                final coverPhoto = data['coverPhotoUrl']?.toString();
                 final about = (data['about'] ?? 'Hey there! I am using Hamza Jani.').toString();
                 return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  InkWell(
+                    borderRadius: BorderRadius.circular(18),
+                    onTap: () => Navigator.push(context, MaterialPageRoute(
+                      builder: (_) => ProfileScreen(myName: myName),
+                    )),
+                    child: Container(
+                      height: 142,
+                      width: double.infinity,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF171717),
+                        borderRadius: BorderRadius.circular(18),
+                        image: coverPhoto == null || coverPhoto.isEmpty
+                            ? null
+                            : DecorationImage(
+                                image: NetworkImage(coverPhoto),
+                                fit: BoxFit.cover,
+                              ),
+                      ),
+                      child: Stack(
+                        children: [
+                          if (coverPhoto == null || coverPhoto.isEmpty)
+                            const Center(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.add_photo_alternate_outlined,
+                                      color: gold, size: 34),
+                                  SizedBox(height: 7),
+                                  Text('Add a cover photo',
+                                      style: TextStyle(color: Colors.white70)),
+                                ],
+                              ),
+                            ),
+                          Align(
+                            alignment: Alignment.bottomRight,
+                            child: Padding(
+                              padding: const EdgeInsets.all(10),
+                              child: DecoratedBox(
+                                decoration: const BoxDecoration(
+                                  color: Colors.black54,
+                                  shape: BoxShape.circle,
+                                ),
+                                child: const Padding(
+                                  padding: EdgeInsets.all(8),
+                                  child: Icon(Icons.edit, color: Colors.white, size: 18),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 18),
                   Align(alignment: Alignment.centerLeft, child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
                     decoration: BoxDecoration(color: cardColor, borderRadius: BorderRadius.circular(28)),
@@ -4382,6 +4437,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   String? _verificationId;
   String _phoneMessage = '';
   String? _photo;
+  String? _coverPhoto;
   String? _phone;
   String? _loadError;
 
@@ -4413,6 +4469,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       final data = <String, dynamic>{...publicData, ...userData};
       _name.text = (data['displayName'] ?? data['username'] ?? user.displayName ?? widget.myName).toString();
       _photo = (data['photoUrl'] ?? user.photoURL)?.toString();
+      _coverPhoto = data['coverPhotoUrl']?.toString();
       _phone = (data['phoneNumber'] ?? user.phoneNumber)?.toString();
       _phoneController.text = _phone ?? '';
       _discoverable = data['discoverableByPhone'] != false;
@@ -4521,6 +4578,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         'displayName': name,
         'displayNameLower': name.toLowerCase(),
         'photoUrl': _photo,
+        'coverPhotoUrl': _coverPhoto,
         'discoverableByPhone': _discoverable,
         if (_discoverable && _phone != null) 'phoneNumber': _phone,
         if (_discoverable && phoneDigits != null && phoneDigits.isNotEmpty)
@@ -4579,6 +4637,45 @@ class _ProfileScreenState extends State<ProfileScreen> {
       );
     } finally {
       if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _changeCoverPhoto() async {
+    try {
+      final file = await _picker.pickImage(
+        source: img.ImageSource.gallery,
+        imageQuality: 85,
+      );
+      if (file == null) return;
+      setState(() => _loading = true);
+      final url = await uploadToCloudinary(File(file.path), 'image');
+      if (url == null || url.isEmpty) {
+        throw StateError('Cover photo upload failed. Please try again.');
+      }
+      final user = _user;
+      if (user == null) throw StateError('Please sign in again.');
+
+      // Store cover artwork separately from the profile avatar.
+      await _userRef.set({'uid': user.uid, 'coverPhotoUrl': url}, SetOptions(merge: true));
+      await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid)
+          .set({'uid': user.uid, 'coverPhotoUrl': url}, SetOptions(merge: true));
+
+      if (mounted) {
+        setState(() {
+          _coverPhoto = url;
+          _loading = false;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Cover photo updated successfully')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _loading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not update cover photo: $e')),
+        );
+      }
     }
   }
 
@@ -4641,6 +4738,70 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     child: Text('Some profile details could not be loaded. You can still update your profile. ($_loadError)',
                       style: const TextStyle(color: Colors.orangeAccent)),
                   ),
+                GestureDetector(
+                  onTap: _changeCoverPhoto,
+                  child: Container(
+                    height: 158,
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(bottom: 22),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF171717),
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: const Color(0xFF5A4A20)),
+                      image: _coverPhoto == null || _coverPhoto!.isEmpty
+                          ? null
+                          : DecorationImage(
+                              image: NetworkImage(_coverPhoto!),
+                              fit: BoxFit.cover,
+                            ),
+                    ),
+                    child: Stack(
+                      children: [
+                        if (_coverPhoto == null || _coverPhoto!.isEmpty)
+                          const Center(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.add_photo_alternate_outlined,
+                                    color: Color(0xFFD4AF37), size: 38),
+                                SizedBox(height: 8),
+                                Text('Add a cover photo',
+                                    style: TextStyle(color: Colors.white70)),
+                              ],
+                            ),
+                          ),
+                        Align(
+                          alignment: Alignment.bottomRight,
+                          child: Padding(
+                            padding: const EdgeInsets.all(10),
+                            child: DecoratedBox(
+                              decoration: const BoxDecoration(
+                                color: Colors.black87,
+                                borderRadius: BorderRadius.all(Radius.circular(20)),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.edit, color: Color(0xFFD4AF37), size: 16),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      _coverPhoto == null || _coverPhoto!.isEmpty
+                                          ? 'Choose cover'
+                                          : 'Change cover',
+                                      style: const TextStyle(color: Colors.white, fontSize: 12),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
                 Center(
                   child: GestureDetector(
                     onTap: _changePhoto,
