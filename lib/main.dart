@@ -4053,7 +4053,6 @@ class PublicUserProfileScreen extends StatelessWidget {
                 child: Container(
                   height: 172,
                   width: double.infinity,
-                  color: const Color(0xFF242424),
                   decoration: coverUrl.startsWith('https://')
                       ? BoxDecoration(
                           color: const Color(0xFF242424),
