@@ -2239,6 +2239,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             .collection('contacts').doc(uid).set({
           'uid': uid, 'username': username,
           'name': (profile['displayName'] ?? username).toString(),
+          if ((profile['photoUrl'] ?? '').toString().startsWith('https://')) 'photoUrl': profile['photoUrl'],
           'createdAt': FieldValue.serverTimestamp(),
         }, SetOptions(merge: true));
         if (mounted) ScaffoldMessenger.of(context).showSnackBar(
@@ -2557,6 +2558,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     await FirebaseFirestore.instance.collection('savedContacts').doc(user.uid).collection('contacts').doc(uid).set({
       if (email.isNotEmpty) 'contactType': 'email', if (email.isNotEmpty) 'email': email,
       'uid': uid, 'username': username, 'name': (person['displayName'] ?? username).toString(),
+      if ((person['photoUrl'] ?? '').toString().startsWith('https://')) 'photoUrl': person['photoUrl'],
       'createdAt': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
   }
@@ -2749,7 +2751,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         dense: true,
                         leading: CircleAvatar(
                           backgroundColor: const Color(0xFF332A16),
-                          child: Text(name.isNotEmpty ? name[0].toUpperCase() : '?', style: const TextStyle(color: Color(0xFFD4AF37))),
+                          backgroundImage: (data['photoUrl'] ?? '').toString().startsWith('https://')
+                              ? NetworkImage((data['photoUrl'] ?? '').toString()) : null,
+                          child: (data['photoUrl'] ?? '').toString().startsWith('https://')
+                              ? null : Text(name.isNotEmpty ? name[0].toUpperCase() : '?', style: const TextStyle(color: Color(0xFFD4AF37))),
                         ),
                         title: Text(name, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
                         subtitle: Text('@$username', style: const TextStyle(color: Colors.white60)),
