@@ -2084,7 +2084,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 }),
                 style: const TextStyle(color: Colors.white),
                 decoration: InputDecoration(
-                  hintText: isChats ? 'Search chats' : 'Search by email or saved contact',
+                  hintText: isChats ? 'Search chats' : 'Search username, name, phone or email',
                   hintStyle: const TextStyle(color: Colors.white54),
                   prefixIcon: const Icon(Icons.search, color: Colors.white54),
                   filled: true, fillColor: const Color(0xFF171717),
@@ -2242,7 +2242,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             .collection('contacts').doc(uid).set({
           'uid': uid, 'username': username,
           'name': (profile['displayName'] ?? username).toString(),
-          if ((profile['photoUrl'] ?? '').toString().startsWith('https://') 'photoUrl': profile['photoUrl'],
+          if ((profile['photoUrl'] ?? '').toString().startsWith('https://')) 'photoUrl': profile['photoUrl'],
           'createdAt': FieldValue.serverTimestamp(),
         }, SetOptions(merge: true));
         if (mounted) ScaffoldMessenger.of(context).showSnackBar(
@@ -2267,7 +2267,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           .collection('savedContacts').doc(user.uid).collection('contacts')
           .doc(otherUid).set({
         'contactType': 'email',
-        'email': email,
+        'email': lookup,
         'uid': otherUid,
         'username': username,
         'name': (profile['displayName'] ?? profile['username'] ?? lookup).toString(),
@@ -2282,7 +2282,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _emailSearchValue = null;
       });
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Email contact added.')),
+        const SnackBar(content: Text('Contact added to My Contacts.')),
       );
     } on FirebaseException catch (e) {
       if (mounted) {
@@ -2512,7 +2512,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
 
     // Search public directory fields by prefix (never download the full directory).
-    final currentUid = FirebaseAuth.instance.currentUser?.uid;
     final foundByUid = <String, Map<String, dynamic>>{};
     final db = FirebaseFirestore.instance;
     Future<void> collect(Query<Map<String, dynamic>> queryRef) async {
@@ -2575,7 +2574,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       'uid': uid,
       'username': username,
       'name': (person['displayName'] ?? person['name'] ?? username).toString(),
-      if ((person['photoUrl'] ?? '').toString().startsWith('https://')) 'photoUrl': person['photoUrl'],
       'createdAt': FieldValue.serverTimestamp(),
       if (email.contains('@')) 'contactType': 'email',
       if (email.contains('@')) 'email': email,
@@ -2723,7 +2721,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final query = _search.trim().toLowerCase();
     // Email lookup is independent of phonebook permissions and contact sync.
     // Check it before any phone-contact loading/error/permission states.
-    if (query.contains('@')) return _publicProfileSearchList();
+    if (query.isNotEmpty) return _publicProfileSearchList();
 
     if (_contactsLoading) return const Center(child: CircularProgressIndicator());
     if (_contactsPermissionDenied) {
