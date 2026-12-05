@@ -4445,9 +4445,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
       if (user == null) throw StateError('Please sign in again.');
 
       // Store cover artwork separately from the profile avatar.
-      await _userRef.set({'coverPhotoUrl': url}, SetOptions(merge: true));
+      await _userRef.set({'uid': user.uid, 'coverPhotoUrl': url}, SetOptions(merge: true));
       await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid)
-          .set({'coverPhotoUrl': url}, SetOptions(merge: true));
+          .set({'uid': user.uid, 'coverPhotoUrl': url}, SetOptions(merge: true));
 
       if (mounted) {
         setState(() {
