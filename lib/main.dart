@@ -2994,7 +2994,30 @@ class IncomingCallDialog extends StatelessWidget {
           children: [
             const Text('HAMZA JANI', style: TextStyle(color: Colors.white70, letterSpacing: 2)),
             const SizedBox(height: 12),
-            CircleAvatar(radius: 55, backgroundColor: Colors.white, child: Text(caller.isNotEmpty ? caller[0].toUpperCase() : '?', style: const TextStyle(fontSize: 40, color: Color(0xFFD4AF37)))),
+            StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+              stream: FirebaseFirestore.instance.collection('calls').doc(callId).snapshots(),
+              builder: (context, callSnapshot) {
+                final call = callSnapshot.data?.data();
+                final callerUid = (call?['callerUid'] ?? '').toString();
+                return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                  stream: callerUid.isEmpty
+                      ? null
+                      : FirebaseFirestore.instance.collection('publicProfiles').doc(callerUid).snapshots(),
+                  builder: (context, profileSnapshot) {
+                    final photoUrl = (profileSnapshot.data?.data()?['photoUrl'] ?? '').toString().trim();
+                    return CircleAvatar(
+                      radius: 55,
+                      backgroundColor: const Color(0xFF332A16),
+                      backgroundImage: photoUrl.startsWith('https://') ? NetworkImage(photoUrl) : null,
+                      child: photoUrl.startsWith('https://') ? null : Text(
+                        caller.isNotEmpty ? caller[0].toUpperCase() : '?',
+                        style: const TextStyle(fontSize: 40, color: Color(0xFFD4AF37)),
+                      ),
+                    );
+                  },
+                );
+              },
+            ),
             const SizedBox(height: 12),
             Text(caller, style: const TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.bold)),
             Text(isVideo ? 'Video Call...' : 'Voice Call...', style: const TextStyle(color: Colors.white70)),
