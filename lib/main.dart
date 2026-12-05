@@ -20,6 +20,8 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:record/record.dart';
+import 'package:google_mlkit_language_id/google_mlkit_language_id.dart';
+import 'package:google_mlkit_translation/google_mlkit_translation.dart';
 
 
 // ===== HAMZA JANI - CLOUDINARY =====
@@ -3331,20 +3333,51 @@ class _ChatScreenState extends State<ChatScreen> {
     final data = message.data() as Map<String, dynamic>;
     final original = (data['text'] ?? '').toString().trim();
     if (original.isEmpty) return;
+
+    LanguageIdentifier? identifier;
+    OnDeviceTranslator? translator;
     try {
-      final settings = await FirebaseFirestore.instance.collection('users').doc(widget.myName).get();
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null) throw StateError('Please sign in again to translate messages.');
+
+      // Read the signed-in owner's private preference document, never a
+      // display-name keyed document or another user's profile.
+      final settings = await FirebaseFirestore.instance
+          .collection('users').doc(user.uid).get();
       final language = (settings.data()?['preferredLanguage'] ?? 'English').toString();
-      final callable = FirebaseFunctions.instance.httpsCallable('translateMessage');
-      final result = await callable.call({'text': original, 'targetLanguage': language});
-      final response = result.data;
-      final translated = response is Map ? (response['translation'] ?? '').toString() : '';
+      final target = TranslateLanguage.values.firstWhere(
+        (item) => item.name.toLowerCase() == language.toLowerCase(),
+        orElse: () => TranslateLanguage.english,
+      );
+
+      identifier = LanguageIdentifier(confidenceThreshold: 0.5);
+      final sourceCode = await identifier.identifyLanguage(original);
+      if (sourceCode == 'und') {
+        throw StateError('Could not identify the message language. Try a longer message.');
+      }
+      final source = TranslateLanguage.values.where(
+        (item) => item.bcpCode.toLowerCase() == sourceCode.toLowerCase(),
+      ).firstOrNull;
+      if (source == null) {
+        throw StateError('This message language is not supported for on-device translation.');
+      }
+
+      final translated = source == target
+          ? original
+          : await (() async {
+              translator = OnDeviceTranslator(
+                sourceLanguage: source,
+                targetLanguage: target,
+              );
+              return translator!.translateText(original);
+            })();
       if (translated.trim().isEmpty) throw StateError('No translation was returned.');
       if (!mounted) return;
       await showDialog<void>(
         context: context,
         builder: (dialogContext) => AlertDialog(
           backgroundColor: const Color(0xFF171717),
-          title: Text('Translation • $language', style: const TextStyle(color: Color(0xFFD4AF37))),
+          title: Text('Translation • ${target.name}', style: const TextStyle(color: Color(0xFFD4AF37))),
           content: SingleChildScrollView(child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
@@ -3365,6 +3398,9 @@ class _ChatScreenState extends State<ChatScreen> {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Translation is not ready: $e')),
       );
+    } finally {
+      await translator?.close();
+      await identifier?.close();
     }
   }
 
