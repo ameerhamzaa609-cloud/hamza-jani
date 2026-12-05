@@ -6,6 +6,7 @@ import 'dart:io';
 import 'dart:math' show cos, pi, sin;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -289,6 +290,8 @@ Future<String?> uploadToCloudinary(File file, String type) async {
   }
 }
 
+final ValueNotifier<ThemeMode> hamzaThemeMode = ValueNotifier<ThemeMode>(ThemeMode.dark);
+
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const HamzaJaniApp());
@@ -309,7 +312,18 @@ class _HamzaJaniAppState extends State<HamzaJaniApp> {
   @override
   void initState() {
     super.initState();
+    hamzaThemeMode.addListener(_onThemeModeChanged);
     _initializeApp();
+  }
+
+  void _onThemeModeChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    hamzaThemeMode.removeListener(_onThemeModeChanged);
+    super.dispose();
   }
 
   Future<void> _initializeApp() async {
@@ -321,6 +335,13 @@ class _HamzaJaniAppState extends State<HamzaJaniApp> {
 
     try {
       await Firebase.initializeApp();
+      try {
+        final preferences = await SharedPreferences.getInstance();
+        hamzaThemeMode.value = preferences.getString('appearance_theme') == 'light'
+            ? ThemeMode.light : ThemeMode.dark;
+      } catch (e) {
+        debugPrint('Theme preference could not be loaded: $e');
+      }
       FirebaseMessaging.onBackgroundMessage(_firebaseBgHandler);
 
       // Notifications are useful but must never prevent the app from opening.
@@ -376,7 +397,28 @@ class _HamzaJaniAppState extends State<HamzaJaniApp> {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       title: 'Hamza Jani',
+      themeMode: hamzaThemeMode.value,
       theme: ThemeData(
+        useMaterial3: true,
+        brightness: Brightness.light,
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: const Color(0xFF9A7416),
+          brightness: Brightness.light,
+          surface: const Color(0xFFFFFFFF),
+        ),
+        scaffoldBackgroundColor: const Color(0xFFF7F7F7),
+        appBarTheme: const AppBarTheme(
+          backgroundColor: Color(0xFFFFFFFF),
+          foregroundColor: Color(0xFF805F0D),
+          elevation: 0,
+        ),
+        floatingActionButtonTheme: const FloatingActionButtonThemeData(
+          backgroundColor: Color(0xFF9A7416),
+          foregroundColor: Colors.white,
+        ),
+        dividerColor: Color(0xFFE2E2E2),
+      ),
+      darkTheme: ThemeData(
         useMaterial3: true,
         brightness: Brightness.dark,
         colorScheme: ColorScheme.fromSeed(
@@ -1338,6 +1380,61 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  Future<void> _showAppearance() async {
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Appearance'),
+        content: ValueListenableBuilder<ThemeMode>(
+          valueListenable: hamzaThemeMode,
+          builder: (context, mode, _) => Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              RadioListTile<ThemeMode>(
+                value: ThemeMode.dark,
+                groupValue: mode,
+                title: const Text('Dark mode'),
+                secondary: const Icon(Icons.dark_mode_outlined),
+                onChanged: (value) => _setAppearance(value!),
+              ),
+              RadioListTile<ThemeMode>(
+                value: ThemeMode.light,
+                groupValue: mode,
+                title: const Text('Light mode'),
+                secondary: const Icon(Icons.light_mode_outlined),
+                onChanged: (value) => _setAppearance(value!),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('DONE'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _setAppearance(ThemeMode mode) async {
+    hamzaThemeMode.value = mode;
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      await preferences.setString(
+        'appearance_theme',
+        mode == ThemeMode.light ? 'light' : 'dark',
+      );
+    } catch (e) {
+      debugPrint('Could not save appearance preference: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Theme changed, but could not save the preference on this phone.')),
+        );
+      }
+    }
+  }
+
   Future<void> _showAccount() async {
     await Navigator.push(context, MaterialPageRoute(
       builder: (_) => AccountSettingsScreen(myName: widget.myName),
@@ -1424,7 +1521,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (show('Privacy')) primary.add(_tile(Icons.lock_outline, 'Privacy', onTap: () =>
       Navigator.push(context, MaterialPageRoute(builder: (_) => PrivacySettingsScreen(myName: widget.myName)))));
     if (show('Chats')) primary.add(_tile(Icons.chat_bubble_outline, 'Chats', onTap: () => _notReady('Chat preferences')));
-    if (show('Appearance')) primary.add(_tile(Icons.palette_outlined, 'Appearance', onTap: () => _notReady('Appearance')));
+    if (show('Appearance')) primary.add(_tile(
+      Icons.palette_outlined,
+      'Appearance',
+      subtitle: hamzaThemeMode.value == ThemeMode.dark ? 'Dark mode is on' : 'Light mode is on',
+      onTap: _showAppearance,
+      trailing: const Icon(Icons.chevron_right, color: Colors.white60, size: 25),
+    ));
     if (show('Notifications')) primary.add(_tile(Icons.notifications_outlined, 'Notifications', onTap: () => _notReady('Notifications')));
     if (show('Storage and data')) primary.add(_tile(Icons.swap_vert, 'Storage and data', onTap: () => _notReady('Storage and data')));
     if (show('Parental controls')) primary.add(_tile(Icons.shield_outlined, 'Parental controls', onTap: () => _notReady('Parental controls')));
