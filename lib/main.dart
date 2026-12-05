@@ -3675,20 +3675,27 @@ class _ChatScreenState extends State<ChatScreen> {
                 final online = profile != null && profile['online'] == true &&
                     lastSeen is Timestamp &&
                     DateTime.now().difference(lastSeen.toDate()) <= const Duration(minutes: 2);
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      ((profile?['displayName'] ?? '').toString().trim().isNotEmpty &&
-                              (profile?['displayName'] ?? '').toString().trim() != uidSnapshot.data)
-                          ? (profile?['displayName'] ?? widget.otherName).toString()
-                          : widget.otherName,
-                      style: const TextStyle(fontSize: 18),
+                final displayName = ((profile?['displayName'] ?? '').toString().trim().isNotEmpty &&
+                        (profile?['displayName'] ?? '').toString().trim() != uidSnapshot.data)
+                    ? (profile?['displayName'] ?? widget.otherName).toString()
+                    : widget.otherName;
+                return InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () => Navigator.push(context, MaterialPageRoute(
+                    builder: (_) => PublicUserProfileScreen(
+                      uid: uidSnapshot.data!,
+                      fallbackName: widget.otherName,
                     ),
-                    Text(online ? 'Online' : 'Offline',
-                      style: TextStyle(fontSize: 11, color: online ? const Color(0xFFD4AF37) : Colors.white54)),
-                  ],
+                  )),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(displayName, style: const TextStyle(fontSize: 18)),
+                      Text(online ? 'Online' : 'Offline',
+                        style: TextStyle(fontSize: 11, color: online ? const Color(0xFFD4AF37) : Colors.white54)),
+                    ],
+                  ),
                 );
               },
             );
@@ -4100,6 +4107,114 @@ class _HamzaAIChatScreenState extends State<HamzaAIChatScreen> {
 }
 
 // ===== PROFILE HUB (WHATSAPP-STYLE "YOU" TAB) =====
+class PublicUserProfileScreen extends StatelessWidget {
+  final String uid;
+  final String fallbackName;
+
+  const PublicUserProfileScreen({
+    super.key,
+    required this.uid,
+    required this.fallbackName,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFF101010),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF101010),
+        foregroundColor: const Color(0xFFD4AF37),
+        title: const Text('Profile'),
+      ),
+      body: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+        stream: FirebaseFirestore.instance.collection('publicProfiles').doc(uid).snapshots(),
+        builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return const Center(child: Text('Could not load this profile.', style: TextStyle(color: Colors.white70)));
+          }
+          if (!snapshot.hasData) {
+            return const Center(child: CircularProgressIndicator(color: Color(0xFFD4AF37)));
+          }
+          final data = snapshot.data?.data() ?? <String, dynamic>{};
+          final displayName = (data['displayName'] ?? fallbackName).toString().trim();
+          final username = (data['username'] ?? '').toString().trim();
+          final about = (data['about'] ?? 'Hey there! I am using Hamza Jani.').toString();
+          final coverUrl = (data['coverPhotoUrl'] ?? '').toString().trim();
+          final photoUrl = (data['photoUrl'] ?? '').toString().trim();
+          return ListView(
+            padding: const EdgeInsets.all(18),
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(18),
+                child: Container(
+                  height: 172,
+                  width: double.infinity,
+                  decoration: coverUrl.startsWith('https://')
+                      ? BoxDecoration(
+                          color: const Color(0xFF242424),
+                          image: DecorationImage(image: NetworkImage(coverUrl), fit: BoxFit.cover),
+                        )
+                      : const BoxDecoration(color: Color(0xFF242424)),
+                  child: coverUrl.startsWith('https://')
+                      ? null
+                      : const Center(
+                          child: Text('No cover photo', style: TextStyle(color: Colors.white54)),
+                        ),
+                ),
+              ),
+              const SizedBox(height: 18),
+              Center(
+                child: CircleAvatar(
+                  radius: 48,
+                  backgroundColor: const Color(0xFF332A16),
+                  backgroundImage: photoUrl.startsWith('https://') ? NetworkImage(photoUrl) : null,
+                  child: photoUrl.startsWith('https://')
+                      ? null
+                      : Text(
+                          displayName.isNotEmpty ? displayName[0].toUpperCase() : '?',
+                          style: const TextStyle(color: Color(0xFFD4AF37), fontSize: 34),
+                        ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Center(
+                child: Text(
+                  displayName.isNotEmpty ? displayName : fallbackName,
+                  style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold),
+                ),
+              ),
+              if (username.isNotEmpty)
+                Center(
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 5),
+                    child: Text('@$username', style: const TextStyle(color: Color(0xFFD4AF37))),
+                  ),
+                ),
+              const SizedBox(height: 22),
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF1B1B1B),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: Colors.white12),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('About', style: TextStyle(color: Color(0xFFD4AF37), fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 8),
+                    Text(about, style: const TextStyle(color: Colors.white70)),
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
 class ProfileHubScreen extends StatelessWidget {
   final String myName;
   const ProfileHubScreen({super.key, required this.myName});
