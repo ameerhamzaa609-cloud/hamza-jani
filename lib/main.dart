@@ -3416,9 +3416,13 @@ class _ChatScreenState extends State<ChatScreen> {
         throw StateError('Could not identify the message language. Try a longer message.');
       }
       final normalizedSourceCode = sourceCode.split('-').first.toLowerCase();
-      final source = TranslateLanguage.values.where(
-        (language) => language.bcpCode.toLowerCase() == normalizedSourceCode,
-      ).firstOrNull;
+      TranslateLanguage? source;
+      for (final supportedLanguage in TranslateLanguage.values) {
+        if (supportedLanguage.bcpCode.toLowerCase() == normalizedSourceCode) {
+          source = supportedLanguage;
+          break;
+        }
+      }
       if (source == null) {
         throw StateError('The detected language ($sourceCode) is not supported for translation yet.');
       }
