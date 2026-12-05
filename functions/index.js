@@ -8,9 +8,10 @@ const { onCall, HttpsError } = require("firebase-functions/v2/https");
 initializeApp();
 
 /**
- * Send a high-priority data + notification push when a new call document is
- * created. FCM credentials are supplied by the Admin SDK runtime; no service
- * account key is stored in this repository.
+ * Send a high-priority DATA-ONLY push when a new call document is created.
+ * Android's background handler must create the local full-screen call alert;
+ * an FCM notification payload would be displayed by Android directly and
+ * bypass that handler. FCM credentials are supplied by the Admin SDK runtime.
  */
 exports.notifyIncomingCall = onDocumentCreated(
   { document: "calls/{callId}", region: "us-central1" },
@@ -40,24 +41,17 @@ exports.notifyIncomingCall = onDocumentCreated(
     try {
       await getMessaging().send({
         token,
-        notification: {
-          title: "Hamza Jani - Incoming Call",
-          body: caller + (isVideo ? " is video calling you" : " is calling you"),
-        },
         data: {
           type: "call",
           callId,
           caller,
           isVideo: String(isVideo),
         },
+        // Data-only + high priority is required so _firebaseBgHandler
+        // runs and posts the local notification with fullScreenIntent:true.
         android: {
           priority: "high",
           ttl: 60 * 1000,
-          notification: {
-            channelId: "hamza_calls",
-            sound: "default",
-            visibility: "public",
-          },
         },
         apns: {
           headers: { "apns-priority": "10", "apns-expiration": "0" },
