@@ -2232,11 +2232,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       // directory listing/enumeration remains disabled.
       if (!lookup.contains('@')) {
         final username = lookup.trim().toLowerCase();
-        final usernameDoc = await FirebaseFirestore.instance
-            .collection('usernameDirectory').doc(username).get();
-        if (!usernameDoc.exists) throw StateError('No Hamza Jani user found with @$username.');
-        final profile = usernameDoc.data() ?? <String, dynamic>{};
-        final uid = (profile['uid'] ?? '').toString();
+        final usernameMatches = await FirebaseFirestore.instance
+            .collection('publicProfiles').where('username', isEqualTo: username).limit(1).get();
+        if (usernameMatches.docs.isEmpty) throw StateError('No Hamza Jani user found with @$username.');
+        final profile = usernameMatches.docs.first.data();
+        final uid = (profile['uid'] ?? usernameMatches.docs.first.id).toString();
         if (uid.isEmpty || uid == user.uid) throw StateError('You cannot add this account.');
         await FirebaseFirestore.instance.collection('savedContacts').doc(user.uid)
             .collection('contacts').doc(uid).set({
@@ -2493,11 +2493,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     // Restore exact public user-ID lookup without requiring phone contacts.
     // Firestore rules allow GET by username but deny directory listing.
     final currentUid = FirebaseAuth.instance.currentUser?.uid;
-    final usernameDoc = await FirebaseFirestore.instance
-        .collection('usernameDirectory').doc(query).get();
-    if (usernameDoc.exists) {
-      final profile = usernameDoc.data() ?? <String, dynamic>{};
-      final uid = (profile['uid'] ?? '').toString();
+    final usernameMatches = await FirebaseFirestore.instance
+        .collection('publicProfiles').where('username', isEqualTo: query).limit(1).get();
+    if (usernameMatches.docs.isNotEmpty) {
+      final profile = usernameMatches.docs.first.data();
+      final uid = (profile['uid'] ?? usernameMatches.docs.first.id).toString();
       final username = (profile['username'] ?? '').toString().trim().toLowerCase();
       if (uid.isNotEmpty && uid != currentUid && username.isNotEmpty) {
         return [{
