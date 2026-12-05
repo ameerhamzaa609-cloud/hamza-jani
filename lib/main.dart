@@ -2701,26 +2701,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     // Check it before any phone-contact loading/error/permission states.
     if (query.isNotEmpty) return _publicProfileSearchList();
 
-    if (_contactsLoading) return const Center(child: CircularProgressIndicator());
-    if (_contactsPermissionDenied) {
-      return Center(child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const Icon(Icons.contacts_outlined, size: 48, color: Color(0xFFB8860B)),
-          const SizedBox(height: 12),
-          const Text('Allow contacts access to see your saved phone numbers and find who uses Hamza Jani.', textAlign: TextAlign.center),
-          const SizedBox(height: 12),
-          ElevatedButton(onPressed: () => FlutterContacts.permissions.openSettings(), child: const Text('OPEN PHONE SETTINGS')),
-          TextButton(onPressed: _loadDeviceContacts, child: const Text('TRY AGAIN')),
-        ]),
-      ));
-    }
-    if (_contactsError != null) {
-      return Center(child: Padding(padding: const EdgeInsets.all(20), child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Text('Could not load contacts: $_contactsError', textAlign: TextAlign.center),
-        TextButton(onPressed: _loadDeviceContacts, child: const Text('RETRY')),
-      ])));
-    }
+
     final digitsQuery = query.replaceAll(RegExp(r'[^0-9]'), '');
     final contacts = _savedPhoneContacts.where((contact) {
       final name = (contact['name'] ?? '').toString().toLowerCase();
@@ -2802,9 +2783,25 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         },
       ),
       Align(alignment: Alignment.centerRight, child: TextButton.icon(onPressed: _loadDeviceContacts, icon: const Icon(Icons.refresh), label: const Text('Refresh phone contacts'))),
-      Expanded(child: contacts.isEmpty
-          ? Center(child: Text(_savedPhoneContacts.isEmpty ? 'No saved phone numbers found on this phone.' : 'No matching saved contacts found.'))
-          : ListView.builder(
+      Expanded(child: _contactsLoading
+          ? const Center(child: CircularProgressIndicator())
+          : _contactsPermissionDenied
+              ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  const Icon(Icons.contacts_outlined, size: 42, color: Color(0xFFB8860B)),
+                  const SizedBox(height: 10),
+                  const Text('Allow contacts access to sync phone numbers. Your My Contacts list remains available above.', textAlign: TextAlign.center),
+                  const SizedBox(height: 10),
+                  ElevatedButton(onPressed: () => FlutterContacts.permissions.openSettings(), child: const Text('OPEN PHONE SETTINGS')),
+                  TextButton(onPressed: _loadDeviceContacts, child: const Text('TRY AGAIN')),
+                ])))
+              : _contactsError != null
+                  ? Center(child: Padding(padding: const EdgeInsets.all(20), child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      Text('Could not load phone contacts: $_contactsError', textAlign: TextAlign.center),
+                      TextButton(onPressed: _loadDeviceContacts, child: const Text('RETRY')),
+                    ])))
+                  : contacts.isEmpty
+                      ? Center(child: Text(_savedPhoneContacts.isEmpty ? 'No saved phone numbers found on this phone.' : 'No matching saved contacts found.'))
+                      : ListView.builder(
               itemCount: contacts.length,
               itemBuilder: (context, index) {
                 final contact = contacts[index];
