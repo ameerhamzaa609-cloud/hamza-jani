@@ -99,6 +99,7 @@ async function main() {
       uid: 'bob',
       username: 'bob',
       name: 'Bob',
+      photoUrl: 'https://example.com/bob.jpg',
     }));
     await assertSucceeds(setDoc(doc(alice, 'savedContacts/alice/contacts/bob-phone'), {
       contactType: 'phone_match',
