@@ -807,7 +807,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final _email = TextEditingController(), _username = TextEditingController();
   final _displayName = TextEditingController(), _password = TextEditingController();
   final _legacyUsername = TextEditingController();
-  bool _registerMode = true, _phoneMode = false, _legacyMode = false, _busy = false;
+  bool _registerMode = false, _phoneMode = false, _legacyMode = false, _busy = false;
   String _message = '';
   String? _verificationId;
   String _countryCode = '971', _countryName = 'United Arab Emirates', _countryFlag = '🇦🇪';
