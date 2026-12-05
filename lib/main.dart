@@ -1791,11 +1791,30 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Future<void> _setupPush() async {
     try {
+      // Register local-notification taps in the signed-in home screen, where
+      // a tapped call can be routed into the existing call UI.
+      await localNotif.initialize(
+        const InitializationSettings(
+          android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+        ),
+        onDidReceiveNotificationResponse: (response) {
+          _handleLocalNotificationPayload(response.payload);
+        },
+      );
       await FirebaseMessaging.instance.setAutoInitEnabled(true);
       final permission = await FirebaseMessaging.instance.requestPermission(
         alert: true, badge: true, sound: true,
       );
       debugPrint('Notification permission: ${permission.authorizationStatus}');
+      // Android 14+ can separately restrict full-screen call intents even
+      // when ordinary notification permission has already been granted.
+      try {
+        await localNotif
+            .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+            ?.requestFullScreenIntentPermission();
+      } catch (e) {
+        debugPrint('Full-screen call permission request skipped: $e');
+      }
       final uid = FirebaseAuth.instance.currentUser?.uid;
       final token = await FirebaseMessaging.instance.getToken();
       if (token == null || token.isEmpty) {
@@ -1877,7 +1896,33 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           initialMessage.data['isVideo'] == 'true',
         );
       }
+
+      // Data-only call pushes are shown by the background isolate as local
+      // notifications. Recover the call when that notification launches the
+      // app from a terminated state.
+      final localLaunch = await localNotif.getNotificationAppLaunchDetails();
+      if (localLaunch?.didNotificationLaunchApp == true) {
+        _handleLocalNotificationPayload(
+          localLaunch?.notificationResponse?.payload,
+        );
+      }
     } catch (e) { debugPrint('Push setup: $e'); }
+  }
+
+  void _handleLocalNotificationPayload(String? payload) {
+    if (payload == null || payload.isEmpty) return;
+    try {
+      final data = Map<String, dynamic>.from(jsonDecode(payload) as Map);
+      if (data['type'] == 'call' || data.containsKey('callId')) {
+        _showIncoming(
+          (data['callId'] ?? '').toString(),
+          (data['caller'] ?? 'Unknown').toString(),
+          data['isVideo'] == true || data['isVideo'] == 'true',
+        );
+      }
+    } catch (e) {
+      debugPrint('Could not read notification payload: $e');
+    }
   }
 
   void _listenIncoming() {
