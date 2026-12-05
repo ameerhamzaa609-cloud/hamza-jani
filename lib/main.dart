@@ -3579,20 +3579,27 @@ class _ChatScreenState extends State<ChatScreen> {
                 final online = profile != null && profile['online'] == true &&
                     lastSeen is Timestamp &&
                     DateTime.now().difference(lastSeen.toDate()) <= const Duration(minutes: 2);
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      ((profile?['displayName'] ?? '').toString().trim().isNotEmpty &&
-                              (profile?['displayName'] ?? '').toString().trim() != uidSnapshot.data)
-                          ? (profile?['displayName'] ?? widget.otherName).toString()
-                          : widget.otherName,
-                      style: const TextStyle(fontSize: 18),
+                final displayName = ((profile?['displayName'] ?? '').toString().trim().isNotEmpty &&
+                        (profile?['displayName'] ?? '').toString().trim() != uidSnapshot.data)
+                    ? (profile?['displayName'] ?? widget.otherName).toString()
+                    : widget.otherName;
+                return InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () => Navigator.push(context, MaterialPageRoute(
+                    builder: (_) => PublicUserProfileScreen(
+                      uid: uidSnapshot.data!,
+                      fallbackName: widget.otherName,
                     ),
-                    Text(online ? 'Online' : 'Offline',
-                      style: TextStyle(fontSize: 11, color: online ? const Color(0xFFD4AF37) : Colors.white54)),
-                  ],
+                  )),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(displayName, style: const TextStyle(fontSize: 18)),
+                      Text(online ? 'Online' : 'Offline',
+                        style: TextStyle(fontSize: 11, color: online ? const Color(0xFFD4AF37) : Colors.white54)),
+                    ],
+                  ),
                 );
               },
             );
@@ -4004,6 +4011,114 @@ class _HamzaAIChatScreenState extends State<HamzaAIChatScreen> {
 }
 
 // ===== PROFILE HUB (WHATSAPP-STYLE "YOU" TAB) =====
+class PublicUserProfileScreen extends StatelessWidget {
+  final String uid;
+  final String fallbackName;
+
+  const PublicUserProfileScreen({
+    super.key,
+    required this.uid,
+    required this.fallbackName,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFF101010),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF101010),
+        foregroundColor: const Color(0xFFD4AF37),
+        title: const Text('Profile'),
+      ),
+      body: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+        stream: FirebaseFirestore.instance.collection('publicProfiles').doc(uid).snapshots(),
+        builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return const Center(child: Text('Could not load this profile.', style: TextStyle(color: Colors.white70)));
+          }
+          if (!snapshot.hasData) {
+            return const Center(child: CircularProgressIndicator(color: Color(0xFFD4AF37)));
+          }
+          final data = snapshot.data?.data() ?? <String, dynamic>{};
+          final displayName = (data['displayName'] ?? fallbackName).toString().trim();
+          final username = (data['username'] ?? '').toString().trim();
+          final about = (data['about'] ?? 'Hey there! I am using Hamza Jani.').toString();
+          final coverUrl = (data['coverPhotoUrl'] ?? '').toString().trim();
+          final photoUrl = (data['photoUrl'] ?? '').toString().trim();
+          return ListView(
+            padding: const EdgeInsets.all(18),
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(18),
+                child: Container(
+                  height: 172,
+                  width: double.infinity,
+                  decoration: coverUrl.startsWith('https://')
+                      ? BoxDecoration(
+                          color: const Color(0xFF242424),
+                          image: DecorationImage(image: NetworkImage(coverUrl), fit: BoxFit.cover),
+                        )
+                      : const BoxDecoration(color: Color(0xFF242424)),
+                  child: coverUrl.startsWith('https://')
+                      ? null
+                      : const Center(
+                          child: Text('No cover photo', style: TextStyle(color: Colors.white54)),
+                        ),
+                ),
+              ),
+              const SizedBox(height: 18),
+              Center(
+                child: CircleAvatar(
+                  radius: 48,
+                  backgroundColor: const Color(0xFF332A16),
+                  backgroundImage: photoUrl.startsWith('https://') ? NetworkImage(photoUrl) : null,
+                  child: photoUrl.startsWith('https://')
+                      ? null
+                      : Text(
+                          displayName.isNotEmpty ? displayName[0].toUpperCase() : '?',
+                          style: const TextStyle(color: Color(0xFFD4AF37), fontSize: 34),
+                        ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Center(
+                child: Text(
+                  displayName.isNotEmpty ? displayName : fallbackName,
+                  style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold),
+                ),
+              ),
+              if (username.isNotEmpty)
+                Center(
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 5),
+                    child: Text('@$username', style: const TextStyle(color: Color(0xFFD4AF37))),
+                  ),
+                ),
+              const SizedBox(height: 22),
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF1B1B1B),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: Colors.white12),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('About', style: TextStyle(color: Color(0xFFD4AF37), fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 8),
+                    Text(about, style: const TextStyle(color: Colors.white70)),
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
 class ProfileHubScreen extends StatelessWidget {
   final String myName;
   const ProfileHubScreen({super.key, required this.myName});
@@ -4068,8 +4183,63 @@ class ProfileHubScreen extends StatelessWidget {
                 final data = snapshot.data?.data() ?? <String, dynamic>{};
                 final displayName = (data['displayName'] ?? user?.displayName ?? myName).toString();
                 final photo = (data['photoUrl'] ?? user?.photoURL)?.toString();
+                final coverPhoto = data['coverPhotoUrl']?.toString();
                 final about = (data['about'] ?? 'Hey there! I am using Hamza Jani.').toString();
                 return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  InkWell(
+                    borderRadius: BorderRadius.circular(18),
+                    onTap: () => Navigator.push(context, MaterialPageRoute(
+                      builder: (_) => ProfileScreen(myName: myName),
+                    )),
+                    child: Container(
+                      height: 142,
+                      width: double.infinity,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF171717),
+                        borderRadius: BorderRadius.circular(18),
+                        image: coverPhoto == null || coverPhoto.isEmpty
+                            ? null
+                            : DecorationImage(
+                                image: NetworkImage(coverPhoto),
+                                fit: BoxFit.cover,
+                              ),
+                      ),
+                      child: Stack(
+                        children: [
+                          if (coverPhoto == null || coverPhoto.isEmpty)
+                            const Center(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.add_photo_alternate_outlined,
+                                      color: gold, size: 34),
+                                  SizedBox(height: 7),
+                                  Text('Add a cover photo',
+                                      style: TextStyle(color: Colors.white70)),
+                                ],
+                              ),
+                            ),
+                          Align(
+                            alignment: Alignment.bottomRight,
+                            child: Padding(
+                              padding: const EdgeInsets.all(10),
+                              child: DecoratedBox(
+                                decoration: const BoxDecoration(
+                                  color: Colors.black54,
+                                  shape: BoxShape.circle,
+                                ),
+                                child: const Padding(
+                                  padding: EdgeInsets.all(8),
+                                  child: Icon(Icons.edit, color: Colors.white, size: 18),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 18),
                   Align(alignment: Alignment.centerLeft, child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
                     decoration: BoxDecoration(color: cardColor, borderRadius: BorderRadius.circular(28)),
@@ -4171,6 +4341,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   String? _verificationId;
   String _phoneMessage = '';
   String? _photo;
+  String? _coverPhoto;
   String? _phone;
   String? _loadError;
 
@@ -4202,6 +4373,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       final data = <String, dynamic>{...publicData, ...userData};
       _name.text = (data['displayName'] ?? data['username'] ?? user.displayName ?? widget.myName).toString();
       _photo = (data['photoUrl'] ?? user.photoURL)?.toString();
+      _coverPhoto = data['coverPhotoUrl']?.toString();
       _phone = (data['phoneNumber'] ?? user.phoneNumber)?.toString();
       _phoneController.text = _phone ?? '';
       _discoverable = data['discoverableByPhone'] != false;
@@ -4310,6 +4482,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         'displayName': name,
         'displayNameLower': name.toLowerCase(),
         'photoUrl': _photo,
+        'coverPhotoUrl': _coverPhoto,
         'discoverableByPhone': _discoverable,
         if (_discoverable && _phone != null) 'phoneNumber': _phone,
         if (_discoverable && phoneDigits != null && phoneDigits.isNotEmpty)
@@ -4368,6 +4541,45 @@ class _ProfileScreenState extends State<ProfileScreen> {
       );
     } finally {
       if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _changeCoverPhoto() async {
+    try {
+      final file = await _picker.pickImage(
+        source: img.ImageSource.gallery,
+        imageQuality: 85,
+      );
+      if (file == null) return;
+      setState(() => _loading = true);
+      final url = await uploadToCloudinary(File(file.path), 'image');
+      if (url == null || url.isEmpty) {
+        throw StateError('Cover photo upload failed. Please try again.');
+      }
+      final user = _user;
+      if (user == null) throw StateError('Please sign in again.');
+
+      // Store cover artwork separately from the profile avatar.
+      await _userRef.set({'uid': user.uid, 'coverPhotoUrl': url}, SetOptions(merge: true));
+      await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid)
+          .set({'uid': user.uid, 'coverPhotoUrl': url}, SetOptions(merge: true));
+
+      if (mounted) {
+        setState(() {
+          _coverPhoto = url;
+          _loading = false;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Cover photo updated successfully')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _loading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not update cover photo: $e')),
+        );
+      }
     }
   }
 
@@ -4430,6 +4642,70 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     child: Text('Some profile details could not be loaded. You can still update your profile. ($_loadError)',
                       style: const TextStyle(color: Colors.orangeAccent)),
                   ),
+                GestureDetector(
+                  onTap: _changeCoverPhoto,
+                  child: Container(
+                    height: 158,
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(bottom: 22),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF171717),
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: const Color(0xFF5A4A20)),
+                      image: _coverPhoto == null || _coverPhoto!.isEmpty
+                          ? null
+                          : DecorationImage(
+                              image: NetworkImage(_coverPhoto!),
+                              fit: BoxFit.cover,
+                            ),
+                    ),
+                    child: Stack(
+                      children: [
+                        if (_coverPhoto == null || _coverPhoto!.isEmpty)
+                          const Center(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.add_photo_alternate_outlined,
+                                    color: Color(0xFFD4AF37), size: 38),
+                                SizedBox(height: 8),
+                                Text('Add a cover photo',
+                                    style: TextStyle(color: Colors.white70)),
+                              ],
+                            ),
+                          ),
+                        Align(
+                          alignment: Alignment.bottomRight,
+                          child: Padding(
+                            padding: const EdgeInsets.all(10),
+                            child: DecoratedBox(
+                              decoration: const BoxDecoration(
+                                color: Colors.black87,
+                                borderRadius: BorderRadius.all(Radius.circular(20)),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.edit, color: Color(0xFFD4AF37), size: 16),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      _coverPhoto == null || _coverPhoto!.isEmpty
+                                          ? 'Choose cover'
+                                          : 'Change cover',
+                                      style: const TextStyle(color: Colors.white, fontSize: 12),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
                 Center(
                   child: GestureDetector(
                     onTap: _changePhoto,

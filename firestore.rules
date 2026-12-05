@@ -42,9 +42,11 @@ service cloud.firestore {
         && uid == request.auth.uid
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.keys().hasOnly([
-          'uid', 'username', 'displayName', 'photoUrl', 'online',
+          'uid', 'username', 'displayName', 'photoUrl', 'coverPhotoUrl', 'online',
           'discoverableByPhone', 'phoneNumber', 'phoneSearch'
         ])
+        && (!('coverPhotoUrl' in request.resource.data)
+          || request.resource.data.coverPhotoUrl is string)
         && (
           request.resource.data.discoverableByPhone == true
           || (
