@@ -2084,7 +2084,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 }),
                 style: const TextStyle(color: Colors.white),
                 decoration: InputDecoration(
-                  hintText: isChats ? 'Search chats' : 'Search by email or saved contact',
+                  hintText: isChats ? 'Search chats' : 'Search username, name, phone or email',
                   hintStyle: const TextStyle(color: Colors.white54),
                   prefixIcon: const Icon(Icons.search, color: Colors.white54),
                   filled: true, fillColor: const Color(0xFF171717),
@@ -2102,7 +2102,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   style: OutlinedButton.styleFrom(foregroundColor: gold, side: const BorderSide(color: gold)))),
                 const SizedBox(width: 8),
                 Expanded(child: OutlinedButton.icon(onPressed: _addContact,
-                  icon: const Icon(Icons.person_add_alt_1), label: const Text('Add by email'),
+                  icon: const Icon(Icons.person_add_alt_1), label: const Text('Find & add user'),
                   style: OutlinedButton.styleFrom(foregroundColor: gold, side: const BorderSide(color: gold)))),
               ]),
             ),
@@ -2173,25 +2173,24 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       context: context,
       builder: (dialogContext) => AlertDialog(
         backgroundColor: const Color(0xFF171717),
-        title: const Text('Add contact by email',
+        title: const Text('Find and add a Hamza Jani user',
             style: TextStyle(color: Color(0xFFD4AF37))),
         content: Form(
           key: formKey,
           child: TextFormField(
             controller: emailController,
             autofocus: true,
-            keyboardType: TextInputType.emailAddress,
+            keyboardType: TextInputType.text,
             textCapitalization: TextCapitalization.none,
             autocorrect: false,
             decoration: const InputDecoration(
-              labelText: 'Email address',
-              hintText: 'person@example.com',
-              prefixIcon: Icon(Icons.email_outlined),
+              labelText: 'Username or email',
+              hintText: '@username or person@example.com',
+              prefixIcon: Icon(Icons.person_search_outlined),
             ),
             validator: (value) {
               final address = (value ?? '').trim().toLowerCase();
-              return RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(address)
-                  ? null : 'Enter a valid email address';
+              return address.isNotEmpty ? null : 'Enter a username or email';
             },
             onFieldSubmitted: (_) {
               if (formKey.currentState!.validate()) {
@@ -2223,18 +2222,37 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     try {
       final user = FirebaseAuth.instance.currentUser;
       if (user == null) throw StateError('Please sign in again.');
-      if (!user.emailVerified) {
-        throw StateError('Verify your email before adding contacts.');
+      final lookup = email.trim().toLowerCase().replaceFirst(RegExp(r'^@'), '');
+      if (lookup.contains('@') && !user.emailVerified) {
+        throw StateError('Verify your email before adding contacts by email.');
       }
-      await user.getIdToken(true);
-      // Free client-side exact-email lookup. Firestore rules permit a
-      // verified account to GET only the exact emailDirectory document;
-      // directory listing/enumeration remains disabled.
+      if (lookup.contains('@')) await user.getIdToken(true);
+      if (!lookup.contains('@')) {
+        final username = lookup;
+        final matches = await FirebaseFirestore.instance.collection('publicProfiles')
+            .where('username', isEqualTo: username).limit(1).get();
+        if (matches.docs.isEmpty) throw StateError('No Hamza Jani user found with @$username.');
+        final profile = matches.docs.first.data();
+        final uid = (profile['uid'] ?? matches.docs.first.id).toString();
+        if (uid.isEmpty || uid == user.uid) throw StateError('You cannot add this account.');
+        await FirebaseFirestore.instance.collection('savedContacts').doc(user.uid)
+            .collection('contacts').doc(uid).set({
+          'uid': uid, 'username': username,
+          'name': (profile['displayName'] ?? username).toString(),
+          if ((profile['photoUrl'] ?? '').toString().startsWith('https://')) 'photoUrl': profile['photoUrl'],
+          'createdAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Added @$username to My Contacts.')),
+        );
+        return;
+      }
+      // Exact email lookup is restricted to the verified account directory.
       final directoryDoc = await FirebaseFirestore.instance
-          .collection('emailDirectory').doc(email).get();
+          .collection('emailDirectory').doc(lookup).get();
       final profile = directoryDoc.data() ?? <String, dynamic>{};
       if (!directoryDoc.exists ||
-          (profile['email'] ?? '').toString().trim().toLowerCase() != email) {
+          (profile['email'] ?? '').toString().trim().toLowerCase() != lookup) {
         throw StateError('No verified Hamza Jani account was found for this email.');
       }
       final otherUid = (profile['uid'] ?? '').toString();
@@ -2247,22 +2265,22 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           .collection('savedContacts').doc(user.uid).collection('contacts')
           .doc(otherUid).set({
         'contactType': 'email',
-        'email': email,
+        'email': lookup,
         'uid': otherUid,
         'username': username,
-        'name': (profile['displayName'] ?? profile['username'] ?? email).toString(),
+        'name': (profile['displayName'] ?? profile['username'] ?? lookup).toString(),
         'createdAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
 
       if (!mounted) return;
       setState(() {
-        _search = email;
-        _searchCtrl.text = email;
+        _search = lookup;
+        _searchCtrl.text = lookup;
         _emailSearchFuture = null;
         _emailSearchValue = null;
       });
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Email contact added.')),
+        const SnackBar(content: Text('Contact added to My Contacts.')),
       );
     } on FirebaseException catch (e) {
       if (mounted) {
@@ -2420,7 +2438,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<List<Map<String, dynamic>>> _searchPublicProfiles() async {
-    final query = _search.trim().toLowerCase();
+    final query = _search.trim().toLowerCase().replaceFirst(RegExp(r'^@'), '');
     if (query.isEmpty) return [];
 
     // Resolve exact email through the trusted callable, checking Firebase
@@ -2471,14 +2489,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }];
     }
 
-    // Restore exact public user-ID lookup without requiring phone contacts.
-    // Firestore rules allow GET by username but deny directory listing.
+    // Exact username lookup against the authenticated public profile directory.
     final currentUid = FirebaseAuth.instance.currentUser?.uid;
-    final usernameDoc = await FirebaseFirestore.instance
-        .collection('usernameDirectory').doc(query).get();
-    if (usernameDoc.exists) {
-      final profile = usernameDoc.data() ?? <String, dynamic>{};
-      final uid = (profile['uid'] ?? '').toString();
+    final usernameMatches = await FirebaseFirestore.instance.collection('publicProfiles')
+        .where('username', isEqualTo: query).limit(1).get();
+    if (usernameMatches.docs.isNotEmpty) {
+      final profile = usernameMatches.docs.first.data();
+      final uid = (profile['uid'] ?? usernameMatches.docs.first.id).toString();
       final username = (profile['username'] ?? '').toString().trim().toLowerCase();
       if (uid.isNotEmpty && uid != currentUid && username.isNotEmpty) {
         return [{
@@ -2491,8 +2508,25 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
     }
 
-    // Partial display-name matches remain limited to profiles matched from
-    // saved phone contacts.
+    // Search bounded public directory prefixes; do not fetch the full directory.
+    final foundByUid = <String, Map<String, dynamic>>{};
+    final db = FirebaseFirestore.instance;
+    Future<void> collect(Query<Map<String, dynamic>> queryRef) async {
+      final result = await queryRef.limit(12).get();
+      for (final doc in result.docs) {
+        final data = doc.data();
+        final uid = (data['uid'] ?? doc.id).toString();
+        final username = (data['username'] ?? '').toString().trim().toLowerCase();
+        if (uid.isEmpty || uid == currentUid || username.isEmpty) continue;
+        foundByUid[uid] = {'uid': uid, 'username': username,
+          'displayName': (data['displayName'] ?? username).toString(),
+          'photoUrl': (data['photoUrl'] ?? '').toString(), 'online': data['online'] == true};
+      }
+    }
+    await collect(db.collection('publicProfiles').orderBy('username').startAt([query]).endAt(['$query\uf8ff']));
+    await collect(db.collection('publicProfiles').orderBy('displayNameLower').startAt([query]).endAt(['$query\uf8ff']));
+    final digits = query.replaceAll(RegExp(r'[^0-9]'), '');
+    if (digits.length >= 5) await collect(db.collection('publicProfiles').orderBy('phoneSearch').startAt([digits]).endAt(['$digits\uf8ff']));
     final found = _matchedContacts.where((profile) {
       final uid = (profile['uid'] ?? '').toString();
       if (uid.isEmpty || uid == FirebaseAuth.instance.currentUser?.uid) return false;
@@ -2504,31 +2538,27 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           username.contains(query);
     }).toList();
 
-    return found
-      ..sort((a, b) => (a['username'] ?? '').toString().compareTo(
-        (b['username'] ?? '').toString()));
+    for (final profile in found) {
+      final uid = (profile['uid'] ?? '').toString();
+      if (uid.isNotEmpty) foundByUid.putIfAbsent(uid, () => profile);
+    }
+    final results = foundByUid.values.toList();
+    return results
+      ..sort((a, b) => (a['username'] ?? '').toString().compareTo((b['username'] ?? '').toString()));
   }
 
-  Future<void> _saveEmailSearchResult(Map<String, dynamic> person) async {
+  Future<void> _saveContactSearchResult(Map<String, dynamic> person) async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) throw StateError('Please sign in again.');
-    if (!user.emailVerified) {
-      throw StateError('Verify your email before adding contacts.');
-    }
     final uid = (person['uid'] ?? '').toString();
     final username = (person['username'] ?? '').toString().trim().toLowerCase();
-    final email = _search.trim().toLowerCase();
-    if (uid.isEmpty || uid == user.uid || username.isEmpty || !email.contains('@')) {
-      throw StateError('This account does not have a complete public profile yet.');
-    }
-    await FirebaseFirestore.instance
-        .collection('savedContacts').doc(user.uid).collection('contacts')
-        .doc(uid).set({
-      'contactType': 'email',
-      'email': email,
-      'uid': uid,
-      'username': username,
-      'name': (person['displayName'] ?? username).toString(),
+    final candidate = _search.trim().toLowerCase();
+    final email = RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(candidate) ? candidate : '';
+    if (uid.isEmpty || uid == user.uid || username.isEmpty) throw StateError('This account does not have a complete public profile yet.');
+    await FirebaseFirestore.instance.collection('savedContacts').doc(user.uid).collection('contacts').doc(uid).set({
+      if (email.isNotEmpty) 'contactType': 'email', if (email.isNotEmpty) 'email': email,
+      'uid': uid, 'username': username, 'name': (person['displayName'] ?? username).toString(),
+      if ((person['photoUrl'] ?? '').toString().startsWith('https://')) 'photoUrl': person['photoUrl'],
       'createdAt': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
   }
@@ -2600,7 +2630,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   icon: const Icon(Icons.person_add_alt_1, color: Color(0xFFD4AF37)),
                   onPressed: username.isEmpty ? null : () async {
                     try {
-                      await _saveEmailSearchResult(person);
+                      await _saveContactSearchResult(person);
                       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
                         const SnackBar(content: Text('Contact added. You can now message or call this person.')),
                       );
@@ -2616,7 +2646,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   icon: const Icon(Icons.chat, color: Color(0xFFD4AF37)),
                   onPressed: username.isEmpty ? null : () async {
                     try {
-                      await _saveEmailSearchResult(person);
+                      await _saveContactSearchResult(person);
                       final currentUser = FirebaseAuth.instance.currentUser;
                       if (currentUser == null) throw StateError('Please sign in again.');
                       final myUsername = await _ensureOwnChatUsername();
@@ -2636,7 +2666,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   icon: const Icon(Icons.call, color: Color(0xFFD4AF37)),
                   onPressed: username.isEmpty ? null : () async {
                     try {
-                      await _saveEmailSearchResult(person);
+                      await _saveContactSearchResult(person);
                       if (mounted) await _startCall(username, false, targetUid: uid);
                     } catch (e) {
                       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
@@ -2650,7 +2680,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   icon: const Icon(Icons.videocam, color: Color(0xFFD4AF37)),
                   onPressed: username.isEmpty ? null : () async {
                     try {
-                      await _saveEmailSearchResult(person);
+                      await _saveContactSearchResult(person);
                       if (mounted) await _startCall(username, true, targetUid: uid);
                     } catch (e) {
                       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
@@ -2671,28 +2701,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final query = _search.trim().toLowerCase();
     // Email lookup is independent of phonebook permissions and contact sync.
     // Check it before any phone-contact loading/error/permission states.
-    if (query.contains('@')) return _publicProfileSearchList();
+    if (query.isNotEmpty) return _publicProfileSearchList();
 
-    if (_contactsLoading) return const Center(child: CircularProgressIndicator());
-    if (_contactsPermissionDenied) {
-      return Center(child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const Icon(Icons.contacts_outlined, size: 48, color: Color(0xFFB8860B)),
-          const SizedBox(height: 12),
-          const Text('Allow contacts access to see your saved phone numbers and find who uses Hamza Jani.', textAlign: TextAlign.center),
-          const SizedBox(height: 12),
-          ElevatedButton(onPressed: () => FlutterContacts.permissions.openSettings(), child: const Text('OPEN PHONE SETTINGS')),
-          TextButton(onPressed: _loadDeviceContacts, child: const Text('TRY AGAIN')),
-        ]),
-      ));
-    }
-    if (_contactsError != null) {
-      return Center(child: Padding(padding: const EdgeInsets.all(20), child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Text('Could not load contacts: $_contactsError', textAlign: TextAlign.center),
-        TextButton(onPressed: _loadDeviceContacts, child: const Text('RETRY')),
-      ])));
-    }
+
     final digitsQuery = query.replaceAll(RegExp(r'[^0-9]'), '');
     final contacts = _savedPhoneContacts.where((contact) {
       final name = (contact['name'] ?? '').toString().toLowerCase();
@@ -2706,11 +2717,96 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         if ((profile['matchedPhone'] ?? '').toString().isNotEmpty)
           (profile['matchedPhone'] ?? '').toString(): profile,
     };
+    final signedInUid = FirebaseAuth.instance.currentUser?.uid;
+    final savedContactsStream = signedInUid == null ? null : FirebaseFirestore.instance.collection('savedContacts').doc(signedInUid).collection('contacts').orderBy('name').snapshots();
     return Column(children: [
+      StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+        stream: savedContactsStream,
+        builder: (context, snapshot) {
+          final docs = snapshot.data?.docs ?? [];
+          final visible = docs.where((doc) {
+            final data = doc.data();
+            final name = (data['name'] ?? '').toString().toLowerCase();
+            final username = (data['username'] ?? '').toString().toLowerCase();
+            return query.isEmpty || name.contains(query) || username.contains(query);
+          }).toList();
+          return Container(margin: const EdgeInsets.fromLTRB(14, 4, 14, 10), padding: const EdgeInsets.symmetric(vertical: 8),
+            decoration: BoxDecoration(color: const Color(0xFF171717), borderRadius: BorderRadius.circular(18)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Padding(padding: EdgeInsets.symmetric(horizontal: 16, vertical: 6), child: Text('MY CONTACTS', style: TextStyle(color: Color(0xFFD4AF37), fontWeight: FontWeight.bold, letterSpacing: 1))),
+              if (snapshot.hasError) const Padding(padding: EdgeInsets.all(12), child: Text('Could not load saved contacts.'))
+              else if (visible.isEmpty) const Padding(padding: EdgeInsets.fromLTRB(16, 8, 16, 12), child: Text('People you add will appear here.', style: TextStyle(color: Colors.white60)))
+              else
+                SizedBox(
+                  height: visible.length > 4 ? 288 : visible.length * 72.0,
+                  child: ListView.builder(
+                    itemCount: visible.length,
+                    itemBuilder: (context, index) {
+                      final doc = visible[index];
+                      final data = doc.data();
+                      final uid = doc.id;
+                      final username = (data['username'] ?? '').toString();
+                      final name = (data['name'] ?? username).toString();
+                      return ListTile(
+                        dense: true,
+                        leading: CircleAvatar(
+                          backgroundColor: const Color(0xFF332A16),
+                          backgroundImage: (data['photoUrl'] ?? '').toString().startsWith('https://')
+                              ? NetworkImage((data['photoUrl'] ?? '').toString()) : null,
+                          child: (data['photoUrl'] ?? '').toString().startsWith('https://')
+                              ? null : Text(name.isNotEmpty ? name[0].toUpperCase() : '?', style: const TextStyle(color: Color(0xFFD4AF37))),
+                        ),
+                        title: Text(name, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+                        subtitle: Text('@$username', style: const TextStyle(color: Colors.white60)),
+                        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                          IconButton(
+                            tooltip: 'Message',
+                            icon: const Icon(Icons.chat_bubble_outline, color: Color(0xFFD4AF37)),
+                            onPressed: username.isEmpty ? null : () async {
+                              final myUsername = await _ensureOwnChatUsername();
+                              if (!mounted) return;
+                              await Navigator.push(context, MaterialPageRoute(builder: (_) =>
+                                ChatScreen(myName: myUsername, otherName: username, otherUid: uid)));
+                            },
+                          ),
+                          IconButton(
+                            tooltip: 'Remove contact',
+                            icon: const Icon(Icons.person_remove_outlined, color: Colors.white54),
+                            onPressed: () async {
+                              await doc.reference.delete();
+                              if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('Removed @$username from My Contacts.')));
+                            },
+                          ),
+                        ]),
+                      );
+                    },
+                  ),
+                ),
+            ]),
+          );
+        },
+      ),
       Align(alignment: Alignment.centerRight, child: TextButton.icon(onPressed: _loadDeviceContacts, icon: const Icon(Icons.refresh), label: const Text('Refresh phone contacts'))),
-      Expanded(child: contacts.isEmpty
-          ? Center(child: Text(_savedPhoneContacts.isEmpty ? 'No saved phone numbers found on this phone.' : 'No matching saved contacts found.'))
-          : ListView.builder(
+      Expanded(child: _contactsLoading
+          ? const Center(child: CircularProgressIndicator())
+          : _contactsPermissionDenied
+              ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  const Icon(Icons.contacts_outlined, size: 42, color: Color(0xFFB8860B)),
+                  const SizedBox(height: 10),
+                  const Text('Allow contacts access to sync phone numbers. Your My Contacts list remains available above.', textAlign: TextAlign.center),
+                  const SizedBox(height: 10),
+                  ElevatedButton(onPressed: () => FlutterContacts.permissions.openSettings(), child: const Text('OPEN PHONE SETTINGS')),
+                  TextButton(onPressed: _loadDeviceContacts, child: const Text('TRY AGAIN')),
+                ])))
+              : _contactsError != null
+                  ? Center(child: Padding(padding: const EdgeInsets.all(20), child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      Text('Could not load phone contacts: $_contactsError', textAlign: TextAlign.center),
+                      TextButton(onPressed: _loadDeviceContacts, child: const Text('RETRY')),
+                    ])))
+                  : contacts.isEmpty
+                      ? Center(child: Text(_savedPhoneContacts.isEmpty ? 'No saved phone numbers found on this phone.' : 'No matching saved contacts found.'))
+                      : ListView.builder(
               itemCount: contacts.length,
               itemBuilder: (context, index) {
                 final contact = contacts[index];
@@ -4183,63 +4279,8 @@ class ProfileHubScreen extends StatelessWidget {
                 final data = snapshot.data?.data() ?? <String, dynamic>{};
                 final displayName = (data['displayName'] ?? user?.displayName ?? myName).toString();
                 final photo = (data['photoUrl'] ?? user?.photoURL)?.toString();
-                final coverPhoto = data['coverPhotoUrl']?.toString();
                 final about = (data['about'] ?? 'Hey there! I am using Hamza Jani.').toString();
                 return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  InkWell(
-                    borderRadius: BorderRadius.circular(18),
-                    onTap: () => Navigator.push(context, MaterialPageRoute(
-                      builder: (_) => ProfileScreen(myName: myName),
-                    )),
-                    child: Container(
-                      height: 142,
-                      width: double.infinity,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF171717),
-                        borderRadius: BorderRadius.circular(18),
-                        image: coverPhoto == null || coverPhoto.isEmpty
-                            ? null
-                            : DecorationImage(
-                                image: NetworkImage(coverPhoto),
-                                fit: BoxFit.cover,
-                              ),
-                      ),
-                      child: Stack(
-                        children: [
-                          if (coverPhoto == null || coverPhoto.isEmpty)
-                            const Center(
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(Icons.add_photo_alternate_outlined,
-                                      color: gold, size: 34),
-                                  SizedBox(height: 7),
-                                  Text('Add a cover photo',
-                                      style: TextStyle(color: Colors.white70)),
-                                ],
-                              ),
-                            ),
-                          Align(
-                            alignment: Alignment.bottomRight,
-                            child: Padding(
-                              padding: const EdgeInsets.all(10),
-                              child: DecoratedBox(
-                                decoration: const BoxDecoration(
-                                  color: Colors.black54,
-                                  shape: BoxShape.circle,
-                                ),
-                                child: const Padding(
-                                  padding: EdgeInsets.all(8),
-                                  child: Icon(Icons.edit, color: Colors.white, size: 18),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 18),
                   Align(alignment: Alignment.centerLeft, child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
                     decoration: BoxDecoration(color: cardColor, borderRadius: BorderRadius.circular(28)),
@@ -4341,7 +4382,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
   String? _verificationId;
   String _phoneMessage = '';
   String? _photo;
-  String? _coverPhoto;
   String? _phone;
   String? _loadError;
 
@@ -4373,7 +4413,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
       final data = <String, dynamic>{...publicData, ...userData};
       _name.text = (data['displayName'] ?? data['username'] ?? user.displayName ?? widget.myName).toString();
       _photo = (data['photoUrl'] ?? user.photoURL)?.toString();
-      _coverPhoto = data['coverPhotoUrl']?.toString();
       _phone = (data['phoneNumber'] ?? user.phoneNumber)?.toString();
       _phoneController.text = _phone ?? '';
       _discoverable = data['discoverableByPhone'] != false;
@@ -4482,7 +4521,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
         'displayName': name,
         'displayNameLower': name.toLowerCase(),
         'photoUrl': _photo,
-        'coverPhotoUrl': _coverPhoto,
         'discoverableByPhone': _discoverable,
         if (_discoverable && _phone != null) 'phoneNumber': _phone,
         if (_discoverable && phoneDigits != null && phoneDigits.isNotEmpty)
@@ -4541,45 +4579,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
       );
     } finally {
       if (mounted) setState(() => _saving = false);
-    }
-  }
-
-  Future<void> _changeCoverPhoto() async {
-    try {
-      final file = await _picker.pickImage(
-        source: img.ImageSource.gallery,
-        imageQuality: 85,
-      );
-      if (file == null) return;
-      setState(() => _loading = true);
-      final url = await uploadToCloudinary(File(file.path), 'image');
-      if (url == null || url.isEmpty) {
-        throw StateError('Cover photo upload failed. Please try again.');
-      }
-      final user = _user;
-      if (user == null) throw StateError('Please sign in again.');
-
-      // Store cover artwork separately from the profile avatar.
-      await _userRef.set({'uid': user.uid, 'coverPhotoUrl': url}, SetOptions(merge: true));
-      await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid)
-          .set({'uid': user.uid, 'coverPhotoUrl': url}, SetOptions(merge: true));
-
-      if (mounted) {
-        setState(() {
-          _coverPhoto = url;
-          _loading = false;
-        });
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Cover photo updated successfully')),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() => _loading = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not update cover photo: $e')),
-        );
-      }
     }
   }
 
@@ -4642,70 +4641,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     child: Text('Some profile details could not be loaded. You can still update your profile. ($_loadError)',
                       style: const TextStyle(color: Colors.orangeAccent)),
                   ),
-                GestureDetector(
-                  onTap: _changeCoverPhoto,
-                  child: Container(
-                    height: 158,
-                    width: double.infinity,
-                    margin: const EdgeInsets.only(bottom: 22),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF171717),
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(color: const Color(0xFF5A4A20)),
-                      image: _coverPhoto == null || _coverPhoto!.isEmpty
-                          ? null
-                          : DecorationImage(
-                              image: NetworkImage(_coverPhoto!),
-                              fit: BoxFit.cover,
-                            ),
-                    ),
-                    child: Stack(
-                      children: [
-                        if (_coverPhoto == null || _coverPhoto!.isEmpty)
-                          const Center(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(Icons.add_photo_alternate_outlined,
-                                    color: Color(0xFFD4AF37), size: 38),
-                                SizedBox(height: 8),
-                                Text('Add a cover photo',
-                                    style: TextStyle(color: Colors.white70)),
-                              ],
-                            ),
-                          ),
-                        Align(
-                          alignment: Alignment.bottomRight,
-                          child: Padding(
-                            padding: const EdgeInsets.all(10),
-                            child: DecoratedBox(
-                              decoration: const BoxDecoration(
-                                color: Colors.black87,
-                                borderRadius: BorderRadius.all(Radius.circular(20)),
-                              ),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Icon(Icons.edit, color: Color(0xFFD4AF37), size: 16),
-                                    const SizedBox(width: 6),
-                                    Text(
-                                      _coverPhoto == null || _coverPhoto!.isEmpty
-                                          ? 'Choose cover'
-                                          : 'Change cover',
-                                      style: const TextStyle(color: Colors.white, fontSize: 12),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
                 Center(
                   child: GestureDetector(
                     onTap: _changePhoto,
