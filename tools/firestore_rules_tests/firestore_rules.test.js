@@ -79,10 +79,6 @@ async function main() {
     await assertSucceeds(updateDoc(doc(alice, 'publicProfiles/alice'), {
       displayNameLower: 'alice',
     }));
-    // Normalized display-name field supports case-insensitive public discovery.
-    await assertSucceeds(updateDoc(doc(alice, 'publicProfiles/alice'), {
-      displayNameLower: 'alice',
-    }));
     await assertFails(setDoc(doc(alice, 'publicProfiles/alice'), {
       uid: 'alice',
       username: '+971501234567',
