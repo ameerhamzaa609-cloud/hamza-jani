@@ -4068,8 +4068,22 @@ class ProfileHubScreen extends StatelessWidget {
                 final data = snapshot.data?.data() ?? <String, dynamic>{};
                 final displayName = (data['displayName'] ?? user?.displayName ?? myName).toString();
                 final photo = (data['photoUrl'] ?? user?.photoURL)?.toString();
+                final cover = (data['coverPhotoUrl'] ?? '').toString();
                 final about = (data['about'] ?? 'Hey there! I am using Hamza Jani.').toString();
                 return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  if (cover.isNotEmpty) ...[
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(16),
+                      child: Image.network(
+                        cover,
+                        width: double.infinity,
+                        height: 150,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                  ],
                   Align(alignment: Alignment.centerLeft, child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
                     decoration: BoxDecoration(color: cardColor, borderRadius: BorderRadius.circular(28)),
