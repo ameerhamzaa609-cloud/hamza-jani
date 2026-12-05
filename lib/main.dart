@@ -228,7 +228,7 @@ Future<void> _firebaseBgHandler(RemoteMessage msg) async {
       .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
       ?.createNotificationChannel(channel);
   const callsChannel = AndroidNotificationChannel(
-    'hamza_calls',
+    'hamza_calls_fullscreen_v2',
     'Hamza Jani Calls',
     description: 'Incoming calls',
     importance: Importance.max,
@@ -252,7 +252,7 @@ Future<void> _firebaseBgHandler(RemoteMessage msg) async {
     body,
     NotificationDetails(
       android: AndroidNotificationDetails(
-        isCall ? 'hamza_calls' : 'hamza_messages_v2',
+        isCall ? 'hamza_calls_fullscreen_v2' : 'hamza_messages_v2',
         isCall ? 'Hamza Jani Calls' : 'Hamza Jani Messages',
         importance: isCall ? Importance.max : Importance.high,
         priority: isCall ? Priority.max : Priority.high,
@@ -330,7 +330,7 @@ class _HamzaJaniAppState extends State<HamzaJaniApp> {
           const InitializationSettings(android: androidInit),
         );
         const channel = AndroidNotificationChannel(
-          'hamza_calls',
+          'hamza_calls_fullscreen_v2',
           'Hamza Jani Calls',
           description: 'Incoming calls',
           importance: Importance.max,
@@ -1952,7 +1952,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           '$caller is calling you...',
           const NotificationDetails(
             android: AndroidNotificationDetails(
-              'hamza_calls',
+              'hamza_calls_fullscreen_v2',
               'Hamza Jani Calls',
               importance: Importance.max,
               priority: Priority.max,
