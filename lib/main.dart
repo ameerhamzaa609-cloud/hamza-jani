@@ -6,6 +6,7 @@ import 'dart:io';
 import 'dart:math' show cos, pi, sin;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -289,6 +290,8 @@ Future<String?> uploadToCloudinary(File file, String type) async {
   }
 }
 
+final ValueNotifier<ThemeMode> hamzaThemeMode = ValueNotifier<ThemeMode>(ThemeMode.dark);
+
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const HamzaJaniApp());
@@ -309,7 +312,18 @@ class _HamzaJaniAppState extends State<HamzaJaniApp> {
   @override
   void initState() {
     super.initState();
+    hamzaThemeMode.addListener(_onThemeModeChanged);
     _initializeApp();
+  }
+
+  void _onThemeModeChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    hamzaThemeMode.removeListener(_onThemeModeChanged);
+    super.dispose();
   }
 
   Future<void> _initializeApp() async {
@@ -321,6 +335,13 @@ class _HamzaJaniAppState extends State<HamzaJaniApp> {
 
     try {
       await Firebase.initializeApp();
+      try {
+        final preferences = await SharedPreferences.getInstance();
+        hamzaThemeMode.value = preferences.getString('appearance_theme') == 'light'
+            ? ThemeMode.light : ThemeMode.dark;
+      } catch (e) {
+        debugPrint('Theme preference could not be loaded: $e');
+      }
       FirebaseMessaging.onBackgroundMessage(_firebaseBgHandler);
 
       // Notifications are useful but must never prevent the app from opening.
@@ -376,7 +397,28 @@ class _HamzaJaniAppState extends State<HamzaJaniApp> {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       title: 'Hamza Jani',
+      themeMode: hamzaThemeMode.value,
       theme: ThemeData(
+        useMaterial3: true,
+        brightness: Brightness.light,
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: const Color(0xFF9A7416),
+          brightness: Brightness.light,
+          surface: const Color(0xFFFFFFFF),
+        ),
+        scaffoldBackgroundColor: const Color(0xFFF7F7F7),
+        appBarTheme: const AppBarTheme(
+          backgroundColor: Color(0xFFFFFFFF),
+          foregroundColor: Color(0xFF805F0D),
+          elevation: 0,
+        ),
+        floatingActionButtonTheme: const FloatingActionButtonThemeData(
+          backgroundColor: Color(0xFF9A7416),
+          foregroundColor: Colors.white,
+        ),
+        dividerColor: Color(0xFFE2E2E2),
+      ),
+      darkTheme: ThemeData(
         useMaterial3: true,
         brightness: Brightness.dark,
         colorScheme: ColorScheme.fromSeed(
@@ -1338,6 +1380,61 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  Future<void> _showAppearance() async {
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Appearance'),
+        content: ValueListenableBuilder<ThemeMode>(
+          valueListenable: hamzaThemeMode,
+          builder: (context, mode, _) => Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              RadioListTile<ThemeMode>(
+                value: ThemeMode.dark,
+                groupValue: mode,
+                title: const Text('Dark mode'),
+                secondary: const Icon(Icons.dark_mode_outlined),
+                onChanged: (value) => _setAppearance(value!),
+              ),
+              RadioListTile<ThemeMode>(
+                value: ThemeMode.light,
+                groupValue: mode,
+                title: const Text('Light mode'),
+                secondary: const Icon(Icons.light_mode_outlined),
+                onChanged: (value) => _setAppearance(value!),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('DONE'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _setAppearance(ThemeMode mode) async {
+    hamzaThemeMode.value = mode;
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      await preferences.setString(
+        'appearance_theme',
+        mode == ThemeMode.light ? 'light' : 'dark',
+      );
+    } catch (e) {
+      debugPrint('Could not save appearance preference: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Theme changed, but could not save the preference on this phone.')),
+        );
+      }
+    }
+  }
+
   Future<void> _showAccount() async {
     await Navigator.push(context, MaterialPageRoute(
       builder: (_) => AccountSettingsScreen(myName: widget.myName),
@@ -1424,7 +1521,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (show('Privacy')) primary.add(_tile(Icons.lock_outline, 'Privacy', onTap: () =>
       Navigator.push(context, MaterialPageRoute(builder: (_) => PrivacySettingsScreen(myName: widget.myName)))));
     if (show('Chats')) primary.add(_tile(Icons.chat_bubble_outline, 'Chats', onTap: () => _notReady('Chat preferences')));
-    if (show('Appearance')) primary.add(_tile(Icons.palette_outlined, 'Appearance', onTap: () => _notReady('Appearance')));
+    if (show('Appearance')) primary.add(_tile(
+      Icons.palette_outlined,
+      'Appearance',
+      subtitle: hamzaThemeMode.value == ThemeMode.dark ? 'Dark mode is on' : 'Light mode is on',
+      onTap: _showAppearance,
+      trailing: const Icon(Icons.chevron_right, color: Colors.white60, size: 25),
+    ));
     if (show('Notifications')) primary.add(_tile(Icons.notifications_outlined, 'Notifications', onTap: () => _notReady('Notifications')));
     if (show('Storage and data')) primary.add(_tile(Icons.swap_vert, 'Storage and data', onTap: () => _notReady('Storage and data')));
     if (show('Parental controls')) primary.add(_tile(Icons.shield_outlined, 'Parental controls', onTap: () => _notReady('Parental controls')));
@@ -2994,7 +3097,30 @@ class IncomingCallDialog extends StatelessWidget {
           children: [
             const Text('HAMZA JANI', style: TextStyle(color: Colors.white70, letterSpacing: 2)),
             const SizedBox(height: 12),
-            CircleAvatar(radius: 55, backgroundColor: Colors.white, child: Text(caller.isNotEmpty ? caller[0].toUpperCase() : '?', style: const TextStyle(fontSize: 40, color: Color(0xFFD4AF37)))),
+            StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+              stream: FirebaseFirestore.instance.collection('calls').doc(callId).snapshots(),
+              builder: (context, callSnapshot) {
+                final call = callSnapshot.data?.data();
+                final callerUid = (call?['callerUid'] ?? '').toString();
+                return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                  stream: callerUid.isEmpty
+                      ? null
+                      : FirebaseFirestore.instance.collection('publicProfiles').doc(callerUid).snapshots(),
+                  builder: (context, profileSnapshot) {
+                    final photoUrl = (profileSnapshot.data?.data()?['photoUrl'] ?? '').toString().trim();
+                    return CircleAvatar(
+                      radius: 55,
+                      backgroundColor: const Color(0xFF332A16),
+                      backgroundImage: photoUrl.startsWith('https://') ? NetworkImage(photoUrl) : null,
+                      child: photoUrl.startsWith('https://') ? null : Text(
+                        caller.isNotEmpty ? caller[0].toUpperCase() : '?',
+                        style: const TextStyle(fontSize: 40, color: Color(0xFFD4AF37)),
+                      ),
+                    );
+                  },
+                );
+              },
+            ),
             const SizedBox(height: 12),
             Text(caller, style: const TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.bold)),
             Text(isVideo ? 'Video Call...' : 'Voice Call...', style: const TextStyle(color: Colors.white70)),
@@ -3569,31 +3695,49 @@ class _ChatScreenState extends State<ChatScreen> {
         title: FutureBuilder<String>(
           future: _otherUidFuture,
           builder: (context, uidSnapshot) {
-            if (!uidSnapshot.hasData) return Text(widget.otherName);
+            if (!uidSnapshot.hasData) {
+              return Row(children: [
+                CircleAvatar(radius: 19, backgroundColor: const Color(0xFF332A16),
+                  child: Text(widget.otherName.isNotEmpty ? widget.otherName[0].toUpperCase() : '?')),
+                const SizedBox(width: 9),
+                Text(widget.otherName),
+              ]);
+            }
             return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
               stream: FirebaseFirestore.instance.collection('publicProfiles')
                   .doc(uidSnapshot.data!).snapshots(),
               builder: (context, profileSnapshot) {
                 final profile = profileSnapshot.data?.data();
+                final photoUrl = (profile?['photoUrl'] ?? '').toString().trim();
                 final lastSeen = profile?['lastSeen'];
                 final online = profile != null && profile['online'] == true &&
                     lastSeen is Timestamp &&
                     DateTime.now().difference(lastSeen.toDate()) <= const Duration(minutes: 2);
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      ((profile?['displayName'] ?? '').toString().trim().isNotEmpty &&
-                              (profile?['displayName'] ?? '').toString().trim() != uidSnapshot.data)
-                          ? (profile?['displayName'] ?? widget.otherName).toString()
-                          : widget.otherName,
-                      style: const TextStyle(fontSize: 18),
+                final displayName = ((profile?['displayName'] ?? '').toString().trim().isNotEmpty &&
+                        (profile?['displayName'] ?? '').toString().trim() != uidSnapshot.data)
+                    ? (profile?['displayName'] ?? widget.otherName).toString()
+                    : widget.otherName;
+                return Row(children: [
+                  CircleAvatar(
+                    radius: 19,
+                    backgroundColor: const Color(0xFF332A16),
+                    backgroundImage: photoUrl.startsWith('https://') ? NetworkImage(photoUrl) : null,
+                    child: photoUrl.startsWith('https://') ? null : Text(
+                      displayName.isNotEmpty ? displayName[0].toUpperCase() : '?',
+                      style: const TextStyle(color: Color(0xFFD4AF37)),
                     ),
-                    Text(online ? 'Online' : 'Offline',
-                      style: TextStyle(fontSize: 11, color: online ? const Color(0xFFD4AF37) : Colors.white54)),
-                  ],
-                );
+                  ),
+                  const SizedBox(width: 9),
+                  Flexible(child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(displayName, style: const TextStyle(fontSize: 18), overflow: TextOverflow.ellipsis),
+                      Text(online ? 'Online' : 'Offline',
+                        style: TextStyle(fontSize: 11, color: online ? const Color(0xFFD4AF37) : Colors.white54)),
+                    ],
+                  )),
+                ]);
               },
             );
           },
@@ -4171,6 +4315,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   String? _verificationId;
   String _phoneMessage = '';
   String? _photo;
+  String? _coverPhoto;
   String? _phone;
   String? _loadError;
 
@@ -4202,6 +4347,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       final data = <String, dynamic>{...publicData, ...userData};
       _name.text = (data['displayName'] ?? data['username'] ?? user.displayName ?? widget.myName).toString();
       _photo = (data['photoUrl'] ?? user.photoURL)?.toString();
+      _coverPhoto = (data['coverPhotoUrl'] ?? '').toString();
       _phone = (data['phoneNumber'] ?? user.phoneNumber)?.toString();
       _phoneController.text = _phone ?? '';
       _discoverable = data['discoverableByPhone'] != false;
@@ -4310,6 +4456,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         'displayName': name,
         'displayNameLower': name.toLowerCase(),
         'photoUrl': _photo,
+        'coverPhotoUrl': _coverPhoto ?? '',
         'discoverableByPhone': _discoverable,
         if (_discoverable && _phone != null) 'phoneNumber': _phone,
         if (_discoverable && phoneDigits != null && phoneDigits.isNotEmpty)
@@ -4325,6 +4472,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         'displayName': name,
         'displayNameLower': name.toLowerCase(),
         'photoUrl': _photo,
+        'coverPhotoUrl': _coverPhoto ?? '',
         'discoverableByPhone': _discoverable,
         'online': true,
         if (_discoverable && _phone != null) 'phoneNumber': _phone,
@@ -4342,6 +4490,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         'username': publicUsername.toLowerCase(),
         'displayName': name,
         'photoUrl': _photo ?? '',
+        'coverPhotoUrl': _coverPhoto ?? '',
         'online': true,
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
@@ -4354,6 +4503,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           'username': publicUsername.toLowerCase(),
           'displayName': name,
           'photoUrl': _photo ?? '',
+          'coverPhotoUrl': _coverPhoto ?? '',
           'online': true,
           'updatedAt': FieldValue.serverTimestamp(),
         }, SetOptions(merge: true));
@@ -4368,6 +4518,42 @@ class _ProfileScreenState extends State<ProfileScreen> {
       );
     } finally {
       if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _changeCoverPhoto() async {
+    try {
+      final file = await _picker.pickImage(
+        source: img.ImageSource.gallery,
+        imageQuality: 82,
+        maxWidth: 1800,
+        maxHeight: 1000,
+      );
+      if (file == null) return;
+      setState(() => _loading = true);
+      final url = await uploadToCloudinary(File(file.path), 'image');
+      if (url == null) throw StateError('Cover photo upload failed. Please try again.');
+      final user = _user;
+      if (user == null) throw StateError('Please sign in again.');
+      await _userRef.set({'coverPhotoUrl': url}, SetOptions(merge: true));
+      await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid)
+          .set({'coverPhotoUrl': url}, SetOptions(merge: true));
+      final username = widget.myName.toLowerCase();
+      await FirebaseFirestore.instance.collection('usernameDirectory').doc(username)
+          .set({'coverPhotoUrl': url, 'updatedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true));
+      final verifiedEmail = user.email?.trim().toLowerCase();
+      if (verifiedEmail != null && verifiedEmail.isNotEmpty && user.emailVerified) {
+        await FirebaseFirestore.instance.collection('emailDirectory').doc(verifiedEmail)
+            .set({'coverPhotoUrl': url, 'updatedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true));
+      }
+      if (mounted) setState(() { _coverPhoto = url; _loading = false; });
+    } catch (e) {
+      if (mounted) {
+        setState(() => _loading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not update cover photo: $e')),
+        );
+      }
     }
   }
 
@@ -4430,6 +4616,47 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     child: Text('Some profile details could not be loaded. You can still update your profile. ($_loadError)',
                       style: const TextStyle(color: Colors.orangeAccent)),
                   ),
+                GestureDetector(
+                  onTap: _changeCoverPhoto,
+                  child: Container(
+                    height: 150,
+                    width: double.infinity,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF332A16),
+                      borderRadius: BorderRadius.circular(16),
+                      image: _coverPhoto != null && _coverPhoto!.isNotEmpty
+                          ? DecorationImage(image: NetworkImage(_coverPhoto!), fit: BoxFit.cover)
+                          : null,
+                    ),
+                    child: Stack(
+                      children: [
+                        if (_coverPhoto == null || _coverPhoto!.isEmpty)
+                          const Center(child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.panorama_outlined, color: Color(0xFFD4AF37), size: 34),
+                              SizedBox(height: 6),
+                              Text('Add a cover photo', style: TextStyle(color: Colors.white70)),
+                            ],
+                          )),
+                        Positioned(
+                          right: 10,
+                          bottom: 10,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(20)),
+                            child: const Row(mainAxisSize: MainAxisSize.min, children: [
+                              Icon(Icons.camera_alt, size: 16, color: Color(0xFFD4AF37)),
+                              SizedBox(width: 6),
+                              Text('EDIT COVER', style: TextStyle(color: Colors.white, fontSize: 11)),
+                            ]),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 18),
                 Center(
                   child: GestureDetector(
                     onTap: _changePhoto,
@@ -5157,6 +5384,43 @@ class _CallScreenState extends State<CallScreen> {
     _inCallMsgController.dispose();
     super.dispose();
   }
+  Widget _buildOtherCallAvatar({double radius = 60}) {
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: FirebaseFirestore.instance.collection('calls').doc(widget.callId).snapshots(),
+      builder: (context, callSnapshot) {
+        final call = callSnapshot.data?.data();
+        final myUid = FirebaseAuth.instance.currentUser?.uid ?? '';
+        final callerUid = (call?['callerUid'] ?? '').toString();
+        final calleeUid = (call?['calleeUid'] ?? '').toString();
+        final otherUid = myUid == callerUid ? calleeUid : callerUid;
+        if (otherUid.isEmpty) {
+          return CircleAvatar(
+            radius: radius,
+            backgroundColor: const Color(0xFF332A16),
+            child: Text(widget.otherName.isNotEmpty ? widget.otherName[0].toUpperCase() : '?',
+              style: TextStyle(fontSize: radius * 0.65, color: const Color(0xFFD4AF37))),
+          );
+        }
+        return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+          stream: FirebaseFirestore.instance.collection('publicProfiles').doc(otherUid).snapshots(),
+          builder: (context, profileSnapshot) {
+            final profile = profileSnapshot.data?.data();
+            final photoUrl = (profile?['photoUrl'] ?? '').toString().trim();
+            return CircleAvatar(
+              radius: radius,
+              backgroundColor: const Color(0xFF332A16),
+              backgroundImage: photoUrl.startsWith('https://') ? NetworkImage(photoUrl) : null,
+              child: photoUrl.startsWith('https://') ? null : Text(
+                widget.otherName.isNotEmpty ? widget.otherName[0].toUpperCase() : '?',
+                style: TextStyle(fontSize: radius * 0.65, color: const Color(0xFFD4AF37)),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -5177,7 +5441,7 @@ class _CallScreenState extends State<CallScreen> {
             else
               Positioned.fill(
                 child: Center(child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                  CircleAvatar(radius: 60, child: Text(widget.otherName[0].toUpperCase(), style: const TextStyle(fontSize: 40))),
+                  _buildOtherCallAvatar(radius: 60),
                   const SizedBox(height: 16),
                   Text(widget.otherName, style: const TextStyle(color: Colors.white, fontSize: 24)),
                   Text(_callStatus, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70)),
@@ -5216,9 +5480,22 @@ class _CallScreenState extends State<CallScreen> {
             if (widget.isVideo) Positioned(
               top: 16, left: 16, right: 150,
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(8)),
-                child: Text(_callStatus, style: const TextStyle(color: Colors.white, fontSize: 12)),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(10)),
+                child: Row(children: [
+                  _buildOtherCallAvatar(radius: 21),
+                  const SizedBox(width: 8),
+                  Expanded(child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(widget.otherName, maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13)),
+                      Text(_callStatus, maxLines: 2, overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white70, fontSize: 11)),
+                    ],
+                  )),
+                ]),
               ),
             ),
             if (_showInCallChat)
