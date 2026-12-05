@@ -42,8 +42,8 @@ service cloud.firestore {
         && uid == request.auth.uid
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.keys().hasOnly([
-          'uid', 'username', 'displayName', 'photoUrl', 'online',
-          'discoverableByPhone', 'phoneNumber', 'phoneSearch'
+          'uid', 'username', 'displayName', 'displayNameLower', 'photoUrl',
+          'coverPhotoUrl', 'online', 'discoverableByPhone', 'phoneNumber', 'phoneSearch'
         ])
         && (
           request.resource.data.discoverableByPhone == true
@@ -54,6 +54,44 @@ service cloud.firestore {
           )
         );
       allow delete: if signedIn() && uid == request.auth.uid;
+    }
+
+
+    // Public username directory: signed-in users may look up an exact
+    // username; only the account owner may create or change its entry.
+    match /usernameDirectory/{username} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create, update: if signedIn()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.username == username
+        && request.resource.data.keys().hasOnly([
+          'uid', 'username', 'displayName', 'photoUrl', 'coverPhotoUrl',
+          'online', 'updatedAt'
+        ]);
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+    }
+
+    // Email directory is readable only by the verified owner of that exact
+    // email address. Directory entries can only be written by their owner.
+    match /emailDirectory/{email} {
+      allow get: if signedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == email;
+      allow list: if false;
+      allow create, update: if signedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == email
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.email == email
+        && request.resource.data.keys().hasOnly([
+          'uid', 'email', 'username', 'displayName', 'photoUrl',
+          'coverPhotoUrl', 'online', 'updatedAt'
+        ]);
+      allow delete: if signedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == email
+        && resource.data.uid == request.auth.uid;
     }
 
     match /privateUsers/{uid} {
