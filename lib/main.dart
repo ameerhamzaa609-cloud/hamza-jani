@@ -3575,10 +3575,14 @@ class _ChatScreenState extends State<ChatScreen> {
     final languages = TranslateLanguage.values.toList()
       ..sort((a, b) => _translationLanguageLabel(a)
           .compareTo(_translationLanguageLabel(b)));
-    final current = languages.where((language) =>
-      language.name == currentLanguage ||
-      _translationLanguageLabel(language).toLowerCase() == currentLanguage.toLowerCase()
-    ).firstOrNull;
+    TranslateLanguage? current;
+    for (final language in languages) {
+      if (language.name == currentLanguage ||
+          _translationLanguageLabel(language).toLowerCase() == currentLanguage.toLowerCase()) {
+        current = language;
+        break;
+      }
+    }
     return showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
