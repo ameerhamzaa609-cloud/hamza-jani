@@ -22,6 +22,8 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:record/record.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:google_mlkit_language_id/google_mlkit_language_id.dart';
+import 'package:google_mlkit_translation/google_mlkit_translation.dart';
 
 
 // ===== HAMZA JANI - CLOUDINARY =====
@@ -3543,33 +3545,169 @@ class _ChatScreenState extends State<ChatScreen> {
     });
   }
 
+  // Keep translation labels local; no external translation service is called.
+  String _translationLanguageLabel(TranslateLanguage language) {
+    const labels = <String, String>{
+      'af': 'Afrikaans', 'ar': 'Arabic', 'be': 'Belarusian',
+      'bg': 'Bulgarian', 'bn': 'Bengali', 'ca': 'Catalan',
+      'cs': 'Czech', 'cy': 'Welsh', 'da': 'Danish',
+      'de': 'German', 'el': 'Greek', 'en': 'English',
+      'es': 'Spanish', 'et': 'Estonian', 'fa': 'Persian',
+      'fi': 'Finnish', 'fr': 'French', 'ga': 'Irish',
+      'gl': 'Galician', 'gu': 'Gujarati', 'he': 'Hebrew',
+      'hi': 'Hindi', 'hr': 'Croatian', 'ht': 'Haitian Creole',
+      'hu': 'Hungarian', 'id': 'Indonesian', 'is': 'Icelandic',
+      'it': 'Italian', 'ja': 'Japanese', 'ka': 'Georgian',
+      'kk': 'Kazakh', 'km': 'Khmer', 'kn': 'Kannada',
+      'ko': 'Korean', 'lt': 'Lithuanian', 'lv': 'Latvian',
+      'mk': 'Macedonian', 'mr': 'Marathi', 'ms': 'Malay',
+      'mt': 'Maltese', 'nl': 'Dutch', 'no': 'Norwegian',
+      'pl': 'Polish', 'pt': 'Portuguese', 'ro': 'Romanian',
+      'ru': 'Russian', 'sk': 'Slovak', 'sl': 'Slovenian',
+      'sq': 'Albanian', 'sv': 'Swedish', 'sw': 'Swahili',
+      'ta': 'Tamil', 'te': 'Telugu', 'th': 'Thai',
+      'tl': 'Filipino', 'tr': 'Turkish', 'uk': 'Ukrainian',
+      'ur': 'Urdu', 'vi': 'Vietnamese', 'zh': 'Chinese',
+    };
+    return labels[language.bcpCode.split('-').first.toLowerCase()] ?? language.name;
+  }
+
+  Future<String?> _chooseTranslationLanguage(String currentLanguage) async {
+    final languages = TranslateLanguage.values.toList()
+      ..sort((a, b) => _translationLanguageLabel(a)
+          .compareTo(_translationLanguageLabel(b)));
+    TranslateLanguage? current;
+    for (final language in languages) {
+      if (language.name == currentLanguage ||
+          _translationLanguageLabel(language).toLowerCase() == currentLanguage.toLowerCase()) {
+        current = language;
+        break;
+      }
+    }
+    return showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: const Color(0xFF171717),
+        title: const Text('Translate into', style: TextStyle(color: Color(0xFFD4AF37))),
+        content: SizedBox(
+          width: double.maxFinite,
+          height: 420,
+          child: ListView.builder(
+            itemCount: languages.length,
+            itemBuilder: (context, index) {
+              final language = languages[index];
+              final selected = current == language;
+              return ListTile(
+                dense: true,
+                title: Text(_translationLanguageLabel(language),
+                  style: TextStyle(color: selected ? const Color(0xFFD4AF37) : Colors.white)),
+                trailing: selected
+                  ? const Icon(Icons.check, color: Color(0xFFD4AF37))
+                  : null,
+                onTap: () => Navigator.pop(dialogContext, language.name),
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('CANCEL', style: TextStyle(color: Color(0xFFD4AF37))),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _translateMessage(QueryDocumentSnapshot message) async {
     final data = message.data() as Map<String, dynamic>;
     final original = (data['text'] ?? '').toString().trim();
     if (original.isEmpty) return;
+
+    OnDeviceTranslator? translator;
+    LanguageIdentifier? languageIdentifier;
     try {
-      final settings = await FirebaseFirestore.instance.collection('users').doc(widget.myName).get();
-      final language = (settings.data()?['preferredLanguage'] ?? 'English').toString();
-      final callable = FirebaseFunctions.instance.httpsCallable('translateMessage');
-      final result = await callable.call({'text': original, 'targetLanguage': language});
-      final response = result.data;
-      final translated = response is Map ? (response['translation'] ?? '').toString() : '';
+      final me = FirebaseAuth.instance.currentUser;
+      if (me == null) throw StateError('Please sign in again.');
+      // Store the language preference only in the signed-in user's private
+      // profile document. This avoids depending on username/email document IDs
+      // and never exposes this preference in the public profile.
+      final privateSettingsRef =
+          FirebaseFirestore.instance.collection('privateUsers').doc(me.uid);
+      final privateSettings = await privateSettingsRef.get();
+      final savedLanguage =
+          (privateSettings.data()?['preferredLanguage'] ?? 'English').toString();
+      final chosenLanguage = await _chooseTranslationLanguage(savedLanguage);
+      if (chosenLanguage == null || !mounted) return;
+
+      final target = TranslateLanguage.values.firstWhere(
+        (language) => language.name == chosenLanguage,
+      );
+      final displayLanguage = _translationLanguageLabel(target);
+
+      // Remember the preferred language privately. Message text stays on-device.
+      try {
+        await privateSettingsRef.set(
+          {'preferredLanguage': displayLanguage},
+          SetOptions(merge: true),
+        );
+      } catch (saveError) {
+        debugPrint('Could not save preferred translation language: $saveError');
+      }
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Preparing $displayLanguage translation model if needed…')),
+      );
+
+      languageIdentifier = LanguageIdentifier(confidenceThreshold: 0.35);
+      final sourceCode = await languageIdentifier.identifyLanguage(original);
+      if (sourceCode == 'und') {
+        throw StateError('Could not identify the message language. Try a longer message.');
+      }
+      final normalizedSourceCode = sourceCode.split('-').first.toLowerCase();
+      TranslateLanguage? source;
+      for (final supportedLanguage in TranslateLanguage.values) {
+        if (supportedLanguage.bcpCode.toLowerCase() == normalizedSourceCode) {
+          source = supportedLanguage;
+          break;
+        }
+      }
+      if (source == null) {
+        throw StateError('The detected language ($sourceCode) is not supported for translation yet.');
+      }
+      if (source == target) {
+        if (!mounted) return;
+        await showDialog<void>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            backgroundColor: const Color(0xFF171717),
+            title: Text('Already in $displayLanguage', style: const TextStyle(color: Color(0xFFD4AF37))),
+            content: SelectableText(original),
+            actions: [TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('CLOSE'))],
+          ),
+        );
+        return;
+      }
+
+      translator = OnDeviceTranslator(sourceLanguage: source, targetLanguage: target);
+      final translated = await translator.translateText(original);
       if (translated.trim().isEmpty) throw StateError('No translation was returned.');
       if (!mounted) return;
       await showDialog<void>(
         context: context,
         builder: (dialogContext) => AlertDialog(
           backgroundColor: const Color(0xFF171717),
-          title: Text('Translation • $language', style: const TextStyle(color: Color(0xFFD4AF37))),
+          title: Text('Translation • $displayLanguage', style: const TextStyle(color: Color(0xFFD4AF37))),
           content: SingleChildScrollView(child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text('Original', style: TextStyle(color: Colors.white54, fontSize: 12)),
+              const Text('Original message', style: TextStyle(color: Colors.white54, fontSize: 12)),
               const SizedBox(height: 4),
               SelectableText(original),
               const Divider(height: 24),
-              const Text('Translated message', style: TextStyle(color: Color(0xFFD4AF37), fontSize: 12)),
+              const Text('Translation', style: TextStyle(color: Color(0xFFD4AF37), fontSize: 12)),
               const SizedBox(height: 4),
               SelectableText(translated, style: const TextStyle(fontSize: 16)),
             ],
@@ -3579,8 +3717,11 @@ class _ChatScreenState extends State<ChatScreen> {
       );
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Translation is not ready: $e')),
+        SnackBar(content: Text('Translation failed: $e')),
       );
+    } finally {
+      await translator?.close();
+      await languageIdentifier?.close();
     }
   }
 
