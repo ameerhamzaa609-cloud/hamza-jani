@@ -3545,6 +3545,75 @@ class _ChatScreenState extends State<ChatScreen> {
     });
   }
 
+  String _translationLanguageLabel(TranslateLanguage language) {
+    const labels = <String, String>{
+      'af': 'Afrikaans', 'ar': 'Arabic', 'be': 'Belarusian',
+      'bg': 'Bulgarian', 'bn': 'Bengali', 'ca': 'Catalan',
+      'cs': 'Czech', 'cy': 'Welsh', 'da': 'Danish',
+      'de': 'German', 'el': 'Greek', 'en': 'English',
+      'es': 'Spanish', 'et': 'Estonian', 'fa': 'Persian',
+      'fi': 'Finnish', 'fr': 'French', 'ga': 'Irish',
+      'gl': 'Galician', 'gu': 'Gujarati', 'he': 'Hebrew',
+      'hi': 'Hindi', 'hr': 'Croatian', 'ht': 'Haitian Creole',
+      'hu': 'Hungarian', 'id': 'Indonesian', 'is': 'Icelandic',
+      'it': 'Italian', 'ja': 'Japanese', 'ka': 'Georgian',
+      'kk': 'Kazakh', 'km': 'Khmer', 'kn': 'Kannada',
+      'ko': 'Korean', 'lt': 'Lithuanian', 'lv': 'Latvian',
+      'mk': 'Macedonian', 'mr': 'Marathi', 'ms': 'Malay',
+      'mt': 'Maltese', 'nl': 'Dutch', 'no': 'Norwegian',
+      'pl': 'Polish', 'pt': 'Portuguese', 'ro': 'Romanian',
+      'ru': 'Russian', 'sk': 'Slovak', 'sl': 'Slovenian',
+      'sq': 'Albanian', 'sv': 'Swedish', 'sw': 'Swahili',
+      'ta': 'Tamil', 'te': 'Telugu', 'th': 'Thai',
+      'tl': 'Filipino', 'tr': 'Turkish', 'uk': 'Ukrainian',
+      'ur': 'Urdu', 'vi': 'Vietnamese', 'zh': 'Chinese',
+    };
+    return labels[language.bcpCode.split('-').first.toLowerCase()] ?? language.name;
+  }
+
+  Future<String?> _chooseTranslationLanguage(String currentLanguage) async {
+    final languages = TranslateLanguage.values.toList()
+      ..sort((a, b) => _translationLanguageLabel(a)
+          .compareTo(_translationLanguageLabel(b)));
+    final current = languages.where((language) =>
+      language.name == currentLanguage ||
+      _translationLanguageLabel(language).toLowerCase() == currentLanguage.toLowerCase()
+    ).firstOrNull;
+    return showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: const Color(0xFF171717),
+        title: const Text('Translate into', style: TextStyle(color: Color(0xFFD4AF37))),
+        content: SizedBox(
+          width: double.maxFinite,
+          height: 420,
+          child: ListView.builder(
+            itemCount: languages.length,
+            itemBuilder: (context, index) {
+              final language = languages[index];
+              final selected = current == language;
+              return ListTile(
+                dense: true,
+                title: Text(_translationLanguageLabel(language),
+                  style: TextStyle(color: selected ? const Color(0xFFD4AF37) : Colors.white)),
+                trailing: selected
+                  ? const Icon(Icons.check, color: Color(0xFFD4AF37))
+                  : null,
+                onTap: () => Navigator.pop(dialogContext, language.name),
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('CANCEL', style: TextStyle(color: Color(0xFFD4AF37))),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _translateMessage(QueryDocumentSnapshot message) async {
     final data = message.data() as Map<String, dynamic>;
     final original = (data['text'] ?? '').toString().trim();
