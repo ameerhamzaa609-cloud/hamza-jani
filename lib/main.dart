@@ -3545,6 +3545,7 @@ class _ChatScreenState extends State<ChatScreen> {
     });
   }
 
+  // Keep translation labels local; no external translation service is called.
   String _translationLanguageLabel(TranslateLanguage language) {
     const labels = <String, String>{
       'af': 'Afrikaans', 'ar': 'Arabic', 'be': 'Belarusian',
