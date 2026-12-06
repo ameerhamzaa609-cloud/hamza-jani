@@ -20,6 +20,8 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:record/record.dart';
+import 'package:local_auth/local_auth.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 
 // ===== HAMZA JANI - CLOUDINARY =====
@@ -1324,7 +1326,54 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   final TextEditingController _searchController = TextEditingController();
+  final LocalAuthentication _localAuth = LocalAuthentication();
   String _query = '';
+  bool _biometricEnabled = false;
+  bool _biometricAvailable = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadBiometricSettings();
+  }
+
+  Future<void> _loadBiometricSettings() async {
+    final prefs = await SharedPreferences.getInstance();
+    final enabled = prefs.getBool('hamza_biometric_lock_enabled') ?? false;
+    bool available = false;
+    try { available = await _localAuth.isDeviceSupported(); } catch (_) {}
+    if (mounted) setState(() { _biometricEnabled = enabled; _biometricAvailable = available; });
+  }
+
+  Future<void> _toggleBiometricLock(bool value) async {
+    try {
+      final supported = await _localAuth.isDeviceSupported();
+      final canCheck = await _localAuth.canCheckBiometrics;
+      if (value && (!supported || !canCheck)) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Set up fingerprint, face unlock, or a screen lock in Android settings first.')),
+        );
+        return;
+      }
+      if (value) {
+        final authenticated = await _localAuth.authenticate(
+          localizedReason: 'Confirm your identity to enable Hamza Jani app lock',
+          options: const AuthenticationOptions(biometricOnly: false, stickyAuth: true),
+        );
+        if (!authenticated) return;
+      }
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('hamza_biometric_lock_enabled', value);
+      if (mounted) setState(() { _biometricEnabled = value; _biometricAvailable = supported; });
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(value ? 'App lock enabled.' : 'App lock disabled.'),
+      ));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not update app lock: $e')),
+      );
+    }
+  }
 
   @override
   void dispose() {
@@ -1418,6 +1467,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
     bool show(String text) => q.isEmpty || text.toLowerCase().contains(q);
 
     final primary = <Widget>[];
+    if (show('App lock')) primary.add(_tile(
+      Icons.fingerprint, 'Fingerprint / face lock',
+      subtitle: _biometricAvailable
+          ? 'Ask for device biometrics or screen lock when reopening Hamza Jani'
+          : 'Use fingerprint, face unlock, or device screen lock where supported',
+      trailing: Switch(value: _biometricEnabled, onChanged: _toggleBiometricLock, activeColor: const Color(0xFFD4AF37)),
+    ));
     if (show('Test ringtone')) primary.add(_tile(Icons.music_note, 'Test ringtone', subtitle: 'Play the incoming ringtone for 8 seconds', onTap: _testRingtone));
     if (show('Lock-screen call alerts')) primary.add(_tile(Icons.call, 'Lock-screen call alerts', subtitle: 'Allow incoming calls to open full screen when your phone is locked', onTap: _enableFullScreenCallAlerts));
     if (show('Account')) primary.add(_tile(Icons.key_outlined, 'Account', onTap: _showAccount));
@@ -1678,6 +1734,11 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+  final LocalAuthentication _localAuth = LocalAuthentication();
+  bool _biometricLockEnabled = false;
+  bool _biometricLocked = false;
+  bool _biometricAuthenticating = false;
+  bool _lockOnNextResume = false;
   int _tab = 0;
   bool _showHistory = false;
   String _chatFilter = 'All';
@@ -1715,6 +1776,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
     _setupPush();
     _listenIncoming();
+    unawaited(_loadBiometricLock());
     unawaited(_ensureEmailDirectoryEntry());
   }
 
@@ -1731,15 +1793,72 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _loadBiometricLock() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final enabled = prefs.getBool('hamza_biometric_lock_enabled') ?? false;
+      if (!mounted || !enabled) return;
+      setState(() { _biometricLockEnabled = true; _biometricLocked = true; });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _biometricLocked) unawaited(_authenticateToUnlock());
+      });
+    } catch (e) { debugPrint('Biometric lock preference load failed: $e'); }
+  }
+
+  Future<void> _authenticateToUnlock() async {
+    if (!_biometricLockEnabled || !_biometricLocked || _biometricAuthenticating) return;
+    setState(() => _biometricAuthenticating = true);
+    try {
+      final authenticated = await _localAuth.authenticate(
+        localizedReason: 'Unlock Hamza Jani',
+        options: const AuthenticationOptions(biometricOnly: false, stickyAuth: true),
+      );
+      if (mounted && authenticated) {
+        setState(() { _biometricLocked = false; _lockOnNextResume = false; });
+      }
+    } catch (e) {
+      debugPrint('Biometric unlock failed: $e');
+    } finally {
+      if (mounted) setState(() => _biometricAuthenticating = false);
+    }
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       unawaited(_updatePresence(true));
+      if (_biometricLockEnabled && _lockOnNextResume) {
+        setState(() => _biometricLocked = true);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) unawaited(_authenticateToUnlock());
+        });
+      }
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
       unawaited(_updatePresence(false));
+      if (_biometricLockEnabled) _lockOnNextResume = true;
     }
   }
+
+  Widget _buildBiometricLockScreen() => Scaffold(
+    backgroundColor: const Color(0xFF050505),
+    body: SafeArea(child: Center(child: Padding(
+      padding: const EdgeInsets.all(28),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        const Icon(Icons.lock_outline, color: Color(0xFFD4AF37), size: 68),
+        const SizedBox(height: 18),
+        const Text('Hamza Jani is locked', style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 10),
+        const Text('Verify with your device fingerprint, face unlock, or screen lock to continue.', textAlign: TextAlign.center, style: TextStyle(color: Colors.white70)),
+        const SizedBox(height: 24),
+        ElevatedButton.icon(
+          onPressed: _biometricAuthenticating ? null : _authenticateToUnlock,
+          icon: const Icon(Icons.fingerprint), label: Text(_biometricAuthenticating ? 'Waiting for verification…' : 'Unlock'),
+          style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFD4AF37), foregroundColor: Colors.black),
+        ),
+      ]),
+    ))),
+  );
 
   // Publish pending registrations after verification, even when the user
   // opens the verification link outside the app and never taps the old
@@ -1983,6 +2102,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    if (_biometricLocked) return _buildBiometricLockScreen();
     const bg = Color(0xFF050505);
     const gold = Color(0xFFD4AF37);
     final isChats = _tab == 0;
