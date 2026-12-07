@@ -1726,6 +1726,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Set<String> _shownCalls = {};
   final Set<String> _shownGroupCalls = <String>{};
   bool _contactsLoading = false;
+  // Automatically request permission and sync once when Contacts is first opened
+  // in this app session. The manual Sync button remains available afterward.
+  bool _contactsAutoSyncAttempted = false;
   bool _contactsPermissionDenied = false;
   String? _contactsError;
   List<Map<String, dynamic>> _matchedContacts = [];
@@ -2158,6 +2161,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    // Contacts can be opened from New Chat or other navigation entry points.
+    // Schedule the first sync after the frame so the permission dialog is not
+    // launched while Flutter is building the screen.
+    if (_tab == 3 && !_showHistory && !_contactsAutoSyncAttempted) {
+      _contactsAutoSyncAttempted = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _tab == 3 && !_showHistory) {
+          unawaited(_loadDeviceContacts());
+        }
+      });
+    }
     const bg = Color(0xFF050505);
     const gold = Color(0xFFD4AF37);
     final isChats = _tab == 0;
