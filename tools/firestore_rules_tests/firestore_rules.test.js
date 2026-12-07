@@ -104,16 +104,16 @@ async function main() {
 
     // Profile lookup documents: exact username reads are signed-in only;
     // writes are owner-scoped, and email lookup is verified-owner only.
-    await assertSucceeds(setDoc(doc(alice, 'usernameDirectory/alice'), {
-      uid: 'alice', username: 'alice', displayName: 'Alice',
+    await assertSucceeds(setDoc(doc(alice, 'usernameDirectory/user_alice12'), {
+      uid: 'alice', username: 'user_alice12', displayName: 'Alice',
       photoUrl: '', coverPhotoUrl: 'https://example.com/cover.jpg',
       online: true,
     }));
-    await assertFails(setDoc(doc(bob, 'usernameDirectory/alice'), {
-      uid: 'bob', username: 'alice', displayName: 'Spoofed',
+    await assertFails(setDoc(doc(bob, 'usernameDirectory/user_alice12'), {
+      uid: 'bob', username: 'user_alice12', displayName: 'Spoofed',
     }));
     await assertSucceeds(setDoc(doc(verifiedAlice, 'emailDirectory/alice@example.com'), {
-      uid: 'alice', email: 'alice@example.com', username: 'alice',
+      uid: 'alice', email: 'alice@example.com', username: 'user_alice12',
       displayName: 'Alice', photoUrl: '',
       coverPhotoUrl: 'https://example.com/cover.jpg', online: true,
     }));
