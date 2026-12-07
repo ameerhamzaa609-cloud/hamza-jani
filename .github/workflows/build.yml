@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - feature/group-calls-six-person
   pull_request:
     branches:
       - main
