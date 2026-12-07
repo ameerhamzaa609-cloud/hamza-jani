@@ -196,11 +196,15 @@ service cloud.firestore {
         && request.resource.data.participantUids is list
         && request.resource.data.participantUids.size() >= 2
         && request.resource.data.participantUids.size() <= 6
+        && request.resource.data.participantUids.toSet().size() == request.resource.data.participantUids.size()
         && request.auth.uid in request.resource.data.participantUids
         && request.resource.data.participantNames is list
         && request.resource.data.participantNames.size() == request.resource.data.participantUids.size()
         && request.resource.data.isVideo is bool
-        && request.resource.data.status == 'ringing';
+        && request.resource.data.status == 'ringing'
+        && request.resource.data.keys().hasOnly([
+          'hostUid', 'participantUids', 'participantNames', 'isVideo', 'status', 'createdAt'
+        ]);
       allow read: if isUidParticipant(resource.data);
       allow update: if isUidParticipant(resource.data)
         && request.auth.uid == resource.data.hostUid
@@ -220,13 +224,18 @@ service cloud.firestore {
         // Host creates the initial invitation/member records. A participant
         // may create only their own record if joining a legacy invitation.
         allow create: if isUidParticipant(parentGroup())
+          && memberUid in parentGroup().participantUids
           && request.resource.data.uid == memberUid
+          && request.resource.data.status in ['invited', 'joined']
+          && request.resource.data.keys().hasOnly(['uid', 'displayName', 'status', 'joinedAt'])
           && (request.auth.uid == parentGroup().hostUid
             || request.auth.uid == memberUid);
         allow update: if isUidParticipant(parentGroup())
           && request.auth.uid == memberUid
+          && memberUid in parentGroup().participantUids
           && resource.data.uid == memberUid
           && request.resource.data.uid == memberUid
+          && request.resource.data.status in ['invited', 'joined', 'left']
           && request.resource.data.diff(resource.data).affectedKeys()
             .hasOnly(['displayName', 'status', 'joinedAt', 'leftAt']);
         allow delete: if false;
@@ -245,9 +254,12 @@ service cloud.firestore {
             && data.participantUids[1] in parentGroup().participantUids;
         }
         allow read: if isPairMember(resource.data);
-        allow create: if isPairMember(request.resource.data);
+        allow create: if isPairMember(request.resource.data)
+          && request.resource.data.keys().hasOnly(['participantUids']);
         allow update: if isPairMember(resource.data)
-          && request.resource.data.participantUids == resource.data.participantUids;
+          && request.resource.data.participantUids == resource.data.participantUids
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['offer', 'answer']);
         allow delete: if false;
 
         match /candidates/{candidateId} {
@@ -262,7 +274,10 @@ service cloud.firestore {
           allow create: if isUidParticipant(parentGroup())
             && request.auth.uid in parentSession().participantUids
             && request.resource.data.fromUid == request.auth.uid
-            && request.resource.data.candidate is string;
+            && request.resource.data.candidate is string
+            && request.resource.data.keys().hasOnly([
+              'fromUid', 'candidate', 'sdpMid', 'sdpMLineIndex', 'createdAt'
+            ]);
           allow update, delete: if false;
         }
       }
