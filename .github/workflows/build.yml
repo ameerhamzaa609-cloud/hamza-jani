@@ -9,6 +9,7 @@ on:
   pull_request:
     branches:
       - main
+      - feature/profile-cover-photo
 
 permissions:
   contents: read
