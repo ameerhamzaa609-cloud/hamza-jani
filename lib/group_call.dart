@@ -78,6 +78,7 @@ class _GroupCallLobbyState extends State<GroupCallLobby> {
         });
       }
       await batch.commit();
+      await call.update({'invitesReadyAt': FieldValue.serverTimestamp()});
       if (!mounted) return;
       await Navigator.push(context, MaterialPageRoute(builder: (_) => GroupCallScreen(
         callId: call.id,
