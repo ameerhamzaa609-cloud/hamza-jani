@@ -1687,7 +1687,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final _searchCtrl = TextEditingController();
   String _search = '';
   StreamSubscription? _incomingSub;
+  StreamSubscription? _groupIncomingSub;
   Set<String> _shownCalls = {};
+  final Set<String> _shownGroupCalls = <String>{};
   bool _contactsLoading = false;
   bool _contactsPermissionDenied = false;
   String? _contactsError;
@@ -1718,6 +1720,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
     _setupPush();
     _listenIncoming();
+    _listenIncomingGroupCalls();
     unawaited(_ensureEmailDirectoryEntry());
   }
 
@@ -1904,6 +1907,106 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     });
   }
 
+  void _listenIncomingGroupCalls() {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
+    _groupIncomingSub = FirebaseFirestore.instance.collection('groupCalls')
+        .where('participantUids', arrayContains: uid).snapshots().listen((snapshot) {
+      for (final doc in snapshot.docs) {
+        final data = doc.data();
+        if (data['hostUid'] == uid || data['status'] != 'ringing' ||
+            _shownGroupCalls.contains(doc.id)) continue;
+        unawaited(() async {
+          try {
+            final member = await doc.reference.collection('members').doc(uid).get();
+            if (!member.exists || member.data()?['status'] != 'invited') return;
+            await _showIncomingGroupCall(doc.id, data);
+          } catch (e) {
+            debugPrint('Checking group call invitation failed: $e');
+          }
+        }());
+      }
+    }, onError: (Object error) {
+      debugPrint('Incoming group call listener failed: $error');
+    });
+  }
+
+  Future<void> _showIncomingGroupCall(
+    String callId,
+    Map<String, dynamic> data,
+  ) async {
+    if (!mounted || _shownGroupCalls.contains(callId)) return;
+    _shownGroupCalls.add(callId);
+    unawaited(playHamzaRingtone());
+    final names = (data['participantNames'] as List? ?? const [])
+        .map((value) => value.toString()).toList();
+    final uids = (data['participantUids'] as List? ?? const [])
+        .map((value) => value.toString()).toList();
+    final me = FirebaseAuth.instance.currentUser;
+    if (me == null) {
+      _shownGroupCalls.remove(callId);
+      await stopRingtone();
+      return;
+    }
+    final index = uids.indexOf(me.uid);
+    final ownName = index >= 0 && index < names.length ? names[index] : myName;
+    final hostName = names.isNotEmpty ? names.first : 'Hamza Jani user';
+    final isVideo = data['isVideo'] == true;
+    try {
+      final accepted = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => AlertDialog(
+          backgroundColor: const Color(0xFF151515),
+          title: const Text('Group call invitation', style: TextStyle(color: Color(0xFFD4AF37))),
+          content: Text(
+            '$hostName invited you to a ${isVideo ? 'video' : 'voice'} group call.',
+            style: const TextStyle(color: Colors.white),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('DECLINE', style: TextStyle(color: Colors.redAccent)),
+            ),
+            ElevatedButton.icon(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              icon: const Icon(Icons.call),
+              label: const Text('JOIN'),
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFD4AF37), foregroundColor: Colors.black),
+            ),
+          ],
+        ),
+      );
+      await stopRingtone();
+      final callRef = FirebaseFirestore.instance.collection('groupCalls').doc(callId);
+      if (accepted == true && mounted) {
+        await callRef.collection('members').doc(me.uid).set({
+          'uid': me.uid, 'displayName': ownName, 'status': 'joined',
+          'joinedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+        if (!mounted) return;
+        await Navigator.push(context, MaterialPageRoute(builder: (_) => GroupCallScreen(
+          callId: callId,
+          myName: ownName,
+          participantUids: uids,
+          participantNames: names,
+          isVideo: isVideo,
+          isHost: false,
+        )));
+      } else {
+        await callRef.collection('members').doc(me.uid).set({
+          'uid': me.uid, 'displayName': ownName, 'status': 'left',
+          'leftAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      }
+    } catch (e) {
+      await stopRingtone();
+      debugPrint('Group call invitation dialog failed: $e');
+    } finally {
+      _shownGroupCalls.remove(callId);
+    }
+  }
+
   Future<void> _showIncoming(String callId, String caller, bool isVideo) async {
     if (!mounted || callId.isEmpty || _shownCalls.contains(callId)) return;
     _shownCalls.add(callId);
@@ -1980,6 +2083,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _presenceHeartbeat?.cancel();
     unawaited(_updatePresence(false));
     _incomingSub?.cancel();
+    _groupIncomingSub?.cancel();
     _searchCtrl.dispose();
     super.dispose();
   }
