@@ -270,6 +270,8 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
   final RTCVideoRenderer _localRenderer = RTCVideoRenderer();
   final Map<String, _GroupPeer> _peers = {};
   final Map<String, String> _memberStates = {};
+  final Set<String> _connectingPeers = <String>{};
+  List<Map<String, dynamic>>? _iceServers;
   StreamSubscription? _callSub;
   StreamSubscription? _membersSub;
   MediaStream? _localStream;
@@ -365,20 +367,42 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
             ..clear()
             ..addAll(states);
         });
-        for (final entry in states.entries) {
-          if (entry.value == 'left' && _peers.containsKey(entry.key)) {
-            unawaited(_removePeer(entry.key));
-          }
-        }
+        unawaited(_syncPeers());
       }, onError: (e) => debugPrint('Group members listener: $e'));
-      final iceServers = await _loadIceServers();
-      for (final otherUid in widget.participantUids.where((id) => id != me.uid)) {
-        await _createPeer(otherUid, iceServers);
-      }
+      _iceServers = await _loadIceServers();
+      await _syncPeers();
       if (mounted) setState(() => _status = 'Waiting for invited people…');
     } catch (e, st) {
       debugPrint('Group call setup failed: $e\n$st');
       if (mounted) setState(() => _status = 'Could not start group call: $e');
+    }
+  }
+
+  Future<void> _syncPeers() async {
+    if (_ending) return;
+    final me = FirebaseAuth.instance.currentUser;
+    final iceServers = _iceServers;
+    if (me == null || iceServers == null) return;
+
+    for (final otherUid in widget.participantUids.where((uid) => uid != me.uid)) {
+      if (_memberStates[otherUid] == 'joined') {
+        if (_peers.containsKey(otherUid) || !_connectingPeers.add(otherUid)) continue;
+        try {
+          await _createPeer(otherUid, iceServers);
+        } catch (e, st) {
+          debugPrint('Could not connect group participant $otherUid: $e\n$st');
+          if (mounted) setState(() => _status = 'Could not connect a participant: $e');
+        } finally {
+          _connectingPeers.remove(otherUid);
+        }
+        // A participant may have left while their peer connection was being
+        // created. Reconcile against the latest membership state immediately.
+        if (_memberStates[otherUid] != 'joined') {
+          await _removePeer(otherUid);
+        }
+      } else if (_peers.containsKey(otherUid)) {
+        await _removePeer(otherUid);
+      }
     }
   }
 
