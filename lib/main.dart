@@ -2431,8 +2431,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
       if (!mounted) return;
       setState(() {
-        _search = email;
-        _searchCtrl.text = email;
+        _search = '';
+        _searchCtrl.clear();
         _emailSearchFuture = null;
         _emailSearchValue = null;
       });
@@ -2786,9 +2786,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   onPressed: username.isEmpty ? null : () async {
                     try {
                       await _saveEmailSearchResult(person);
-                      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Contact added. You can now message or call this person.')),
-                      );
+                      if (mounted) {
+                        setState(() {
+                          _search = '';
+                          _searchCtrl.clear();
+                          _emailSearchFuture = null;
+                          _emailSearchValue = null;
+                        });
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('Contact added to your Phone Book.')),
+                        );
+                      }
                     } catch (e) {
                       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(content: Text('Could not add contact: $e')),
