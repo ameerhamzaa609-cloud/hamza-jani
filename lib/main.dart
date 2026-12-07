@@ -203,6 +203,20 @@ Future<void> stopRingtone() async {
 
 // ===== NOTIFICATIONS =====
 final FlutterLocalNotificationsPlugin localNotif = FlutterLocalNotificationsPlugin();
+final ValueNotifier<String?> pendingGroupCallNotification = ValueNotifier<String?>(null);
+
+void _captureGroupCallNotificationTap(NotificationResponse response) {
+  final payload = response.payload;
+  if (payload == null || payload.isEmpty) return;
+  try {
+    final data = jsonDecode(payload) as Map<String, dynamic>;
+    if (data['type'] == 'group_call' && data['callId'] is String) {
+      pendingGroupCallNotification.value = data['callId'] as String;
+    }
+  } catch (e) {
+    debugPrint('Could not read notification payload: $e');
+  }
+}
 @pragma('vm:entry-point')
 Future<void> _firebaseBgHandler(RemoteMessage msg) async {
   await Firebase.initializeApp();
@@ -213,7 +227,8 @@ Future<void> _firebaseBgHandler(RemoteMessage msg) async {
   final data = msg.data;
   final type = (data['type'] ?? '').toString();
   final isMessage = type == 'message' || data.containsKey('messageId');
-  final isCall = type == 'call' || data.containsKey('callId');
+  final isGroupCall = type == 'group_call';
+  final isCall = type == 'call' || isGroupCall || data.containsKey('callId');
   if (!isMessage && !isCall) return;
 
   const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
@@ -241,12 +256,16 @@ Future<void> _firebaseBgHandler(RemoteMessage msg) async {
       .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
       ?.createNotificationChannel(callsChannel);
 
-  final title = isCall
-      ? 'Hamza Jani - Incoming Call'
-      : (data['senderName'] ?? data['title'] ?? 'New message').toString();
-  final body = isCall
-      ? '${data['caller'] ?? data['senderName'] ?? 'Someone'} is calling you'
-      : (data['body'] ?? data['text'] ?? 'You received a message').toString();
+  final title = isGroupCall
+      ? 'Hamza Jani - Incoming Group Call'
+      : isCall
+          ? 'Hamza Jani - Incoming Call'
+          : (data['senderName'] ?? data['title'] ?? 'New message').toString();
+  final body = isGroupCall
+      ? '${data['hostName'] ?? 'Someone'} invited you to a ${data['isVideo'] == 'true' ? 'video' : 'voice'} group call'
+      : isCall
+          ? '${data['caller'] ?? data['senderName'] ?? 'Someone'} is calling you'
+          : (data['body'] ?? data['text'] ?? 'You received a message').toString();
   final idSource = (data['messageId'] ?? data['callId'] ??
       DateTime.now().millisecondsSinceEpoch).toString();
   await localNotif.show(
@@ -331,7 +350,13 @@ class _HamzaJaniAppState extends State<HamzaJaniApp> {
         const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
         await localNotif.initialize(
           const InitializationSettings(android: androidInit),
+          onDidReceiveNotificationResponse: _captureGroupCallNotificationTap,
         );
+        final launchDetails = await localNotif.getNotificationAppLaunchDetails();
+        if (launchDetails?.didNotificationLaunchApp == true &&
+            launchDetails?.notificationResponse != null) {
+          _captureGroupCallNotificationTap(launchDetails!.notificationResponse!);
+        }
         const channel = AndroidNotificationChannel(
           'hamza_calls',
           'Hamza Jani Calls',
@@ -1731,6 +1756,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _setupPush();
     _listenIncoming();
     _listenIncomingGroupCalls();
+    pendingGroupCallNotification.addListener(_consumePendingGroupCallNotification);
+    _consumePendingGroupCallNotification();
     unawaited(_ensureEmailDirectoryEntry());
   }
 
@@ -1837,7 +1864,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       });
 
       FirebaseMessaging.onMessage.listen((msg) {
-        if (msg.data['type'] == 'call') {
+        if (msg.data['type'] == 'group_call') {
+          unawaited(_openGroupCallFromPush(msg.data['callId'] ?? ''));
+        } else if (msg.data['type'] == 'call') {
           _showIncoming(msg.data['callId'] ?? '', msg.data['caller'] ?? 'Unknown', msg.data['isVideo'] == 'true');
         } else if (msg.data['type'] == 'message' || msg.data.containsKey('messageId')) {
           // Play the app's short two-note message tone while the app is open.
@@ -1878,7 +1907,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         }
       });
       FirebaseMessaging.onMessageOpenedApp.listen((msg) {
-        if (msg.data['type'] == 'call') {
+        if (msg.data['type'] == 'group_call') {
+          unawaited(_openGroupCallFromPush(msg.data['callId'] ?? ''));
+        } else if (msg.data['type'] == 'call') {
           _showIncoming(msg.data['callId'] ?? '', msg.data['caller'] ?? 'Unknown', msg.data['isVideo'] == 'true');
         }
       });
@@ -1886,7 +1917,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       // If Android launched the app from a call notification after it was
       // terminated, open the incoming-call flow once the app is ready.
       final initialMessage = await FirebaseMessaging.instance.getInitialMessage();
-      if (initialMessage != null && initialMessage.data['type'] == 'call') {
+      if (initialMessage != null && initialMessage.data['type'] == 'group_call') {
+        unawaited(_openGroupCallFromPush(initialMessage.data['callId'] ?? ''));
+      } else if (initialMessage != null && initialMessage.data['type'] == 'call') {
         _showIncoming(
           initialMessage.data['callId'] ?? '',
           initialMessage.data['caller'] ?? 'Unknown',
@@ -1915,6 +1948,30 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         SnackBar(content: Text('Cannot receive calls: $error')),
       );
     });
+  }
+
+  void _consumePendingGroupCallNotification() {
+    final callId = pendingGroupCallNotification.value;
+    if (callId == null || callId.isEmpty) return;
+    pendingGroupCallNotification.value = null;
+    unawaited(_openGroupCallFromPush(callId));
+  }
+
+  Future<void> _openGroupCallFromPush(String callId) async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null || callId.isEmpty) return;
+    try {
+      final call = await FirebaseFirestore.instance.collection('groupCalls').doc(callId).get();
+      if (!mounted || !call.exists) return;
+      final data = call.data() ?? <String, dynamic>{};
+      if (!['ringing', 'active'].contains(data['status']) ||
+          !(data['participantUids'] as List? ?? const []).contains(uid)) return;
+      final member = await call.reference.collection('members').doc(uid).get();
+      if (!member.exists || member.data()?['status'] != 'invited') return;
+      await _showIncomingGroupCall(callId, data);
+    } catch (e) {
+      debugPrint('Opening group-call notification failed: $e');
+    }
   }
 
   void _listenIncomingGroupCalls() {
@@ -2094,6 +2151,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     unawaited(_updatePresence(false));
     _incomingSub?.cancel();
     _groupIncomingSub?.cancel();
+    pendingGroupCallNotification.removeListener(_consumePendingGroupCallNotification);
     _searchCtrl.dispose();
     super.dispose();
   }
