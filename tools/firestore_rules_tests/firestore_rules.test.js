@@ -38,6 +38,19 @@ async function main() {
         participantUids: ['alice', 'bob'],
         status: 'calling',
       });
+      await setDoc(doc(db, 'groupCalls/group-1'), {
+        hostUid: 'alice',
+        participantUids: ['alice', 'bob', 'charlie'],
+        participantNames: ['Alice', 'Bob', 'Charlie'],
+        isVideo: true,
+        status: 'ringing',
+      });
+      await setDoc(doc(db, 'groupCalls/group-1/members/alice'), {
+        uid: 'alice', displayName: 'Alice', status: 'joined',
+      });
+      await setDoc(doc(db, 'groupCalls/group-1/members/bob'), {
+        uid: 'bob', displayName: 'Bob', status: 'invited',
+      });
       await setDoc(doc(db, 'statuses/status-1'), {
         ownerUid: 'alice',
         owner: 'alice',
@@ -175,6 +188,66 @@ async function main() {
       fromUid: 'bob',
       candidate: 'spoofed',
     }));
+
+    // Group calls: maximum six, immutable membership, and pair-scoped SDP/ICE.
+    const charlie = env.authenticatedContext('charlie').firestore();
+    await assertSucceeds(getDoc(doc(alice, 'groupCalls/group-1')));
+    await assertSucceeds(getDoc(doc(bob, 'groupCalls/group-1')));
+    await assertFails(getDoc(doc(outsider, 'groupCalls/group-1')));
+    await assertSucceeds(setDoc(doc(alice, 'groupCalls/group-valid-create'), {
+      hostUid: 'alice',
+      participantUids: ['alice', 'bob', 'charlie', 'dave', 'eve', 'frank'],
+      participantNames: ['Alice', 'Bob', 'Charlie', 'Dave', 'Eve', 'Frank'],
+      isVideo: false,
+      status: 'ringing',
+    }));
+    await assertFails(setDoc(doc(alice, 'groupCalls/group-too-many'), {
+      hostUid: 'alice',
+      participantUids: ['alice', 'bob', 'charlie', 'dave', 'eve', 'frank', 'grace'],
+      participantNames: ['Alice', 'Bob', 'Charlie', 'Dave', 'Eve', 'Frank', 'Grace'],
+      isVideo: false,
+      status: 'ringing',
+    }));
+    await assertFails(setDoc(doc(bob, 'groupCalls/group-not-host'), {
+      hostUid: 'alice',
+      participantUids: ['alice', 'bob'],
+      participantNames: ['Alice', 'Bob'],
+      isVideo: false,
+      status: 'ringing',
+    }));
+    await assertFails(updateDoc(doc(bob, 'groupCalls/group-1'), { status: 'ended' }));
+    await assertSucceeds(updateDoc(doc(alice, 'groupCalls/group-1'), { status: 'active' }));
+    await assertFails(updateDoc(doc(alice, 'groupCalls/group-1'), {
+      participantUids: ['alice', 'outsider', 'charlie'],
+    }));
+    await assertSucceeds(getDoc(doc(bob, 'groupCalls/group-1/members/bob')));
+    await assertFails(getDoc(doc(outsider, 'groupCalls/group-1/members/bob')));
+    await assertSucceeds(updateDoc(doc(bob, 'groupCalls/group-1/members/bob'), {
+      status: 'joined',
+    }));
+    await assertFails(updateDoc(doc(alice, 'groupCalls/group-1/members/bob'), {
+      status: 'left',
+    }));
+    await assertSucceeds(setDoc(doc(alice, 'groupCalls/group-1/sessions/alice__bob'), {
+      participantUids: ['alice', 'bob'],
+      offer: { type: 'offer', sdp: 'test-sdp' },
+    }));
+    await assertSucceeds(getDoc(doc(bob, 'groupCalls/group-1/sessions/alice__bob')));
+    await assertFails(getDoc(doc(outsider, 'groupCalls/group-1/sessions/alice__bob')));
+    await assertFails(setDoc(doc(alice, 'groupCalls/group-1/sessions/alice__outsider'), {
+      participantUids: ['alice', 'outsider'],
+      offer: { type: 'offer', sdp: 'spoofed' },
+    }));
+    await assertFails(updateDoc(doc(alice, 'groupCalls/group-1/sessions/alice__bob'), {
+      participantUids: ['alice', 'charlie'],
+    }));
+    await assertSucceeds(setDoc(doc(alice, 'groupCalls/group-1/sessions/alice__bob/candidates/ice-1'), {
+      fromUid: 'alice', candidate: 'candidate',
+    }));
+    await assertFails(setDoc(doc(alice, 'groupCalls/group-1/sessions/alice__bob/candidates/ice-2'), {
+      fromUid: 'bob', candidate: 'spoofed',
+    }));
+    await assertFails(getDoc(doc(outsider, 'groupCalls/group-1/sessions/alice__bob/candidates/ice-1')));
 
     // Status ownership and community membership are enforced.
     await assertSucceeds(setDoc(doc(alice, 'statuses/status-2'), { ownerUid: 'alice', text: 'hello' }));
