@@ -588,17 +588,6 @@ Future<void> _publishVerifiedEmailProfile(User user) async {
     'updatedAt': FieldValue.serverTimestamp(),
   }, SetOptions(merge: true));
 
-  // Keep the original public user-ID discovery feature alongside email lookup.
-  // This is an exact-key directory: clients can GET one username but cannot list it.
-  await db.collection('usernameDirectory').doc(resolvedUsername).set({
-    'uid': verifiedUser.uid,
-    'username': resolvedUsername,
-    'displayName': displayName.isEmpty ? resolvedUsername : displayName,
-    'photoUrl': (profile['photoUrl'] ?? '').toString(),
-    'online': profile['online'] == true,
-    'updatedAt': FieldValue.serverTimestamp(),
-  }, SetOptions(merge: true));
-
   if (username.isEmpty) {
     await publicRef.set({
       'uid': verifiedUser.uid,
@@ -609,6 +598,16 @@ Future<void> _publishVerifiedEmailProfile(User user) async {
       'discoverableByPhone': profile['discoverableByPhone'] == true,
       if ((profile['photoUrl'] ?? '').toString().isNotEmpty)
         'photoUrl': profile['photoUrl'],
+    }, SetOptions(merge: true));
+    // Publish the public profile before its username index so security rules
+    // can verify that this account owns the exact username key.
+    await db.collection('usernameDirectory').doc(resolvedUsername).set({
+      'uid': verifiedUser.uid,
+      'username': resolvedUsername,
+      'displayName': displayName.isEmpty ? resolvedUsername : displayName,
+      'photoUrl': (profile['photoUrl'] ?? '').toString(),
+      'online': profile['online'] == true,
+      'updatedAt': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
     await emailDirectoryRef.set({
       'uid': verifiedUser.uid,
@@ -668,6 +667,18 @@ Future<void> _publishVerifiedEmailProfile(User user) async {
       'createdAt': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
   });
+}
+
+  // The transaction above creates/updates publicProfiles/{uid}; now the
+  // username index can be checked against that committed owner profile.
+  await db.collection('usernameDirectory').doc(resolvedUsername).set({
+    'uid': verifiedUser.uid,
+    'username': resolvedUsername,
+    'displayName': displayName,
+    'photoUrl': (profile['photoUrl'] ?? '').toString(),
+    'online': true,
+    'updatedAt': FieldValue.serverTimestamp(),
+  }, SetOptions(merge: true));
 }
 
 // Publish a verified account before signing out, then reveal the AuthGate's
