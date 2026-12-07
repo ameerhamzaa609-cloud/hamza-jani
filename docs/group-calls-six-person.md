@@ -34,6 +34,7 @@ Implement a separate six-person group voice/video call flow. A participant count
 ## Remaining release requirements
 - A high-priority data-only FCM Cloud Function now sends invitations to invited group-call members, and the Android client handles the push while foregrounded, backgrounded, or launched from a local notification.
 - The Firebase Cloud Function must be deployed to the `hamza-jani` Firebase project before background/terminated-app invitations can work. A code commit does not deploy a Cloud Function.
+- After explicit billing approval and Firebase CLI authentication, deploy only this trigger with: `firebase deploy --only functions:notifyIncomingGroupCall --project hamza-jani-aa4e9`. Cloud Functions deployment may require the Blaze billing plan; do not enable billing or deploy without approval.
 - Peer connections are created only for members whose status is `joined`; invited users are not pre-connected.
 - No real Android device test has been performed. Six-device voice/video, app-background notification delivery, and Android full-screen notification behavior remain release acceptance tests.
 
