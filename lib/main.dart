@@ -1914,7 +1914,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         .where('participantUids', arrayContains: uid).snapshots().listen((snapshot) {
       for (final doc in snapshot.docs) {
         final data = doc.data();
-        if (data['hostUid'] == uid || data['status'] != 'ringing' ||
+        if (data['hostUid'] == uid || !['ringing', 'active'].contains(data['status']) ||
             _shownGroupCalls.contains(doc.id)) continue;
         unawaited(() async {
           try {
