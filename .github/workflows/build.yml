@@ -36,6 +36,7 @@ jobs:
         working-directory: tools/firestore_rules_tests
         run: |
           node --check ../firestore_uid_migration/migrate_firestore_uids.js
+          node --check ../functions/index.js
           node --check firestore_rules.test.js
           npm install --no-audit --no-fund
           npm test
