@@ -31,5 +31,11 @@ Implement a separate six-person group voice/video call flow. A participant count
 7. Verify join/leave, mute, camera, speaker, and end-call cleanup for all participants.
 8. Run Firestore emulator tests and Android release build before producing an APK.
 
+## Remaining release requirements
+- A high-priority data-only FCM Cloud Function now sends invitations to invited group-call members, and the Android client handles the push while foregrounded, backgrounded, or launched from a local notification.
+- The Firebase Cloud Function must be deployed to the `hamza-jani` Firebase project before background/terminated-app invitations can work. A code commit does not deploy a Cloud Function.
+- Peer connections are created only for members whose status is `joined`; invited users are not pre-connected.
+- No real Android device test has been performed. Six-device voice/video, app-background notification delivery, and Android full-screen notification behavior remain release acceptance tests.
+
 ## Performance note
 A six-person mesh sends one media stream to each of five peers. It avoids introducing a paid SFU service, but uses more device/network bandwidth than an SFU. Measure Android performance with six real devices before describing it as production-ready. If mesh quality is inadequate, an SFU would require a separate hosted media service and explicit cost approval.
