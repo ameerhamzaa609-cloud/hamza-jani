@@ -60,17 +60,24 @@ service cloud.firestore {
     // Public username directory: signed-in users may look up an exact
     // username; only the account owner may create or change its entry.
     match /usernameDirectory/{username} {
+      function validUsernameEntry() {
+        return request.resource.data.uid == request.auth.uid
+          && request.resource.data.username == username
+          && exists(/databases/$(database)/documents/publicProfiles/$(request.auth.uid))
+          && get(/databases/$(database)/documents/publicProfiles/$(request.auth.uid)).data.username == username
+          && request.resource.data.keys().hasOnly([
+            'uid', 'username', 'displayName', 'photoUrl', 'coverPhotoUrl',
+            'online', 'updatedAt'
+          ]);
+      }
       allow get: if signedIn();
       allow list: if false;
-      allow create, update: if signedIn()
-        && request.resource.data.uid == request.auth.uid
-        && request.resource.data.username == username
-        && exists(/databases/$(database)/documents/publicProfiles/$(request.auth.uid))
-        && get(/databases/$(database)/documents/publicProfiles/$(request.auth.uid)).data.username == username
-        && request.resource.data.keys().hasOnly([
-          'uid', 'username', 'displayName', 'photoUrl', 'coverPhotoUrl',
-          'online', 'updatedAt'
-        ]);
+      allow create: if signedIn() && validUsernameEntry();
+      // An account cannot overwrite a directory key already owned by another UID,
+      // even if it tampers with its own public profile username field.
+      allow update: if signedIn()
+        && resource.data.uid == request.auth.uid
+        && validUsernameEntry();
       allow delete: if signedIn() && resource.data.uid == request.auth.uid;
     }
 
