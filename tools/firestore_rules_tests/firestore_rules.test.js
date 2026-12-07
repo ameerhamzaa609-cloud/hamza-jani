@@ -230,6 +230,8 @@ async function main() {
     }));
     await assertSucceeds(setDoc(doc(alice, 'groupCalls/group-1/sessions/alice__bob'), {
       participantUids: ['alice', 'bob'],
+    }));
+    await assertSucceeds(updateDoc(doc(alice, 'groupCalls/group-1/sessions/alice__bob'), {
       offer: { type: 'offer', sdp: 'test-sdp' },
     }));
     await assertSucceeds(getDoc(doc(bob, 'groupCalls/group-1/sessions/alice__bob')));
