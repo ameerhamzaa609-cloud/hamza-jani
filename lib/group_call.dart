@@ -386,6 +386,9 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
     final pair = [me.uid, otherUid]..sort();
     final pairId = _pairId(me.uid, otherUid);
     final sessionRef = _callRef.collection('sessions').doc(pairId);
+    // Ensure the pair document exists before either side subscribes to ICE.
+    // Both pair members may safely initialize the same immutable pair record.
+    await sessionRef.set({'participantUids': pair}, SetOptions(merge: true));
     final pc = await createPeerConnection({
       'iceServers': iceServers,
       'iceTransportPolicy': 'all',
@@ -489,10 +492,6 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
 
     // Stable UID ordering selects one offerer for each pair and prevents glare.
     if (me.uid.compareTo(otherUid) < 0) {
-      await sessionRef.set({
-        'participantUids': pair,
-        'createdAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
       final offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
       await sessionRef.set({'offer': offer.toMap()}, SetOptions(merge: true));
@@ -574,7 +573,6 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
     }
     await _localStream?.dispose();
     _localRenderer.srcObject = null;
-    await _localRenderer.dispose();
     try { await WakelockPlus.disable(); } catch (_) {}
     if (mounted) {
       setState(() => _status = 'Call ended');
