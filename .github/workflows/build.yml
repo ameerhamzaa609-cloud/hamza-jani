@@ -6,10 +6,12 @@ on:
     branches:
       - main
       - feature/group-calls-six-person
+      - feature/phonebook-saved-users
   pull_request:
     branches:
       - main
       - feature/profile-cover-photo
+      - feature/group-calls-six-person
 
 permissions:
   contents: read

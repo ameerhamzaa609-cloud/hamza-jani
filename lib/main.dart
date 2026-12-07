@@ -2259,7 +2259,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 }),
                 style: const TextStyle(color: Colors.white),
                 decoration: InputDecoration(
-                  hintText: isChats ? 'Search chats' : 'Search by email or saved contact',
+                  hintText: isChats ? 'Search chats' : 'Search by email, username, name or phone',
                   hintStyle: const TextStyle(color: Colors.white54),
                   prefixIcon: const Icon(Icons.search, color: Colors.white54),
                   filled: true, fillColor: const Color(0xFF171717),
@@ -2431,8 +2431,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
       if (!mounted) return;
       setState(() {
-        _search = email;
-        _searchCtrl.text = email;
+        _search = '';
+        _searchCtrl.clear();
         _emailSearchFuture = null;
         _emailSearchValue = null;
       });
@@ -2517,9 +2517,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       for (final doc in existing.docs) {
         final contactType = (doc.data()['contactType'] ?? '').toString();
         final isEmailOrMatchedAccount =
-            contactType == 'email' || contactType == 'phone_match';
-        // Refreshing the phone book must never delete manually added email
-        // contacts or their private UID/username mapping.
+            contactType == 'email' || contactType == 'phone_match' || contactType == 'username';
+        // Refreshing the phone book must never delete manually saved accounts
+        // or their private UID/username mapping.
         if (!desired.containsKey(doc.id) && !isEmailOrMatchedAccount) {
           operations.add((batch) => batch.delete(doc.reference));
         }
@@ -2666,6 +2666,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
     }
 
+    // Phone-number searches are matched only against the contacts the user
+    // explicitly synced from their own device.
+    final digitsQuery = query.replaceAll(RegExp(r'[^0-9]'), '');
+    if (digitsQuery.length >= 7) {
+      final phoneFound = _matchedContacts.where((profile) {
+        final matchedPhone = (profile['matchedPhone'] ?? '')
+            .toString().replaceAll(RegExp(r'[^0-9]'), '');
+        return matchedPhone.contains(digitsQuery);
+      }).toList();
+      if (phoneFound.isNotEmpty) return phoneFound;
+    }
+
     // Partial display-name matches remain limited to profiles matched from
     // saved phone contacts.
     final found = _matchedContacts.where((profile) {
@@ -2687,20 +2699,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Future<void> _saveEmailSearchResult(Map<String, dynamic> person) async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) throw StateError('Please sign in again.');
-    if (!user.emailVerified) {
-      throw StateError('Verify your email before adding contacts.');
-    }
     final uid = (person['uid'] ?? '').toString();
     final username = (person['username'] ?? '').toString().trim().toLowerCase();
-    final email = _search.trim().toLowerCase();
-    if (uid.isEmpty || uid == user.uid || username.isEmpty || !email.contains('@')) {
+    final query = _search.trim().toLowerCase();
+    final isEmail = query.contains('@');
+    if (uid.isEmpty || uid == user.uid || username.isEmpty || query.isEmpty) {
       throw StateError('This account does not have a complete public profile yet.');
     }
     await FirebaseFirestore.instance
         .collection('savedContacts').doc(user.uid).collection('contacts')
         .doc(uid).set({
-      'contactType': 'email',
-      'email': email,
+      'contactType': isEmail ? 'email' : 'phone_match',
+      if (isEmail) 'email': query,
       'uid': uid,
       'username': username,
       'name': (person['displayName'] ?? username).toString(),
@@ -2733,7 +2743,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         }
         if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
         final people = snapshot.data!;
-        if (people.isEmpty) return const Center(child: Padding(padding: EdgeInsets.all(24), child: Text('No account found for this email. The other person must verify their email and open the updated Hamza Jani app once before they can be found.', textAlign: TextAlign.center)));
+        if (people.isEmpty) return const Center(child: Padding(padding: EdgeInsets.all(24), child: Text('No matching account found. Search by email or exact username, or sync your phonebook to find registered contacts.', textAlign: TextAlign.center)));
         return ListView.builder(
           itemCount: people.length,
           itemBuilder: (context, index) {
@@ -2776,9 +2786,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   onPressed: username.isEmpty ? null : () async {
                     try {
                       await _saveEmailSearchResult(person);
-                      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Contact added. You can now message or call this person.')),
-                      );
+                      if (mounted) {
+                        setState(() {
+                          _search = '';
+                          _searchCtrl.clear();
+                          _emailSearchFuture = null;
+                          _emailSearchValue = null;
+                        });
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('Contact added to your Phone Book.')),
+                        );
+                      }
                     } catch (e) {
                       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(content: Text('Could not add contact: $e')),
@@ -2844,85 +2862,175 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Widget _usersList() {
     final query = _search.trim().toLowerCase();
-    // Email lookup is independent of phonebook permissions and contact sync.
-    // Check it before any phone-contact loading/error/permission states.
-    if (query.contains('@')) return _publicProfileSearchList();
+    // Any search can find a saved account by email/username or a matched
+    // display name/phone number. The empty search shows the persistent book.
+    if (query.isNotEmpty) return _publicProfileSearchList();
 
     if (_contactsLoading) return const Center(child: CircularProgressIndicator());
-    if (_contactsPermissionDenied) {
-      return Center(child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const Icon(Icons.contacts_outlined, size: 48, color: Color(0xFFB8860B)),
-          const SizedBox(height: 12),
-          const Text('Allow contacts access to see your saved phone numbers and find who uses Hamza Jani.', textAlign: TextAlign.center),
-          const SizedBox(height: 12),
-          ElevatedButton(onPressed: () => FlutterContacts.permissions.openSettings(), child: const Text('OPEN PHONE SETTINGS')),
-          TextButton(onPressed: _loadDeviceContacts, child: const Text('TRY AGAIN')),
-        ]),
-      ));
-    }
-    if (_contactsError != null) {
-      return Center(child: Padding(padding: const EdgeInsets.all(20), child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Text('Could not load contacts: $_contactsError', textAlign: TextAlign.center),
-        TextButton(onPressed: _loadDeviceContacts, child: const Text('RETRY')),
-      ])));
-    }
-    final digitsQuery = query.replaceAll(RegExp(r'[^0-9]'), '');
-    final contacts = _savedPhoneContacts.where((contact) {
-      final name = (contact['name'] ?? '').toString().toLowerCase();
-      final number = (contact['phoneNumber'] ?? '').toString().toLowerCase();
-      final digits = (contact['phoneSearch'] ?? '').toString();
-      return query.isEmpty || name.contains(query) || number.contains(query) ||
-          (digitsQuery.isNotEmpty && digits.contains(digitsQuery));
-    }).toList();
-    final profilesByPhone = <String, Map<String, dynamic>>{
-      for (final profile in _matchedContacts)
-        if ((profile['matchedPhone'] ?? '').toString().isNotEmpty)
-          (profile['matchedPhone'] ?? '').toString(): profile,
-    };
-    return Column(children: [
-      Align(alignment: Alignment.centerRight, child: TextButton.icon(onPressed: _loadDeviceContacts, icon: const Icon(Icons.refresh), label: const Text('Refresh phone contacts'))),
-      Expanded(child: contacts.isEmpty
-          ? Center(child: Text(_savedPhoneContacts.isEmpty ? 'No saved phone numbers found on this phone.' : 'No matching saved contacts found.'))
-          : ListView.builder(
-              itemCount: contacts.length,
-              itemBuilder: (context, index) {
-                final contact = contacts[index];
-                final phone = (contact['phoneSearch'] ?? '').toString();
-                final localName = (contact['name'] ?? phone).toString();
-                final profile = profilesByPhone[phone];
-                final isUser = profile != null;
-                final username = (profile?['username'] ?? '').toString();
-                final matchedUid = (profile?['uid'] ?? '').toString();
-                final displayName = (profile?['displayName'] ?? '').toString();
-                final online = profile?['online'] == true;
-                return ListTile(
-                  leading: CircleAvatar(backgroundColor: const Color(0xFF332A16), child: Text(localName.isNotEmpty ? localName[0].toUpperCase() : '?', style: const TextStyle(color: Color(0xFFD4AF37)))),
-                  title: Text(localName, style: const TextStyle(fontWeight: FontWeight.bold)),
-                  subtitle: Text(isUser
-                      ? 'Hamza Jani user${displayName.isNotEmpty ? ' • $displayName' : ''} • ${online ? 'Online' : 'Offline'}'
-                      : (contact['phoneNumber'] ?? '').toString() + ' • Not on Hamza Jani',
-                    style: TextStyle(color: isUser ? const Color(0xFFD4AF37) : Colors.grey)),
-                  trailing: isUser ? Row(mainAxisSize: MainAxisSize.min, children: [
-                    IconButton(
-                      tooltip: 'Message',
-                      icon: const Icon(Icons.chat, color: Color(0xFFD4AF37)),
-                      onPressed: username.isEmpty || matchedUid.isEmpty ? null : () =>
-                          Navigator.push(context, MaterialPageRoute(builder: (_) =>
-                            ChatScreen(myName: myName, otherName: username, otherUid: matchedUid))),
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return const Center(child: Text('Please sign in again.'));
+
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: FirebaseFirestore.instance
+          .collection('savedContacts').doc(uid).collection('contacts').snapshots(),
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Center(child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Text('Could not load your saved phone book: ${snapshot.error}'),
+          ));
+        }
+        if (!snapshot.hasData) {
+          return const Center(child: CircularProgressIndicator());
+        }
+
+        final savedUsers = snapshot.data!.docs.where((doc) {
+          final data = doc.data();
+          return (data['uid'] ?? '').toString().isNotEmpty &&
+              (data['username'] ?? '').toString().isNotEmpty;
+        }).toList()
+          ..sort((a, b) => (a.data()['name'] ?? a.data()['username'] ?? '')
+              .toString().toLowerCase().compareTo(
+                (b.data()['name'] ?? b.data()['username'] ?? '')
+                    .toString().toLowerCase()));
+
+        final savedUids = savedUsers
+            .map((doc) => (doc.data()['uid'] ?? '').toString()).toSet();
+        final profilesByPhone = <String, Map<String, dynamic>>{
+          for (final profile in _matchedContacts)
+            if ((profile['matchedPhone'] ?? '').toString().isNotEmpty)
+              (profile['matchedPhone'] ?? '').toString(): profile,
+        };
+        final localOnlyContacts = _savedPhoneContacts.where((contact) {
+          final phone = (contact['phoneSearch'] ?? '').toString();
+          final profile = profilesByPhone[phone];
+          final matchedUid = (profile?['uid'] ?? '').toString();
+          return matchedUid.isEmpty || !savedUids.contains(matchedUid);
+        }).toList()
+          ..sort((a, b) => (a['name'] ?? '').toString().toLowerCase()
+              .compareTo((b['name'] ?? '').toString().toLowerCase()));
+
+        return Column(children: [
+          if (_contactsPermissionDenied)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+              child: Row(children: [
+                const Expanded(child: Text(
+                  'Allow contacts access to sync numbers from your phone. Your saved Hamza Jani users remain available here.',
+                  style: TextStyle(color: Colors.white70, fontSize: 12),
+                )),
+                TextButton(
+                  onPressed: () => FlutterContacts.permissions.openSettings(),
+                  child: const Text('SETTINGS'),
+                ),
+              ]),
+            ),
+          if (_contactsError != null)
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: Text('Phone sync issue: $_contactsError',
+                  style: const TextStyle(color: Colors.orangeAccent)),
+            ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: _contactsLoading ? null : _loadDeviceContacts,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Sync phonebook'),
+            ),
+          ),
+          Expanded(child: ListView(children: [
+            if (savedUsers.isNotEmpty) ...[
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 8, 16, 6),
+                child: Text('SAVED HAMZA JANI USERS',
+                    style: TextStyle(color: Color(0xFFD4AF37),
+                        fontWeight: FontWeight.bold, fontSize: 12)),
+              ),
+              for (final doc in savedUsers)
+                Builder(builder: (context) {
+                  final data = doc.data();
+                  final contactUid = (data['uid'] ?? '').toString();
+                  final username = (data['username'] ?? '').toString();
+                  final name = (data['name'] ?? username).toString();
+                  final profile = _matchedContacts.firstWhere(
+                    (item) => (item['uid'] ?? '').toString() == contactUid,
+                    orElse: () => <String, dynamic>{},
+                  );
+                  final photoUrl = (profile['photoUrl'] ?? '').toString();
+                  final online = profile['online'] == true;
+                  return ListTile(
+                    leading: CircleAvatar(
+                      backgroundColor: const Color(0xFF332A16),
+                      backgroundImage: photoUrl.startsWith('https://')
+                          ? NetworkImage(photoUrl) : null,
+                      child: photoUrl.startsWith('https://') ? null : Text(
+                        name.isNotEmpty ? name[0].toUpperCase() : '?',
+                        style: const TextStyle(color: Color(0xFFD4AF37)),
+                      ),
                     ),
-                    IconButton(
-                      tooltip: 'Voice call',
-                      icon: const Icon(Icons.call, color: Color(0xFFD4AF37)),
-                      onPressed: username.isEmpty || matchedUid.isEmpty ? null : () =>
-                          _startCall(username, false, targetUid: matchedUid),
+                    title: Text(name,
+                        style: const TextStyle(fontWeight: FontWeight.bold)),
+                    subtitle: Text('@$username • ${online ? 'Online' : 'Saved contact'}',
+                        style: const TextStyle(color: Color(0xFFD4AF37))),
+                    trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                      IconButton(
+                        tooltip: 'Message',
+                        icon: const Icon(Icons.chat, color: Color(0xFFD4AF37)),
+                        onPressed: username.isEmpty ? null : () =>
+                            Navigator.push(context, MaterialPageRoute(builder: (_) =>
+                              ChatScreen(myName: myName, otherName: username,
+                                  otherUid: contactUid))),
+                      ),
+                      IconButton(
+                        tooltip: 'Voice call',
+                        icon: const Icon(Icons.call, color: Color(0xFFD4AF37)),
+                        onPressed: username.isEmpty ? null : () =>
+                            _startCall(username, false, targetUid: contactUid),
+                      ),
+                    ]),
+                  );
+                }),
+            ],
+            if (localOnlyContacts.isNotEmpty) ...[
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 16, 16, 6),
+                child: Text('PHONE CONTACTS',
+                    style: TextStyle(color: Colors.white70,
+                        fontWeight: FontWeight.bold, fontSize: 12)),
+              ),
+              for (final contact in localOnlyContacts)
+                ListTile(
+                  leading: CircleAvatar(
+                    backgroundColor: const Color(0xFF332A16),
+                    child: Text(
+                      (contact['name'] ?? '?').toString().isNotEmpty
+                          ? (contact['name'] ?? '?').toString()[0].toUpperCase()
+                          : '?',
+                      style: const TextStyle(color: Color(0xFFD4AF37)),
                     ),
-                  ]) : const Icon(Icons.person_outline, color: Colors.grey),
-                );
-              },
-            )),
-    ]);
+                  ),
+                  title: Text((contact['name'] ?? 'Unknown').toString()),
+                  subtitle: Text(
+                    '${(contact['phoneNumber'] ?? '').toString()} • Not on Hamza Jani',
+                    style: const TextStyle(color: Colors.grey),
+                  ),
+                  trailing: const Icon(Icons.person_outline, color: Colors.grey),
+                ),
+            ],
+            if (savedUsers.isEmpty && localOnlyContacts.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(28),
+                child: Text(
+                  'Your phone book is empty. Add a user by email or username, or sync contacts from your phone.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Colors.white70),
+                ),
+              ),
+          ])),
+        ]);
+      },
+    );
   }
 
   Widget _chatsList() {
