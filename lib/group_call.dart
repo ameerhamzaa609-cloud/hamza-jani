@@ -341,7 +341,7 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
         'video': widget.isVideo ? {'facingMode': 'user'} : false,
       });
       _localRenderer.srcObject = _localStream;
-      await _callRef.set({'status': 'active', 'startedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true));
+      if (widget.isHost) {\n        await _callRef.set({'status': 'active', 'startedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true));\n      }
       _callSub = _callRef.snapshots().listen((snapshot) {
         if (snapshot.exists && snapshot.data()?['status'] == 'ended' && mounted) {
           unawaited(_cleanup(pop: true));
