@@ -391,6 +391,7 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
           await _createPeer(otherUid, iceServers);
         } catch (e, st) {
           debugPrint('Could not connect group participant $otherUid: $e\n$st');
+          await _removePeer(otherUid);
           if (mounted) setState(() => _status = 'Could not connect a participant: $e');
         } finally {
           _connectingPeers.remove(otherUid);
