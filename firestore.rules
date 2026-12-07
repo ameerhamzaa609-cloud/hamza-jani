@@ -117,7 +117,7 @@ service cloud.firestore {
         && (!('phoneSearch' in data) || data.phoneSearch is string)
         && (!('createdAt' in data) || data.createdAt is timestamp)
         && (!('contactType' in data)
-          || data.contactType in ['email', 'phone_match', 'username'])
+          || data.contactType in ['email', 'phone_match'])
         && (!('email' in data) || data.email is string)
         && (!('uid' in data) || data.uid is string)
         && (!('username' in data) || data.username is string)
@@ -128,9 +128,6 @@ service cloud.firestore {
             && data.uid is string
             && data.username is string)
           || (data.contactType == 'phone_match'
-            && data.uid is string
-            && data.username is string)
-          || (data.contactType == 'username'
             && data.uid is string
             && data.username is string)
         );
