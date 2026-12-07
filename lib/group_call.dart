@@ -58,8 +58,7 @@ class _GroupCallLobbyState extends State<GroupCallLobby> {
         throw StateError('Choose between 1 and 5 other saved users.');
       }
       final call = FirebaseFirestore.instance.collection('groupCalls').doc();
-      final batch = FirebaseFirestore.instance.batch();
-      batch.set(call, {
+      await call.set({
         'hostUid': me.uid,
         'participantUids': uids,
         'participantNames': names,
@@ -67,6 +66,9 @@ class _GroupCallLobbyState extends State<GroupCallLobby> {
         'status': 'ringing',
         'createdAt': FieldValue.serverTimestamp(),
       });
+      // Write member records after the parent exists so Firestore rules can
+      // securely validate every member against the committed participant list.
+      final batch = FirebaseFirestore.instance.batch();
       for (var i = 0; i < uids.length; i++) {
         batch.set(call.collection('members').doc(uids[i]), {
           'uid': uids[i],
