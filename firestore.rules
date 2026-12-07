@@ -203,7 +203,7 @@ service cloud.firestore {
         && request.resource.data.isVideo is bool
         && request.resource.data.status == 'ringing'
         && request.resource.data.keys().hasOnly([
-          'hostUid', 'participantUids', 'participantNames', 'isVideo', 'status', 'createdAt'
+          'hostUid', 'participantUids', 'participantNames', 'isVideo', 'status', 'createdAt', 'invitesReadyAt'
         ]);
       allow read: if isUidParticipant(resource.data);
       allow update: if isUidParticipant(resource.data)
@@ -212,7 +212,7 @@ service cloud.firestore {
         && request.resource.data.participantUids == resource.data.participantUids
         && request.resource.data.participantNames == resource.data.participantNames
         && request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['status', 'startedAt', 'endedAt'])
+          .hasOnly(['status', 'startedAt', 'endedAt', 'invitesReadyAt'])
         && request.resource.data.status in ['ringing', 'active', 'ended'];
       allow delete: if false;
 
