@@ -667,7 +667,6 @@ Future<void> _publishVerifiedEmailProfile(User user) async {
       'createdAt': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
   });
-}
 
   // The transaction above creates/updates publicProfiles/{uid}; now the
   // username index can be checked against that committed owner profile.
