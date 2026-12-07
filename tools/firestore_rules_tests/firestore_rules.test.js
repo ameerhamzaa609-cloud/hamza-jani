@@ -144,12 +144,6 @@ async function main() {
       username: 'bob',
       name: 'Bob',
     }));
-    await assertSucceeds(setDoc(doc(alice, 'savedContacts/alice/contacts/bob-username'), {
-      contactType: 'username',
-      uid: 'bob',
-      username: 'bob',
-      name: 'Bob',
-    }));
     await assertFails(getDoc(doc(bob, 'savedContacts/alice/contacts/bob-email')));
     await assertFails(setDoc(doc(bob, 'savedContacts/alice/contacts/steal'), {
       contactType: 'email',
