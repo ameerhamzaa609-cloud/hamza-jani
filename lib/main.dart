@@ -2709,7 +2709,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     await FirebaseFirestore.instance
         .collection('savedContacts').doc(user.uid).collection('contacts')
         .doc(uid).set({
-      'contactType': isEmail ? 'email' : 'username',
+      'contactType': isEmail ? 'email' : 'phone_match',
       if (isEmail) 'email': query,
       'uid': uid,
       'username': username,
