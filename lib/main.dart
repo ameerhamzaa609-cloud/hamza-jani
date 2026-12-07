@@ -6,6 +6,7 @@ import 'dart:io';
 import 'dart:math' show cos, pi, sin;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'group_call.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -2870,56 +2871,86 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Widget _historyList() {
-    return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance.collection('calls').where('participantUids', arrayContains: FirebaseAuth.instance.currentUser?.uid).limit(100).snapshots(),
-      builder: (c, s) {
-        if (s.hasError) {
-          return Center(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.history, size: 44, color: Colors.grey),
-                  const SizedBox(height: 12),
-                  const Text('Call history could not be loaded.', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 8),
-                  Text('${s.error}', textAlign: TextAlign.center, style: const TextStyle(color: Colors.red, fontSize: 12)),
-                ],
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+          child: SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              onPressed: () => Navigator.push(context, MaterialPageRoute(
+                builder: (_) => GroupCallLobby(myName: myName),
+              )),
+              icon: const Icon(Icons.groups),
+              label: const Text('Start / Join Group Call (up to 6)'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFD4AF37),
+                foregroundColor: Colors.black,
+                padding: const EdgeInsets.symmetric(vertical: 13),
               ),
             ),
-          );
-        }
-        if (s.connectionState == ConnectionState.waiting && !s.hasData) {
-          return const Center(child: CircularProgressIndicator());
-        }
-        if (!s.hasData) return const Center(child: Text('No call history yet'));
-        if (s.data!.docs.isEmpty) return const Center(child: Text('No call history yet'));
-        final historyDocs = List<QueryDocumentSnapshot>.from(s.data!.docs);
-        historyDocs.sort((a, b) {
-          final aData = a.data() as Map<String, dynamic>;
-          final bData = b.data() as Map<String, dynamic>;
-          final aTime = aData['createdAt'] as Timestamp?;
-          final bTime = bData['createdAt'] as Timestamp?;
-          if (aTime == null && bTime == null) return 0;
-          if (aTime == null) return 1;
-          if (bTime == null) return -1;
-          return bTime.compareTo(aTime);
-        });
-        return ListView.builder(
-          itemCount: historyDocs.length,
-          itemBuilder: (c, i) {
-            final d = historyDocs[i];
-            final other = (d['caller'] == myName) ? d['callee'] : d['caller'];
-            return ListTile(
-              leading: Icon(d['isVideo'] == true ? Icons.videocam : Icons.call, color: const Color(0xFFD4AF37)),
-              title: Text(other.toString()),
-              subtitle: Text('${d['caller']} → ${d['callee']} • ${d['status'] ?? ''}'),
-              trailing: IconButton(icon: const Icon(Icons.call), onPressed: () => _startCall(other.toString(), d['isVideo'] == true)),
-            );
-          },
-        );
-      },
+          ),
+        ),
+        Expanded(
+          child: StreamBuilder<QuerySnapshot>(
+            stream: FirebaseFirestore.instance.collection('calls')
+                .where('participantUids', arrayContains: FirebaseAuth.instance.currentUser?.uid)
+                .limit(100).snapshots(),
+            builder: (c, s) {
+              if (s.hasError) {
+                return Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.history, size: 44, color: Colors.grey),
+                        const SizedBox(height: 12),
+                        const Text('Call history could not be loaded.', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold)),
+                        const SizedBox(height: 8),
+                        Text('${s.error}', textAlign: TextAlign.center, style: const TextStyle(color: Colors.red, fontSize: 12)),
+                      ],
+                    ),
+                  ),
+                );
+              }
+              if (s.connectionState == ConnectionState.waiting && !s.hasData) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              if (!s.hasData || s.data!.docs.isEmpty) {
+                return const Center(child: Text('No one-to-one call history yet'));
+              }
+              final historyDocs = List<QueryDocumentSnapshot>.from(s.data!.docs);
+              historyDocs.sort((a, b) {
+                final aData = a.data() as Map<String, dynamic>;
+                final bData = b.data() as Map<String, dynamic>;
+                final aTime = aData['createdAt'] as Timestamp?;
+                final bTime = bData['createdAt'] as Timestamp?;
+                if (aTime == null && bTime == null) return 0;
+                if (aTime == null) return 1;
+                if (bTime == null) return -1;
+                return bTime.compareTo(aTime);
+              });
+              return ListView.builder(
+                itemCount: historyDocs.length,
+                itemBuilder: (c, i) {
+                  final d = historyDocs[i];
+                  final other = (d['caller'] == myName) ? d['callee'] : d['caller'];
+                  return ListTile(
+                    leading: Icon(d['isVideo'] == true ? Icons.videocam : Icons.call, color: const Color(0xFFD4AF37)),
+                    title: Text(other.toString()),
+                    subtitle: Text('${d['caller']} → ${d['callee']} • ${d['status'] ?? ''}'),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.call),
+                      onPressed: () => _startCall(other.toString(), d['isVideo'] == true),
+                    ),
+                  );
+                },
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 
