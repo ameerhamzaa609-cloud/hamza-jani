@@ -4851,8 +4851,18 @@ class _CallScreenState extends State<CallScreen> {
       debugPrint('WebRTC remote track received: kind=${track.kind}, id=${track.id}, streams=${e.streams.length}, enabled=${track.enabled}, muted=${track.muted}');
       if (!mounted) return;
       try {
-        // Aggregate all received tracks into one renderer stream. This also
-        // handles Android peers that deliver a track without a usable stream.
+        // Use the actual remote MediaStream supplied by WebRTC whenever it is
+        // available. A locally-created stream is only a fallback for Android
+        // implementations that emit an onTrack event with no stream.
+        if (e.streams.isNotEmpty) {
+          final remoteStream = e.streams.first;
+          if (mounted) {
+            setState(() => _remote.srcObject = remoteStream);
+          }
+          debugPrint('Using WebRTC remote stream: ${remoteStream.id}; tracks=${remoteStream.getTracks().map((t) => '${t.kind}:enabled=${t.enabled}').join(', ')}');
+          return;
+        }
+
         _remoteFallbackStream ??=
             await createLocalMediaStream('remote-${widget.callId}');
         final alreadyAttached = _remoteFallbackStream!.getTracks()
@@ -4863,7 +4873,7 @@ class _CallScreenState extends State<CallScreen> {
         if (mounted) {
           setState(() => _remote.srcObject = _remoteFallbackStream);
         }
-        debugPrint('Remote renderer tracks: ${_remoteFallbackStream!.getTracks().map((t) => '${t.kind}:enabled=${t.enabled}').join(', ')}');
+        debugPrint('Using fallback remote stream: ${_remoteFallbackStream!.id}; tracks=${_remoteFallbackStream!.getTracks().map((t) => '${t.kind}:enabled=${t.enabled}').join(', ')}');
       } catch (error, stack) {
         debugPrint('Attaching remote WebRTC track failed: $error\\n$stack');
       }
