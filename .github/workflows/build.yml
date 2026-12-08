@@ -1,4 +1,5 @@
 name: Build Hamza Jani Android APK
+# Integration branch CI includes the protected two-way video fix.
 
 on:
   workflow_dispatch:
