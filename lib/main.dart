@@ -6,6 +6,7 @@ import 'dart:io';
 import 'dart:math' show cos, pi, sin;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'group_call.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -202,6 +203,21 @@ Future<void> stopRingtone() async {
 
 // ===== NOTIFICATIONS =====
 final FlutterLocalNotificationsPlugin localNotif = FlutterLocalNotificationsPlugin();
+bool _fullScreenCallPermissionRequestedThisSession = false;
+final ValueNotifier<String?> pendingGroupCallNotification = ValueNotifier<String?>(null);
+
+void _captureGroupCallNotificationTap(NotificationResponse response) {
+  final payload = response.payload;
+  if (payload == null || payload.isEmpty) return;
+  try {
+    final data = jsonDecode(payload) as Map<String, dynamic>;
+    if (data['type'] == 'group_call' && data['callId'] is String) {
+      pendingGroupCallNotification.value = data['callId'] as String;
+    }
+  } catch (e) {
+    debugPrint('Could not read notification payload: $e');
+  }
+}
 @pragma('vm:entry-point')
 Future<void> _firebaseBgHandler(RemoteMessage msg) async {
   await Firebase.initializeApp();
@@ -212,7 +228,8 @@ Future<void> _firebaseBgHandler(RemoteMessage msg) async {
   final data = msg.data;
   final type = (data['type'] ?? '').toString();
   final isMessage = type == 'message' || data.containsKey('messageId');
-  final isCall = type == 'call' || data.containsKey('callId');
+  final isGroupCall = type == 'group_call';
+  final isCall = type == 'call' || isGroupCall || data.containsKey('callId');
   if (!isMessage && !isCall) return;
 
   const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
@@ -240,12 +257,16 @@ Future<void> _firebaseBgHandler(RemoteMessage msg) async {
       .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
       ?.createNotificationChannel(callsChannel);
 
-  final title = isCall
-      ? 'Hamza Jani - Incoming Call'
-      : (data['senderName'] ?? data['title'] ?? 'New message').toString();
-  final body = isCall
-      ? '${data['caller'] ?? data['senderName'] ?? 'Someone'} is calling you'
-      : (data['body'] ?? data['text'] ?? 'You received a message').toString();
+  final title = isGroupCall
+      ? 'Hamza Jani - Incoming Group Call'
+      : isCall
+          ? 'Hamza Jani - Incoming Call'
+          : (data['senderName'] ?? data['title'] ?? 'New message').toString();
+  final body = isGroupCall
+      ? '${data['hostName'] ?? 'Someone'} invited you to a ${data['isVideo'] == 'true' ? 'video' : 'voice'} group call'
+      : isCall
+          ? '${data['caller'] ?? data['senderName'] ?? 'Someone'} is calling you'
+          : (data['body'] ?? data['text'] ?? 'You received a message').toString();
   final idSource = (data['messageId'] ?? data['callId'] ??
       DateTime.now().millisecondsSinceEpoch).toString();
   await localNotif.show(
@@ -330,7 +351,13 @@ class _HamzaJaniAppState extends State<HamzaJaniApp> {
         const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
         await localNotif.initialize(
           const InitializationSettings(android: androidInit),
+          onDidReceiveNotificationResponse: _captureGroupCallNotificationTap,
         );
+        final launchDetails = await localNotif.getNotificationAppLaunchDetails();
+        if (launchDetails?.didNotificationLaunchApp == true &&
+            launchDetails?.notificationResponse != null) {
+          _captureGroupCallNotificationTap(launchDetails!.notificationResponse!);
+        }
         const channel = AndroidNotificationChannel(
           'hamza_calls',
           'Hamza Jani Calls',
@@ -587,17 +614,6 @@ Future<void> _publishVerifiedEmailProfile(User user) async {
     'updatedAt': FieldValue.serverTimestamp(),
   }, SetOptions(merge: true));
 
-  // Keep the original public user-ID discovery feature alongside email lookup.
-  // This is an exact-key directory: clients can GET one username but cannot list it.
-  await db.collection('usernameDirectory').doc(resolvedUsername).set({
-    'uid': verifiedUser.uid,
-    'username': resolvedUsername,
-    'displayName': displayName.isEmpty ? resolvedUsername : displayName,
-    'photoUrl': (profile['photoUrl'] ?? '').toString(),
-    'online': profile['online'] == true,
-    'updatedAt': FieldValue.serverTimestamp(),
-  }, SetOptions(merge: true));
-
   if (username.isEmpty) {
     await publicRef.set({
       'uid': verifiedUser.uid,
@@ -608,6 +624,16 @@ Future<void> _publishVerifiedEmailProfile(User user) async {
       'discoverableByPhone': profile['discoverableByPhone'] == true,
       if ((profile['photoUrl'] ?? '').toString().isNotEmpty)
         'photoUrl': profile['photoUrl'],
+    }, SetOptions(merge: true));
+    // Publish the public profile before its username index so security rules
+    // can verify that this account owns the exact username key.
+    await db.collection('usernameDirectory').doc(resolvedUsername).set({
+      'uid': verifiedUser.uid,
+      'username': resolvedUsername,
+      'displayName': displayName.isEmpty ? resolvedUsername : displayName,
+      'photoUrl': (profile['photoUrl'] ?? '').toString(),
+      'online': profile['online'] == true,
+      'updatedAt': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
     await emailDirectoryRef.set({
       'uid': verifiedUser.uid,
@@ -667,6 +693,17 @@ Future<void> _publishVerifiedEmailProfile(User user) async {
       'createdAt': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
   });
+
+  // The transaction above creates/updates publicProfiles/{uid}; now the
+  // username index can be checked against that committed owner profile.
+  await db.collection('usernameDirectory').doc(resolvedUsername).set({
+    'uid': verifiedUser.uid,
+    'username': resolvedUsername,
+    'displayName': displayName,
+    'photoUrl': (profile['photoUrl'] ?? '').toString(),
+    'online': true,
+    'updatedAt': FieldValue.serverTimestamp(),
+  }, SetOptions(merge: true));
 }
 
 // Publish a verified account before signing out, then reveal the AuthGate's
@@ -1686,8 +1723,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final _searchCtrl = TextEditingController();
   String _search = '';
   StreamSubscription? _incomingSub;
+  StreamSubscription? _groupIncomingSub;
   Set<String> _shownCalls = {};
+  final Set<String> _shownGroupCalls = <String>{};
   bool _contactsLoading = false;
+  // Request permission and sync once when the Contacts page is first opened.
+  bool _contactsAutoSyncAttempted = false;
   bool _contactsPermissionDenied = false;
   String? _contactsError;
   List<Map<String, dynamic>> _matchedContacts = [];
@@ -1717,6 +1758,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
     _setupPush();
     _listenIncoming();
+    _listenIncomingGroupCalls();
+    pendingGroupCallNotification.addListener(_consumePendingGroupCallNotification);
+    _consumePendingGroupCallNotification();
     unawaited(_ensureEmailDirectoryEntry());
   }
 
@@ -1798,6 +1842,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         alert: true, badge: true, sound: true,
       );
       debugPrint('Notification permission: ${permission.authorizationStatus}');
+
+      // Android 14+ can block full-screen call alerts unless the user grants
+      // special full-screen intent access. Ask once; never keep reopening Settings.
+      if (Platform.isAndroid) {
+        if (!_fullScreenCallPermissionRequestedThisSession) {
+          _fullScreenCallPermissionRequestedThisSession = true;
+          final androidNotifications = localNotif
+              .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+          final fullScreenAllowed =
+              await androidNotifications?.requestFullScreenIntentPermission();
+          debugPrint('Full-screen call notification access: $fullScreenAllowed');
+        }
+      }
       final uid = FirebaseAuth.instance.currentUser?.uid;
       final token = await FirebaseMessaging.instance.getToken();
       if (token == null || token.isEmpty) {
@@ -1823,7 +1880,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       });
 
       FirebaseMessaging.onMessage.listen((msg) {
-        if (msg.data['type'] == 'call') {
+        if (msg.data['type'] == 'group_call') {
+          unawaited(_openGroupCallFromPush(msg.data['callId'] ?? ''));
+        } else if (msg.data['type'] == 'call') {
           _showIncoming(msg.data['callId'] ?? '', msg.data['caller'] ?? 'Unknown', msg.data['isVideo'] == 'true');
         } else if (msg.data['type'] == 'message' || msg.data.containsKey('messageId')) {
           // Play the app's short two-note message tone while the app is open.
@@ -1864,7 +1923,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         }
       });
       FirebaseMessaging.onMessageOpenedApp.listen((msg) {
-        if (msg.data['type'] == 'call') {
+        if (msg.data['type'] == 'group_call') {
+          unawaited(_openGroupCallFromPush(msg.data['callId'] ?? ''));
+        } else if (msg.data['type'] == 'call') {
           _showIncoming(msg.data['callId'] ?? '', msg.data['caller'] ?? 'Unknown', msg.data['isVideo'] == 'true');
         }
       });
@@ -1872,7 +1933,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       // If Android launched the app from a call notification after it was
       // terminated, open the incoming-call flow once the app is ready.
       final initialMessage = await FirebaseMessaging.instance.getInitialMessage();
-      if (initialMessage != null && initialMessage.data['type'] == 'call') {
+      if (initialMessage != null && initialMessage.data['type'] == 'group_call') {
+        unawaited(_openGroupCallFromPush(initialMessage.data['callId'] ?? ''));
+      } else if (initialMessage != null && initialMessage.data['type'] == 'call') {
         _showIncoming(
           initialMessage.data['callId'] ?? '',
           initialMessage.data['caller'] ?? 'Unknown',
@@ -1901,6 +1964,130 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         SnackBar(content: Text('Cannot receive calls: $error')),
       );
     });
+  }
+
+  void _consumePendingGroupCallNotification() {
+    final callId = pendingGroupCallNotification.value;
+    if (callId == null || callId.isEmpty) return;
+    pendingGroupCallNotification.value = null;
+    unawaited(_openGroupCallFromPush(callId));
+  }
+
+  Future<void> _openGroupCallFromPush(String callId) async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null || callId.isEmpty) return;
+    try {
+      final call = await FirebaseFirestore.instance.collection('groupCalls').doc(callId).get();
+      if (!mounted || !call.exists) return;
+      final data = call.data() ?? <String, dynamic>{};
+      if (!['ringing', 'active'].contains(data['status']) ||
+          !(data['participantUids'] as List? ?? const []).contains(uid)) return;
+      final member = await call.reference.collection('members').doc(uid).get();
+      if (!member.exists || member.data()?['status'] != 'invited') return;
+      await _showIncomingGroupCall(callId, data);
+    } catch (e) {
+      debugPrint('Opening group-call notification failed: $e');
+    }
+  }
+
+  void _listenIncomingGroupCalls() {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
+    _groupIncomingSub = FirebaseFirestore.instance.collection('groupCalls')
+        .where('participantUids', arrayContains: uid).snapshots().listen((snapshot) {
+      for (final doc in snapshot.docs) {
+        final data = doc.data();
+        if (data['hostUid'] == uid || !['ringing', 'active'].contains(data['status']) ||
+            _shownGroupCalls.contains(doc.id)) continue;
+        unawaited(() async {
+          try {
+            final member = await doc.reference.collection('members').doc(uid).get();
+            if (!member.exists || member.data()?['status'] != 'invited') return;
+            await _showIncomingGroupCall(doc.id, data);
+          } catch (e) {
+            debugPrint('Checking group call invitation failed: $e');
+          }
+        }());
+      }
+    }, onError: (Object error) {
+      debugPrint('Incoming group call listener failed: $error');
+    });
+  }
+
+  Future<void> _showIncomingGroupCall(
+    String callId,
+    Map<String, dynamic> data,
+  ) async {
+    if (!mounted || _shownGroupCalls.contains(callId)) return;
+    _shownGroupCalls.add(callId);
+    unawaited(playHamzaRingtone());
+    final names = (data['participantNames'] as List? ?? const [])
+        .map((value) => value.toString()).toList();
+    final uids = (data['participantUids'] as List? ?? const [])
+        .map((value) => value.toString()).toList();
+    final me = FirebaseAuth.instance.currentUser;
+    if (me == null) {
+      _shownGroupCalls.remove(callId);
+      await stopRingtone();
+      return;
+    }
+    final index = uids.indexOf(me.uid);
+    final ownName = index >= 0 && index < names.length ? names[index] : myName;
+    final hostName = names.isNotEmpty ? names.first : 'Hamza Jani user';
+    final isVideo = data['isVideo'] == true;
+    try {
+      final accepted = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => AlertDialog(
+          backgroundColor: const Color(0xFF151515),
+          title: const Text('Group call invitation', style: TextStyle(color: Color(0xFFD4AF37))),
+          content: Text(
+            '$hostName invited you to a ${isVideo ? 'video' : 'voice'} group call.',
+            style: const TextStyle(color: Colors.white),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('DECLINE', style: TextStyle(color: Colors.redAccent)),
+            ),
+            ElevatedButton.icon(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              icon: const Icon(Icons.call),
+              label: const Text('JOIN'),
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFD4AF37), foregroundColor: Colors.black),
+            ),
+          ],
+        ),
+      );
+      await stopRingtone();
+      final callRef = FirebaseFirestore.instance.collection('groupCalls').doc(callId);
+      if (accepted == true && mounted) {
+        await callRef.collection('members').doc(me.uid).set({
+          'uid': me.uid, 'displayName': ownName, 'status': 'joined',
+          'joinedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+        if (!mounted) return;
+        await Navigator.push(context, MaterialPageRoute(builder: (_) => GroupCallScreen(
+          callId: callId,
+          myName: ownName,
+          participantUids: uids,
+          participantNames: names,
+          isVideo: isVideo,
+          isHost: false,
+        )));
+      } else {
+        await callRef.collection('members').doc(me.uid).set({
+          'uid': me.uid, 'displayName': ownName, 'status': 'left',
+          'leftAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      }
+    } catch (e) {
+      await stopRingtone();
+      debugPrint('Group call invitation dialog failed: $e');
+    } finally {
+      _shownGroupCalls.remove(callId);
+    }
   }
 
   Future<void> _showIncoming(String callId, String caller, bool isVideo) async {
@@ -1979,12 +2166,23 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _presenceHeartbeat?.cancel();
     unawaited(_updatePresence(false));
     _incomingSub?.cancel();
+    _groupIncomingSub?.cancel();
+    pendingGroupCallNotification.removeListener(_consumePendingGroupCallNotification);
     _searchCtrl.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    // Start phonebook permission/sync after the Contacts page has rendered.
+    if (_tab == 3 && !_showHistory && !_contactsAutoSyncAttempted) {
+      _contactsAutoSyncAttempted = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _tab == 3 && !_showHistory) {
+          unawaited(_loadDeviceContacts());
+        }
+      });
+    }
     const bg = Color(0xFF050505);
     const gold = Color(0xFFD4AF37);
     final isChats = _tab == 0;
@@ -2022,7 +2220,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 const SizedBox(width: 8),
                 IconButton(
                   tooltip: 'New chat',
-                  onPressed: () => setState(() { _tab = 3; _showHistory = false; _search = ''; _searchCtrl.clear(); }),
+                  onPressed: () {
+                    setState(() { _tab = 3; _showHistory = false; _search = ''; _searchCtrl.clear(); });
+                    if (_savedPhoneContacts.isEmpty && !_contactsLoading) {
+                      unawaited(_loadDeviceContacts());
+                    }
+                  },
                   icon: const Icon(Icons.add, color: Colors.black, size: 30),
                   style: IconButton.styleFrom(backgroundColor: Colors.white, shape: const CircleBorder()),
                 ),
@@ -2057,7 +2260,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   label: const Icon(Icons.add, color: Colors.white),
                   backgroundColor: const Color(0xFF151515),
                   side: const BorderSide(color: Color(0xFF333333)),
-                  onPressed: () => setState(() { _tab = 3; _showHistory = false; }),
+                  onPressed: () {
+                    setState(() { _tab = 3; _showHistory = false; });
+                    if (_savedPhoneContacts.isEmpty && !_contactsLoading) {
+                      unawaited(_loadDeviceContacts());
+                    }
+                  },
                 ),
               ],
             )),
@@ -2358,6 +2566,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         }
         await batch.commit();
       }
+
+      // Show the device phonebook immediately. A temporarily unavailable
+      // contact-matching Cloud Function must not hide the local contacts list.
+      if (mounted) setState(() {
+        _contactsPermissionDenied = false;
+        _savedPhoneContacts = desired.values.toList()
+          ..sort((a, b) => (a['name'] ?? '').toString().toLowerCase()
+              .compareTo((b['name'] ?? '').toString().toLowerCase()));
+        _contactsError = null;
+      });
 
       final callable = FirebaseFunctions.instanceFor(region: 'us-central1')
           .httpsCallable('findContactsOnHamzaJani');
@@ -2662,6 +2880,22 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   },
                 ),
               ]),
+              onTap: username.isEmpty ? null : () async {
+                try {
+                  await _saveEmailSearchResult(person);
+                  final currentUser = FirebaseAuth.instance.currentUser;
+                  if (currentUser == null) throw StateError('Please sign in again.');
+                  final myUsername = await _ensureOwnChatUsername();
+                  if (!mounted) return;
+                  await Navigator.push(context, MaterialPageRoute(
+                    builder: (_) => ChatScreen(myName: myUsername, otherName: username, otherUid: uid),
+                  ));
+                } catch (e) {
+                  if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Could not open chat: $e')),
+                  );
+                }
+              },
             );
           },
         );
@@ -2671,85 +2905,175 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Widget _usersList() {
     final query = _search.trim().toLowerCase();
-    // Email lookup is independent of phonebook permissions and contact sync.
-    // Check it before any phone-contact loading/error/permission states.
-    if (query.contains('@')) return _publicProfileSearchList();
+    // Any search can find a saved account by email/username or a matched
+    // display name/phone number. The empty search shows the persistent book.
+    if (query.isNotEmpty) return _publicProfileSearchList();
 
     if (_contactsLoading) return const Center(child: CircularProgressIndicator());
-    if (_contactsPermissionDenied) {
-      return Center(child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const Icon(Icons.contacts_outlined, size: 48, color: Color(0xFFB8860B)),
-          const SizedBox(height: 12),
-          const Text('Allow contacts access to see your saved phone numbers and find who uses Hamza Jani.', textAlign: TextAlign.center),
-          const SizedBox(height: 12),
-          ElevatedButton(onPressed: () => FlutterContacts.permissions.openSettings(), child: const Text('OPEN PHONE SETTINGS')),
-          TextButton(onPressed: _loadDeviceContacts, child: const Text('TRY AGAIN')),
-        ]),
-      ));
-    }
-    if (_contactsError != null) {
-      return Center(child: Padding(padding: const EdgeInsets.all(20), child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Text('Could not load contacts: $_contactsError', textAlign: TextAlign.center),
-        TextButton(onPressed: _loadDeviceContacts, child: const Text('RETRY')),
-      ])));
-    }
-    final digitsQuery = query.replaceAll(RegExp(r'[^0-9]'), '');
-    final contacts = _savedPhoneContacts.where((contact) {
-      final name = (contact['name'] ?? '').toString().toLowerCase();
-      final number = (contact['phoneNumber'] ?? '').toString().toLowerCase();
-      final digits = (contact['phoneSearch'] ?? '').toString();
-      return query.isEmpty || name.contains(query) || number.contains(query) ||
-          (digitsQuery.isNotEmpty && digits.contains(digitsQuery));
-    }).toList();
-    final profilesByPhone = <String, Map<String, dynamic>>{
-      for (final profile in _matchedContacts)
-        if ((profile['matchedPhone'] ?? '').toString().isNotEmpty)
-          (profile['matchedPhone'] ?? '').toString(): profile,
-    };
-    return Column(children: [
-      Align(alignment: Alignment.centerRight, child: TextButton.icon(onPressed: _loadDeviceContacts, icon: const Icon(Icons.refresh), label: const Text('Refresh phone contacts'))),
-      Expanded(child: contacts.isEmpty
-          ? Center(child: Text(_savedPhoneContacts.isEmpty ? 'No saved phone numbers found on this phone.' : 'No matching saved contacts found.'))
-          : ListView.builder(
-              itemCount: contacts.length,
-              itemBuilder: (context, index) {
-                final contact = contacts[index];
-                final phone = (contact['phoneSearch'] ?? '').toString();
-                final localName = (contact['name'] ?? phone).toString();
-                final profile = profilesByPhone[phone];
-                final isUser = profile != null;
-                final username = (profile?['username'] ?? '').toString();
-                final matchedUid = (profile?['uid'] ?? '').toString();
-                final displayName = (profile?['displayName'] ?? '').toString();
-                final online = profile?['online'] == true;
-                return ListTile(
-                  leading: CircleAvatar(backgroundColor: const Color(0xFF332A16), child: Text(localName.isNotEmpty ? localName[0].toUpperCase() : '?', style: const TextStyle(color: Color(0xFFD4AF37)))),
-                  title: Text(localName, style: const TextStyle(fontWeight: FontWeight.bold)),
-                  subtitle: Text(isUser
-                      ? 'Hamza Jani user${displayName.isNotEmpty ? ' • $displayName' : ''} • ${online ? 'Online' : 'Offline'}'
-                      : (contact['phoneNumber'] ?? '').toString() + ' • Not on Hamza Jani',
-                    style: TextStyle(color: isUser ? const Color(0xFFD4AF37) : Colors.grey)),
-                  trailing: isUser ? Row(mainAxisSize: MainAxisSize.min, children: [
-                    IconButton(
-                      tooltip: 'Message',
-                      icon: const Icon(Icons.chat, color: Color(0xFFD4AF37)),
-                      onPressed: username.isEmpty || matchedUid.isEmpty ? null : () =>
-                          Navigator.push(context, MaterialPageRoute(builder: (_) =>
-                            ChatScreen(myName: myName, otherName: username, otherUid: matchedUid))),
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return const Center(child: Text('Please sign in again.'));
+
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: FirebaseFirestore.instance
+          .collection('savedContacts').doc(uid).collection('contacts').snapshots(),
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Center(child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Text('Could not load your saved phone book: ${snapshot.error}'),
+          ));
+        }
+        if (!snapshot.hasData) {
+          return const Center(child: CircularProgressIndicator());
+        }
+
+        final savedUsers = snapshot.data!.docs.where((doc) {
+          final data = doc.data();
+          return (data['uid'] ?? '').toString().isNotEmpty &&
+              (data['username'] ?? '').toString().isNotEmpty;
+        }).toList()
+          ..sort((a, b) => (a.data()['name'] ?? a.data()['username'] ?? '')
+              .toString().toLowerCase().compareTo(
+                (b.data()['name'] ?? b.data()['username'] ?? '')
+                    .toString().toLowerCase()));
+
+        final savedUids = savedUsers
+            .map((doc) => (doc.data()['uid'] ?? '').toString()).toSet();
+        final profilesByPhone = <String, Map<String, dynamic>>{
+          for (final profile in _matchedContacts)
+            if ((profile['matchedPhone'] ?? '').toString().isNotEmpty)
+              (profile['matchedPhone'] ?? '').toString(): profile,
+        };
+        final localOnlyContacts = _savedPhoneContacts.where((contact) {
+          final phone = (contact['phoneSearch'] ?? '').toString();
+          final profile = profilesByPhone[phone];
+          final matchedUid = (profile?['uid'] ?? '').toString();
+          return matchedUid.isEmpty || !savedUids.contains(matchedUid);
+        }).toList()
+          ..sort((a, b) => (a['name'] ?? '').toString().toLowerCase()
+              .compareTo((b['name'] ?? '').toString().toLowerCase()));
+
+        return Column(children: [
+          if (_contactsPermissionDenied)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+              child: Row(children: [
+                const Expanded(child: Text(
+                  'Allow contacts access to sync numbers from your phone. Your saved Hamza Jani users remain available here.',
+                  style: TextStyle(color: Colors.white70, fontSize: 12),
+                )),
+                TextButton(
+                  onPressed: () => FlutterContacts.permissions.openSettings(),
+                  child: const Text('SETTINGS'),
+                ),
+              ]),
+            ),
+          if (_contactsError != null)
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: Text('Phone sync issue: $_contactsError',
+                  style: const TextStyle(color: Colors.orangeAccent)),
+            ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: _contactsLoading ? null : _loadDeviceContacts,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Sync phonebook'),
+            ),
+          ),
+          Expanded(child: ListView(children: [
+            if (savedUsers.isNotEmpty) ...[
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 8, 16, 6),
+                child: Text('SAVED HAMZA JANI USERS',
+                    style: TextStyle(color: Color(0xFFD4AF37),
+                        fontWeight: FontWeight.bold, fontSize: 12)),
+              ),
+              for (final doc in savedUsers)
+                Builder(builder: (context) {
+                  final data = doc.data();
+                  final contactUid = (data['uid'] ?? '').toString();
+                  final username = (data['username'] ?? '').toString();
+                  final name = (data['name'] ?? username).toString();
+                  final profile = _matchedContacts.firstWhere(
+                    (item) => (item['uid'] ?? '').toString() == contactUid,
+                    orElse: () => <String, dynamic>{},
+                  );
+                  final photoUrl = (profile['photoUrl'] ?? '').toString();
+                  final online = profile['online'] == true;
+                  return ListTile(
+                    leading: CircleAvatar(
+                      backgroundColor: const Color(0xFF332A16),
+                      backgroundImage: photoUrl.startsWith('https://')
+                          ? NetworkImage(photoUrl) : null,
+                      child: photoUrl.startsWith('https://') ? null : Text(
+                        name.isNotEmpty ? name[0].toUpperCase() : '?',
+                        style: const TextStyle(color: Color(0xFFD4AF37)),
+                      ),
                     ),
-                    IconButton(
-                      tooltip: 'Voice call',
-                      icon: const Icon(Icons.call, color: Color(0xFFD4AF37)),
-                      onPressed: username.isEmpty || matchedUid.isEmpty ? null : () =>
-                          _startCall(username, false, targetUid: matchedUid),
+                    title: Text(name,
+                        style: const TextStyle(fontWeight: FontWeight.bold)),
+                    subtitle: Text('@$username • ${online ? 'Online' : 'Saved contact'}',
+                        style: const TextStyle(color: Color(0xFFD4AF37))),
+                    trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                      IconButton(
+                        tooltip: 'Message',
+                        icon: const Icon(Icons.chat, color: Color(0xFFD4AF37)),
+                        onPressed: username.isEmpty ? null : () =>
+                            Navigator.push(context, MaterialPageRoute(builder: (_) =>
+                              ChatScreen(myName: myName, otherName: username,
+                                  otherUid: contactUid))),
+                      ),
+                      IconButton(
+                        tooltip: 'Voice call',
+                        icon: const Icon(Icons.call, color: Color(0xFFD4AF37)),
+                        onPressed: username.isEmpty ? null : () =>
+                            _startCall(username, false, targetUid: contactUid),
+                      ),
+                    ]),
+                  );
+                }),
+            ],
+            if (localOnlyContacts.isNotEmpty) ...[
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 16, 16, 6),
+                child: Text('PHONE CONTACTS',
+                    style: TextStyle(color: Colors.white70,
+                        fontWeight: FontWeight.bold, fontSize: 12)),
+              ),
+              for (final contact in localOnlyContacts)
+                ListTile(
+                  leading: CircleAvatar(
+                    backgroundColor: const Color(0xFF332A16),
+                    child: Text(
+                      (contact['name'] ?? '?').toString().isNotEmpty
+                          ? (contact['name'] ?? '?').toString()[0].toUpperCase()
+                          : '?',
+                      style: const TextStyle(color: Color(0xFFD4AF37)),
                     ),
-                  ]) : const Icon(Icons.person_outline, color: Colors.grey),
-                );
-              },
-            )),
-    ]);
+                  ),
+                  title: Text((contact['name'] ?? 'Unknown').toString()),
+                  subtitle: Text(
+                    '${(contact['phoneNumber'] ?? '').toString()} • Not on Hamza Jani',
+                    style: const TextStyle(color: Colors.grey),
+                  ),
+                  trailing: const Icon(Icons.person_outline, color: Colors.grey),
+                ),
+            ],
+            if (savedUsers.isEmpty && localOnlyContacts.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(28),
+                child: Text(
+                  'Your phone book is empty. Add a user by email or username, or sync contacts from your phone.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Colors.white70),
+                ),
+              ),
+          ])),
+        ]);
+      },
+    );
   }
 
   Widget _chatsList() {
@@ -2870,56 +3194,86 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Widget _historyList() {
-    return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance.collection('calls').where('participantUids', arrayContains: FirebaseAuth.instance.currentUser?.uid).limit(100).snapshots(),
-      builder: (c, s) {
-        if (s.hasError) {
-          return Center(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.history, size: 44, color: Colors.grey),
-                  const SizedBox(height: 12),
-                  const Text('Call history could not be loaded.', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 8),
-                  Text('${s.error}', textAlign: TextAlign.center, style: const TextStyle(color: Colors.red, fontSize: 12)),
-                ],
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+          child: SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              onPressed: () => Navigator.push(context, MaterialPageRoute(
+                builder: (_) => GroupCallLobby(myName: myName),
+              )),
+              icon: const Icon(Icons.groups),
+              label: const Text('Start / Join Group Call (up to 6)'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFD4AF37),
+                foregroundColor: Colors.black,
+                padding: const EdgeInsets.symmetric(vertical: 13),
               ),
             ),
-          );
-        }
-        if (s.connectionState == ConnectionState.waiting && !s.hasData) {
-          return const Center(child: CircularProgressIndicator());
-        }
-        if (!s.hasData) return const Center(child: Text('No call history yet'));
-        if (s.data!.docs.isEmpty) return const Center(child: Text('No call history yet'));
-        final historyDocs = List<QueryDocumentSnapshot>.from(s.data!.docs);
-        historyDocs.sort((a, b) {
-          final aData = a.data() as Map<String, dynamic>;
-          final bData = b.data() as Map<String, dynamic>;
-          final aTime = aData['createdAt'] as Timestamp?;
-          final bTime = bData['createdAt'] as Timestamp?;
-          if (aTime == null && bTime == null) return 0;
-          if (aTime == null) return 1;
-          if (bTime == null) return -1;
-          return bTime.compareTo(aTime);
-        });
-        return ListView.builder(
-          itemCount: historyDocs.length,
-          itemBuilder: (c, i) {
-            final d = historyDocs[i];
-            final other = (d['caller'] == myName) ? d['callee'] : d['caller'];
-            return ListTile(
-              leading: Icon(d['isVideo'] == true ? Icons.videocam : Icons.call, color: const Color(0xFFD4AF37)),
-              title: Text(other.toString()),
-              subtitle: Text('${d['caller']} → ${d['callee']} • ${d['status'] ?? ''}'),
-              trailing: IconButton(icon: const Icon(Icons.call), onPressed: () => _startCall(other.toString(), d['isVideo'] == true)),
-            );
-          },
-        );
-      },
+          ),
+        ),
+        Expanded(
+          child: StreamBuilder<QuerySnapshot>(
+            stream: FirebaseFirestore.instance.collection('calls')
+                .where('participantUids', arrayContains: FirebaseAuth.instance.currentUser?.uid)
+                .limit(100).snapshots(),
+            builder: (c, s) {
+              if (s.hasError) {
+                return Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.history, size: 44, color: Colors.grey),
+                        const SizedBox(height: 12),
+                        const Text('Call history could not be loaded.', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold)),
+                        const SizedBox(height: 8),
+                        Text('${s.error}', textAlign: TextAlign.center, style: const TextStyle(color: Colors.red, fontSize: 12)),
+                      ],
+                    ),
+                  ),
+                );
+              }
+              if (s.connectionState == ConnectionState.waiting && !s.hasData) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              if (!s.hasData || s.data!.docs.isEmpty) {
+                return const Center(child: Text('No one-to-one call history yet'));
+              }
+              final historyDocs = List<QueryDocumentSnapshot>.from(s.data!.docs);
+              historyDocs.sort((a, b) {
+                final aData = a.data() as Map<String, dynamic>;
+                final bData = b.data() as Map<String, dynamic>;
+                final aTime = aData['createdAt'] as Timestamp?;
+                final bTime = bData['createdAt'] as Timestamp?;
+                if (aTime == null && bTime == null) return 0;
+                if (aTime == null) return 1;
+                if (bTime == null) return -1;
+                return bTime.compareTo(aTime);
+              });
+              return ListView.builder(
+                itemCount: historyDocs.length,
+                itemBuilder: (c, i) {
+                  final d = historyDocs[i];
+                  final other = (d['caller'] == myName) ? d['callee'] : d['caller'];
+                  return ListTile(
+                    leading: Icon(d['isVideo'] == true ? Icons.videocam : Icons.call, color: const Color(0xFFD4AF37)),
+                    title: Text(other.toString()),
+                    subtitle: Text('${d['caller']} → ${d['callee']} • ${d['status'] ?? ''}'),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.call),
+                      onPressed: () => _startCall(other.toString(), d['isVideo'] == true),
+                    ),
+                  );
+                },
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 
@@ -3598,12 +3952,32 @@ class _ChatScreenState extends State<ChatScreen> {
       if (mounted) setState(() => _uploading = false);
     }
   }
+  Future<void> _openOtherUserProfile() async {
+    try {
+      final otherUid = await _otherUidFuture;
+      if (!mounted) return;
+      await Navigator.push(context, MaterialPageRoute(
+        builder: (_) => OtherUserProfileScreen(
+          userUid: otherUid,
+          fallbackUsername: widget.otherName,
+        ),
+      ));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not open profile: $e')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFF101010),
       appBar: AppBar(
-        title: FutureBuilder<String>(
+        title: InkWell(
+          onTap: _openOtherUserProfile,
+          borderRadius: BorderRadius.circular(8),
+          child: FutureBuilder<String>(
           future: _otherUidFuture,
           builder: (context, uidSnapshot) {
             if (!uidSnapshot.hasData) return Text(widget.otherName);
@@ -3634,6 +4008,7 @@ class _ChatScreenState extends State<ChatScreen> {
               },
             );
           },
+        ),
         ),
         backgroundColor: const Color(0xFF101010),
         foregroundColor: const Color(0xFFD4AF37),
@@ -3912,6 +4287,132 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
         ],
       ),
+      ),
+    );
+  }
+}
+
+// ===== OTHER USER PROFILE =====
+class OtherUserProfileScreen extends StatelessWidget {
+  final String userUid;
+  final String fallbackUsername;
+
+  const OtherUserProfileScreen({
+    super.key,
+    required this.userUid,
+    required this.fallbackUsername,
+  });
+
+  Future<Map<String, dynamic>?> _loadProfile() async {
+    final db = FirebaseFirestore.instance;
+    try {
+      final profile = await db.collection('publicProfiles').doc(userUid).get();
+      if (profile.exists) return profile.data();
+    } on FirebaseException catch (e) {
+      debugPrint('Public profile read failed; trying username directory: ${e.code}');
+    }
+
+    try {
+      final directory = await db.collection('usernameDirectory')
+          .doc(fallbackUsername.trim().toLowerCase()).get();
+      if (directory.exists) return directory.data();
+    } on FirebaseException catch (e) {
+      debugPrint('Username directory profile read failed: ${e.code}');
+    }
+    return null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFF101010),
+      appBar: AppBar(
+        title: const Text('Profile'),
+        backgroundColor: const Color(0xFF101010),
+        foregroundColor: const Color(0xFFD4AF37),
+      ),
+      body: FutureBuilder<Map<String, dynamic>?>(
+        future: _loadProfile(),
+        builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return const Center(child: Text(
+              'Could not load this profile. Please try again.',
+              style: TextStyle(color: Colors.white70),
+            ));
+          }
+          if (snapshot.connectionState != ConnectionState.done) {
+            return const Center(child: CircularProgressIndicator(
+              color: Color(0xFFD4AF37),
+            ));
+          }
+          final profile = snapshot.data;
+          if (profile == null) {
+            return const Center(child: Text(
+              'This profile is not available yet.',
+              style: TextStyle(color: Colors.white70),
+            ));
+          }
+          final username = (profile['username'] ?? fallbackUsername).toString();
+          final rawName = (profile['displayName'] ?? '').toString().trim();
+          final displayName = rawName.isNotEmpty ? rawName : username;
+          final photoUrl = (profile['photoUrl'] ?? '').toString();
+          final coverUrl = (profile['coverPhotoUrl'] ?? '').toString();
+          final lastSeen = profile['lastSeen'];
+          final online = profile['online'] == true &&
+              lastSeen is Timestamp &&
+              DateTime.now().difference(lastSeen.toDate()) <= const Duration(minutes: 2);
+
+          return ListView(
+            padding: const EdgeInsets.only(bottom: 32),
+            children: [
+              if (coverUrl.startsWith('https://'))
+                Image.network(
+                  coverUrl,
+                  width: double.infinity,
+                  height: 190,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => const SizedBox(height: 12),
+                ),
+              const SizedBox(height: 28),
+              Center(child: CircleAvatar(
+                radius: 58,
+                backgroundColor: const Color(0xFF332A16),
+                backgroundImage: photoUrl.startsWith('https://')
+                    ? NetworkImage(photoUrl) : null,
+                child: photoUrl.startsWith('https://') ? null : Text(
+                  displayName.isNotEmpty ? displayName[0].toUpperCase() : '?',
+                  style: const TextStyle(
+                    color: Color(0xFFD4AF37),
+                    fontSize: 42,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              )),
+              const SizedBox(height: 18),
+              Center(child: Text(
+                displayName,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 25,
+                  fontWeight: FontWeight.bold,
+                ),
+              )),
+              const SizedBox(height: 7),
+              Center(child: Text(
+                '@$username',
+                style: const TextStyle(color: Color(0xFFD4AF37), fontSize: 16),
+              )),
+              const SizedBox(height: 12),
+              Center(child: Text(
+                online ? 'Online' : 'Offline',
+                style: TextStyle(
+                  color: online ? const Color(0xFFD4AF37) : Colors.white54,
+                  fontSize: 14,
+                ),
+              )),
+            ],
+          );
+        },
       ),
     );
   }
@@ -4778,6 +5279,7 @@ class _CallScreenState extends State<CallScreen> {
   final _local = RTCVideoRenderer();
   final _remote = RTCVideoRenderer();
   MediaStream? _localStream;
+  MediaStream? _remoteFallbackStream;
   bool _muted = false; bool _speaker = false; bool _connected = false; bool _front = true;
   bool _localVideoExpanded = false;
   String _callStatus = 'Starting call...';
@@ -4845,10 +5347,36 @@ class _CallScreenState extends State<CallScreen> {
       'iceTransportPolicy': 'all',
       'iceCandidatePoolSize': 10,
     });
-    _pc!.onTrack = (e) {
-      debugPrint('WebRTC remote track received: ${e.track.kind}, streams=${e.streams.length}');
-      if (e.streams.isNotEmpty && mounted) {
-        setState(() => _remote.srcObject = e.streams[0]);
+    _pc!.onTrack = (e) async {
+      final track = e.track;
+      debugPrint('WebRTC remote track received: kind=${track.kind}, id=${track.id}, streams=${e.streams.length}, enabled=${track.enabled}, muted=${track.muted}');
+      if (!mounted) return;
+      try {
+        // Use the actual remote MediaStream supplied by WebRTC whenever it is
+        // available. A locally-created stream is only a fallback for Android
+        // implementations that emit an onTrack event with no stream.
+        if (e.streams.isNotEmpty) {
+          final remoteStream = e.streams.first;
+          if (mounted) {
+            setState(() => _remote.srcObject = remoteStream);
+          }
+          debugPrint('Using WebRTC remote stream: ${remoteStream.id}; tracks=${remoteStream.getTracks().map((t) => '${t.kind}:enabled=${t.enabled}').join(', ')}');
+          return;
+        }
+
+        _remoteFallbackStream ??=
+            await createLocalMediaStream('remote-${widget.callId}');
+        final alreadyAttached = _remoteFallbackStream!.getTracks()
+            .any((existingTrack) => existingTrack.id == track.id);
+        if (!alreadyAttached) {
+          await _remoteFallbackStream!.addTrack(track);
+        }
+        if (mounted) {
+          setState(() => _remote.srcObject = _remoteFallbackStream);
+        }
+        debugPrint('Using fallback remote stream: ${_remoteFallbackStream!.id}; tracks=${_remoteFallbackStream!.getTracks().map((t) => '${t.kind}:enabled=${t.enabled}').join(', ')}');
+      } catch (error, stack) {
+        debugPrint('Attaching remote WebRTC track failed: $error\\n$stack');
       }
     };
     _pc!.onIceConnectionState = (state) {
