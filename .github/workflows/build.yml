@@ -1,4 +1,5 @@
 name: Build Hamza Jani Android APK
+# Build the isolated one-way video fix branch on every push.
 
 on:
   workflow_dispatch:
