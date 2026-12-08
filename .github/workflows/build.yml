@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - fix/one-way-video-rendering
   pull_request:
     branches:
       - main
