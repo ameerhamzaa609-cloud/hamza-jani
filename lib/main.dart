@@ -5265,6 +5265,7 @@ class _CallScreenState extends State<CallScreen> {
   final _local = RTCVideoRenderer();
   final _remote = RTCVideoRenderer();
   MediaStream? _localStream;
+  MediaStream? _remoteFallbackStream;
   bool _muted = false; bool _speaker = false; bool _connected = false; bool _front = true;
   bool _localVideoExpanded = false;
   String _callStatus = 'Starting call...';
@@ -5332,10 +5333,25 @@ class _CallScreenState extends State<CallScreen> {
       'iceTransportPolicy': 'all',
       'iceCandidatePoolSize': 10,
     });
-    _pc!.onTrack = (e) {
-      debugPrint('WebRTC remote track received: ${e.track.kind}, streams=${e.streams.length}');
-      if (e.streams.isNotEmpty && mounted) {
-        setState(() => _remote.srcObject = e.streams[0]);
+    _pc!.onTrack = (e) async {
+      debugPrint('WebRTC remote track received: ${e.track.kind}, streams=${e.streams.length}, enabled=${e.track.enabled}, muted=${e.track.muted}');
+      if (!mounted) return;
+      try {
+        if (e.streams.isNotEmpty) {
+          setState(() => _remote.srcObject = e.streams[0]);
+        } else {
+          // Some Android WebRTC paths deliver an onTrack event without a
+          // MediaStream in event.streams. Keep those tracks instead of
+          // silently dropping the remote camera/audio.
+          _remoteFallbackStream ??=
+              await createLocalMediaStream('remote-${widget.callId}');
+          await _remoteFallbackStream!.addTrack(e.track);
+          if (mounted) {
+            setState(() => _remote.srcObject = _remoteFallbackStream);
+          }
+        }
+      } catch (error, stack) {
+        debugPrint('Attaching remote WebRTC track failed: $error\\n$stack');
       }
     };
     _pc!.onIceConnectionState = (state) {
