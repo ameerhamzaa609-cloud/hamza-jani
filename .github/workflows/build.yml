@@ -6,6 +6,7 @@ on:
     branches:
       - main
       - feature/group-calls-six-person
+      - integrate/group-calls-verified-video
   pull_request:
     branches:
       - main
