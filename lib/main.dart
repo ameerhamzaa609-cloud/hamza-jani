@@ -4847,21 +4847,24 @@ class _CallScreenState extends State<CallScreen> {
       'iceCandidatePoolSize': 10,
     });
     _pc!.onTrack = (e) async {
-      debugPrint('WebRTC remote track received: ${e.track.kind}, streams=${e.streams.length}, enabled=${e.track.enabled}, muted=${e.track.muted}');
+      final track = e.track;
+      debugPrint('WebRTC remote track received: kind=${track.kind}, id=${track.id}, streams=${e.streams.length}, enabled=${track.enabled}, muted=${track.muted}, state=${track.readyState}');
       if (!mounted) return;
       try {
-        if (e.streams.isNotEmpty) {
-          setState(() => _remote.srcObject = e.streams[0]);
-        } else {
-          // Some Android WebRTC paths deliver a track without an associated
-          // stream. Preserve that track instead of dropping remote media.
-          _remoteFallbackStream ??=
-              await createLocalMediaStream('remote-${widget.callId}');
-          await _remoteFallbackStream!.addTrack(e.track);
-          if (mounted) {
-            setState(() => _remote.srcObject = _remoteFallbackStream);
-          }
+        // Build one remote stream from every incoming track. Some Android
+        // WebRTC versions expose an incomplete stream in onTrack; attaching
+        // that stream directly can leave the video renderer without video.
+        _remoteFallbackStream ??=
+            await createLocalMediaStream('remote-${widget.callId}');
+        final alreadyAttached = _remoteFallbackStream!.getTracks()
+            .any((existingTrack) => existingTrack.id == track.id);
+        if (!alreadyAttached) {
+          await _remoteFallbackStream!.addTrack(track);
         }
+        if (mounted) {
+          setState(() => _remote.srcObject = _remoteFallbackStream);
+        }
+        debugPrint('Remote renderer stream tracks: ${_remoteFallbackStream!.getTracks().map((t) => '${t.kind}:${t.readyState}:enabled=${t.enabled}').join(', ')}');
       } catch (error, stack) {
         debugPrint('Attaching remote WebRTC track failed: $error\\n$stack');
       }
