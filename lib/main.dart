@@ -1841,6 +1841,22 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         alert: true, badge: true, sound: true,
       );
       debugPrint('Notification permission: ${permission.authorizationStatus}');
+
+      // Android 14+ can block full-screen call alerts unless the user grants
+      // special full-screen intent access. Ask once; never keep reopening Settings.
+      if (Platform.isAndroid) {
+        final prefs = await SharedPreferences.getInstance();
+        final alreadyRequested =
+            prefs.getBool('hamza_full_screen_call_permission_requested') ?? false;
+        if (!alreadyRequested) {
+          await prefs.setBool('hamza_full_screen_call_permission_requested', true);
+          final androidNotifications = localNotif
+              .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+          final fullScreenAllowed =
+              await androidNotifications?.requestFullScreenIntentPermission();
+          debugPrint('Full-screen call notification access: $fullScreenAllowed');
+        }
+      }
       final uid = FirebaseAuth.instance.currentUser?.uid;
       final token = await FirebaseMessaging.instance.getToken();
       if (token == null || token.isEmpty) {
