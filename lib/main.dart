@@ -2835,6 +2835,22 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   },
                 ),
               ]),
+              onTap: username.isEmpty ? null : () async {
+                try {
+                  await _saveEmailSearchResult(person);
+                  final currentUser = FirebaseAuth.instance.currentUser;
+                  if (currentUser == null) throw StateError('Please sign in again.');
+                  final myUsername = await _ensureOwnChatUsername();
+                  if (!mounted) return;
+                  await Navigator.push(context, MaterialPageRoute(
+                    builder: (_) => ChatScreen(myName: myUsername, otherName: username, otherUid: uid),
+                  ));
+                } catch (e) {
+                  if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Could not open chat: $e')),
+                  );
+                }
+              },
             );
           },
         );
@@ -2919,6 +2935,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           _startCall(username, false, targetUid: matchedUid),
                     ),
                   ]) : const Icon(Icons.person_outline, color: Colors.grey),
+                  onTap: isUser && username.isNotEmpty && matchedUid.isNotEmpty
+                      ? () => Navigator.push(context, MaterialPageRoute(builder: (_) =>
+                          ChatScreen(myName: myName, otherName: username, otherUid: matchedUid)))
+                      : null,
                 );
               },
             )),
@@ -3801,12 +3821,32 @@ class _ChatScreenState extends State<ChatScreen> {
       if (mounted) setState(() => _uploading = false);
     }
   }
+  Future<void> _openOtherUserProfile() async {
+    try {
+      final otherUid = await _otherUidFuture;
+      if (!mounted) return;
+      await Navigator.push(context, MaterialPageRoute(
+        builder: (_) => OtherUserProfileScreen(
+          userUid: otherUid,
+          fallbackUsername: widget.otherName,
+        ),
+      ));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not open profile: $e')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFF101010),
       appBar: AppBar(
-        title: FutureBuilder<String>(
+        title: InkWell(
+          onTap: _openOtherUserProfile,
+          borderRadius: BorderRadius.circular(8),
+          child: FutureBuilder<String>(
           future: _otherUidFuture,
           builder: (context, uidSnapshot) {
             if (!uidSnapshot.hasData) return Text(widget.otherName);
@@ -3837,6 +3877,7 @@ class _ChatScreenState extends State<ChatScreen> {
               },
             );
           },
+        ),
         ),
         backgroundColor: const Color(0xFF101010),
         foregroundColor: const Color(0xFFD4AF37),
@@ -4115,6 +4156,114 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
         ],
       ),
+      ),
+    );
+  }
+}
+
+// ===== OTHER USER PROFILE =====
+class OtherUserProfileScreen extends StatelessWidget {
+  final String userUid;
+  final String fallbackUsername;
+
+  const OtherUserProfileScreen({
+    super.key,
+    required this.userUid,
+    required this.fallbackUsername,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFF101010),
+      appBar: AppBar(
+        title: const Text('Profile'),
+        backgroundColor: const Color(0xFF101010),
+        foregroundColor: const Color(0xFFD4AF37),
+      ),
+      body: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+        stream: FirebaseFirestore.instance.collection('publicProfiles')
+            .doc(userUid).snapshots(),
+        builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return const Center(child: Text(
+              'Could not load this profile.',
+              style: TextStyle(color: Colors.white70),
+            ));
+          }
+          if (!snapshot.hasData) {
+            return const Center(child: CircularProgressIndicator(
+              color: Color(0xFFD4AF37),
+            ));
+          }
+          final profile = snapshot.data?.data();
+          if (profile == null) {
+            return const Center(child: Text(
+              'This profile is not available.',
+              style: TextStyle(color: Colors.white70),
+            ));
+          }
+          final username = (profile['username'] ?? fallbackUsername).toString();
+          final rawName = (profile['displayName'] ?? '').toString().trim();
+          final displayName = rawName.isNotEmpty ? rawName : username;
+          final photoUrl = (profile['photoUrl'] ?? '').toString();
+          final coverUrl = (profile['coverPhotoUrl'] ?? '').toString();
+          final lastSeen = profile['lastSeen'];
+          final online = profile['online'] == true &&
+              lastSeen is Timestamp &&
+              DateTime.now().difference(lastSeen.toDate()) <= const Duration(minutes: 2);
+
+          return ListView(
+            padding: const EdgeInsets.only(bottom: 32),
+            children: [
+              if (coverUrl.startsWith('https://'))
+                Image.network(
+                  coverUrl,
+                  width: double.infinity,
+                  height: 190,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => const SizedBox(height: 12),
+                ),
+              const SizedBox(height: 28),
+              Center(child: CircleAvatar(
+                radius: 58,
+                backgroundColor: const Color(0xFF332A16),
+                backgroundImage: photoUrl.startsWith('https://')
+                    ? NetworkImage(photoUrl) : null,
+                child: photoUrl.startsWith('https://') ? null : Text(
+                  displayName.isNotEmpty ? displayName[0].toUpperCase() : '?',
+                  style: const TextStyle(
+                    color: Color(0xFFD4AF37),
+                    fontSize: 42,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              )),
+              const SizedBox(height: 18),
+              Center(child: Text(
+                displayName,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 25,
+                  fontWeight: FontWeight.bold,
+                ),
+              )),
+              const SizedBox(height: 7),
+              Center(child: Text(
+                '@$username',
+                style: const TextStyle(color: Color(0xFFD4AF37), fontSize: 16),
+              )),
+              const SizedBox(height: 12),
+              Center(child: Text(
+                online ? 'Online' : 'Offline',
+                style: TextStyle(
+                  color: online ? const Color(0xFFD4AF37) : Colors.white54,
+                  fontSize: 14,
+                ),
+              )),
+            ],
+          );
+        },
       ),
     );
   }
