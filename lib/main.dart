@@ -2195,7 +2195,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 const SizedBox(width: 8),
                 IconButton(
                   tooltip: 'New chat',
-                  onPressed: () => setState(() { _tab = 3; _showHistory = false; _search = ''; _searchCtrl.clear(); }),
+                  onPressed: () {
+                    setState(() { _tab = 3; _showHistory = false; _search = ''; _searchCtrl.clear(); });
+                    if (_savedPhoneContacts.isEmpty && !_contactsLoading) {
+                      unawaited(_loadDeviceContacts());
+                    }
+                  },
                   icon: const Icon(Icons.add, color: Colors.black, size: 30),
                   style: IconButton.styleFrom(backgroundColor: Colors.white, shape: const CircleBorder()),
                 ),
@@ -2230,7 +2235,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   label: const Icon(Icons.add, color: Colors.white),
                   backgroundColor: const Color(0xFF151515),
                   side: const BorderSide(color: Color(0xFF333333)),
-                  onPressed: () => setState(() { _tab = 3; _showHistory = false; }),
+                  onPressed: () {
+                    setState(() { _tab = 3; _showHistory = false; });
+                    if (_savedPhoneContacts.isEmpty && !_contactsLoading) {
+                      unawaited(_loadDeviceContacts());
+                    }
+                  },
                 ),
               ],
             )),
@@ -2531,6 +2541,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         }
         await batch.commit();
       }
+
+      // Show the device phonebook immediately. A temporarily unavailable
+      // contact-matching Cloud Function must not hide the local contacts list.
+      if (mounted) setState(() {
+        _contactsPermissionDenied = false;
+        _savedPhoneContacts = desired.values.toList()
+          ..sort((a, b) => (a['name'] ?? '').toString().toLowerCase()
+              .compareTo((b['name'] ?? '').toString().toLowerCase()));
+        _contactsError = null;
+      });
 
       final callable = FirebaseFunctions.instanceFor(region: 'us-central1')
           .httpsCallable('findContactsOnHamzaJani');
@@ -2878,12 +2898,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         ]),
       ));
     }
-    if (_contactsError != null) {
-      return Center(child: Padding(padding: const EdgeInsets.all(20), child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Text('Could not load contacts: $_contactsError', textAlign: TextAlign.center),
-        TextButton(onPressed: _loadDeviceContacts, child: const Text('RETRY')),
-      ])));
-    }
     final digitsQuery = query.replaceAll(RegExp(r'[^0-9]'), '');
     final contacts = _savedPhoneContacts.where((contact) {
       final name = (contact['name'] ?? '').toString().toLowerCase();
@@ -2898,6 +2912,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           (profile['matchedPhone'] ?? '').toString(): profile,
     };
     return Column(children: [
+      if (_contactsError != null)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+          child: Text(
+            'Phonebook is loaded, but Hamza Jani account matching failed: $_contactsError',
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: Colors.orangeAccent, fontSize: 12),
+          ),
+        ),
       Align(alignment: Alignment.centerRight, child: TextButton.icon(onPressed: _loadDeviceContacts, icon: const Icon(Icons.refresh), label: const Text('Refresh phone contacts'))),
       Expanded(child: contacts.isEmpty
           ? Center(child: Text(_savedPhoneContacts.isEmpty ? 'No saved phone numbers found on this phone.' : 'No matching saved contacts found.'))
@@ -4172,6 +4195,25 @@ class OtherUserProfileScreen extends StatelessWidget {
     required this.fallbackUsername,
   });
 
+  Future<Map<String, dynamic>?> _loadProfile() async {
+    final db = FirebaseFirestore.instance;
+    try {
+      final profile = await db.collection('publicProfiles').doc(userUid).get();
+      if (profile.exists) return profile.data();
+    } on FirebaseException catch (e) {
+      debugPrint('Public profile read failed; trying username directory: ${e.code}');
+    }
+
+    try {
+      final directory = await db.collection('usernameDirectory')
+          .doc(fallbackUsername.trim().toLowerCase()).get();
+      if (directory.exists) return directory.data();
+    } on FirebaseException catch (e) {
+      debugPrint('Username directory profile read failed: ${e.code}');
+    }
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -4181,25 +4223,24 @@ class OtherUserProfileScreen extends StatelessWidget {
         backgroundColor: const Color(0xFF101010),
         foregroundColor: const Color(0xFFD4AF37),
       ),
-      body: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-        stream: FirebaseFirestore.instance.collection('publicProfiles')
-            .doc(userUid).snapshots(),
+      body: FutureBuilder<Map<String, dynamic>?>(
+        future: _loadProfile(),
         builder: (context, snapshot) {
           if (snapshot.hasError) {
             return const Center(child: Text(
-              'Could not load this profile.',
+              'Could not load this profile. Please try again.',
               style: TextStyle(color: Colors.white70),
             ));
           }
-          if (!snapshot.hasData) {
+          if (snapshot.connectionState != ConnectionState.done) {
             return const Center(child: CircularProgressIndicator(
               color: Color(0xFFD4AF37),
             ));
           }
-          final profile = snapshot.data?.data();
+          final profile = snapshot.data;
           if (profile == null) {
             return const Center(child: Text(
-              'This profile is not available.',
+              'This profile is not available yet.',
               style: TextStyle(color: Colors.white70),
             ));
           }
