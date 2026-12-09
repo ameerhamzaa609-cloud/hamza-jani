@@ -78,7 +78,12 @@ async function main() {
       console.warn('SKIP chat (existing UID mismatch):', doc.id);
       continue;
     }
-    await update(doc.ref, data, { participantUids: uids }, 'chat/' + doc.id);
+    const [participantUid1, participantUid2] = [...uids].sort();
+    await update(doc.ref, data, {
+      participantUids: uids,
+      participantUid1,
+      participantUid2,
+    }, 'chat/' + doc.id);
 
     const messages = await doc.ref.collection('messages').get();
     for (const message of messages.docs) {
@@ -119,10 +124,13 @@ async function main() {
       console.warn('SKIP call (existing UID mismatch):', doc.id);
       continue;
     }
+    const [participantUid1, participantUid2] = [...uids].sort();
     await update(doc.ref, data, {
       callerUid,
       calleeUid,
       participantUids: uids,
+      participantUid1,
+      participantUid2,
     }, 'call/' + doc.id);
   }
 
