@@ -5,7 +5,7 @@ const {
   assertSucceeds,
   assertFails,
 } = require('@firebase/rules-unit-testing');
-const { collection, doc, getDoc, getDocs, query, setDoc, updateDoc, where } = require('firebase/firestore');
+const { collection, doc, getDoc, getDocs, or, query, setDoc, updateDoc, where } = require('firebase/firestore');
 
 const projectId = 'demo-hamza-jani';
 const rules = fs.readFileSync(path.resolve(__dirname, '../../firestore.rules'), 'utf8');
@@ -28,6 +28,7 @@ async function main() {
       await setDoc(doc(db, 'chats/alice-bob'), {
         participants: ['alice', 'bob'],
         participantUids: ['alice', 'bob'],
+        participantUid1: 'alice', participantUid2: 'bob',
       });
       await setDoc(doc(db, 'calls/call-1'), {
         caller: 'alice',
@@ -36,6 +37,7 @@ async function main() {
         calleeUid: 'bob',
         participants: ['alice', 'bob'],
         participantUids: ['alice', 'bob'],
+        participantUid1: 'alice', participantUid2: 'bob',
         status: 'calling',
       });
       await setDoc(doc(db, 'statuses/status-1'), {
@@ -130,14 +132,14 @@ async function main() {
     // and Call History screens. A query must be provably scoped to documents
     // whose participantUids include the signed-in user's UID.
     const aliceChats = await assertSucceeds(getDocs(query(
-      collection(alice, 'chats'), where('participantUids', 'array-contains', 'alice')
+      collection(alice, 'chats'), or(where('participantUid1', '==', 'alice'), where('participantUid2', '==', 'alice'))
     )));
     if (aliceChats.size !== 1) throw new Error('Chats query did not return Alice\'s participant chat.');
     await assertSucceeds(getDocs(query(
-      collection(bob, 'chats'), where('participantUids', 'array-contains', 'bob')
+      collection(bob, 'chats'), or(where('participantUid1', '==', 'bob'), where('participantUid2', '==', 'bob'))
     )));
     const outsiderChats = await assertSucceeds(getDocs(query(
-      collection(outsider, 'chats'), where('participantUids', 'array-contains', 'outsider')
+      collection(outsider, 'chats'), or(where('participantUid1', '==', 'outsider'), where('participantUid2', '==', 'outsider'))
     )));
     if (!outsiderChats.empty) throw new Error('Outsider received a chat they do not participate in.');
 
