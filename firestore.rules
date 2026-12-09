@@ -81,6 +81,22 @@ service cloud.firestore {
       allow read, write: if signedIn() && request.auth.uid == uid;
     }
 
+    // Email discovery is an exact-document lookup, never a collection listing.
+    // Only authenticated users with verified email addresses may resolve an
+    // exact address. Directory writes are restricted to the account owner.
+    match /emailDirectory/{emailKey} {
+      allow get: if signedIn()
+        && request.auth.token.email_verified == true;
+      allow list: if false;
+      allow create, update: if signedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == emailKey
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.email == emailKey;
+      allow delete: if signedIn()
+        && request.auth.uid == resource.data.uid;
+    }
+
     function validSavedContact(data) {
       return data.keys().hasOnly([
           'name', 'phoneNumber', 'phoneSearch', 'createdAt',
