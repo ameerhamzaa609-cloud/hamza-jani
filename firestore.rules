@@ -99,9 +99,15 @@ service cloud.firestore {
     }
 
     match /chats/{chatId} {
-      allow read: if isUidParticipant(resource.data);
+      allow get: if isUidParticipant(resource.data);
+      allow list: if signedIn()
+        && (resource.data.participantUid1 == request.auth.uid
+          || resource.data.participantUid2 == request.auth.uid);
       allow create: if isUidParticipant(request.resource.data)
-        && request.resource.data.participantUids.size() == 2;
+        && request.resource.data.participantUids.size() == 2
+        && request.resource.data.participantUid1 in request.resource.data.participantUids
+        && request.resource.data.participantUid2 in request.resource.data.participantUids
+        && request.resource.data.participantUid1 != request.resource.data.participantUid2;
       allow update: if isUidParticipant(resource.data)
         && isUidParticipant(request.resource.data)
         && request.resource.data.participantUids == resource.data.participantUids
@@ -130,9 +136,15 @@ service cloud.firestore {
     }
 
     match /calls/{callId} {
-      allow read: if isUidParticipant(resource.data);
+      allow get: if isUidParticipant(resource.data);
+      allow list: if signedIn()
+        && (resource.data.participantUid1 == request.auth.uid
+          || resource.data.participantUid2 == request.auth.uid);
       allow create: if isUidParticipant(request.resource.data)
         && request.resource.data.participantUids.size() == 2
+        && request.resource.data.participantUid1 in request.resource.data.participantUids
+        && request.resource.data.participantUid2 in request.resource.data.participantUids
+        && request.resource.data.participantUid1 != request.resource.data.participantUid2
         && request.resource.data.callerUid == request.auth.uid
         && request.resource.data.calleeUid in request.resource.data.participantUids;
       allow update: if isUidParticipant(resource.data)
