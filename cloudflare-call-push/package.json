@@ -1,0 +1,8 @@
+{
+  "name": "hamza-jani-cloudflare-call-push",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "node --check src/index.js"
+  }
+}
