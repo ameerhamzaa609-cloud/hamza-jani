@@ -1,8 +1,11 @@
 const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
+const IDENTITY_LOOKUP_URL = "https://identitytoolkit.googleapis.com/v1/accounts:lookup";
 const FIRESTORE_SCOPE = "https://www.googleapis.com/auth/datastore";
 const FCM_SCOPE = "https://www.googleapis.com/auth/firebase.messaging";
-const CALL_WINDOW_MS = 2 * 60 * 1000;
 const FCM_TTL = "60s";
+
+let cachedGoogleToken = null;
+let cachedGoogleTokenExpiresAt = 0;
 
 function base64Url(bytes) {
   let binary = "";
@@ -21,6 +24,9 @@ function pemToBytes(pem) {
 }
 
 async function createGoogleAccessToken(serviceAccount) {
+  if (cachedGoogleToken && Date.now() < cachedGoogleTokenExpiresAt - 60_000) {
+    return cachedGoogleToken;
+  }
   const now = Math.floor(Date.now() / 1000);
   const header = encodeJson({ alg: "RS256", typ: "JWT" });
   const claims = encodeJson({
@@ -52,12 +58,12 @@ async function createGoogleAccessToken(serviceAccount) {
       assertion,
     }),
   });
-  if (!response.ok) {
-    throw new Error(`Google OAuth token request failed (${response.status}).`);
-  }
+  if (!response.ok) throw new Error(`Google OAuth token request failed (${response.status}).`);
   const result = await response.json();
   if (!result.access_token) throw new Error("Google OAuth response had no access token.");
-  return result.access_token;
+  cachedGoogleToken = result.access_token;
+  cachedGoogleTokenExpiresAt = Date.now() + Number(result.expires_in || 3600) * 1000;
+  return cachedGoogleToken;
 }
 
 async function googleRequest(url, accessToken, options = {}) {
@@ -71,128 +77,114 @@ async function googleRequest(url, accessToken, options = {}) {
   });
   if (!response.ok) {
     const detail = await response.text();
-    throw new Error(`Google API request failed (${response.status}): ${detail.slice(0, 500)}`);
+    throw new Error(`Google API request failed (${response.status}): ${detail.slice(0, 300)}`);
   }
   return response.status === 204 ? null : response.json();
 }
 
+async function verifyFirebaseUser(idToken, apiKey) {
+  const response = await fetch(`${IDENTITY_LOOKUP_URL}?key=${encodeURIComponent(apiKey)}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ idToken }),
+  });
+  if (!response.ok) throw new Error("Firebase sign-in token could not be verified.");
+  const result = await response.json();
+  const uid = result.users?.[0]?.localId;
+  if (!uid) throw new Error("Firebase token did not identify a user.");
+  return uid;
+}
+
 async function sendCallPush(projectId, token, callId, caller, isVideo, accessToken) {
   const url = `https://fcm.googleapis.com/v1/projects/${projectId}/messages:send`;
-  return googleRequest(url, accessToken, {
+  await googleRequest(url, accessToken, {
     method: "POST",
     body: JSON.stringify({
       message: {
         token,
-        data: {
-          type: "call",
-          callId,
-          caller,
-          isVideo: String(isVideo),
-        },
-        android: {
-          priority: "HIGH",
-          ttl: FCM_TTL,
-        },
+        data: { type: "call", callId, caller, isVideo: String(isVideo) },
+        android: { priority: "HIGH", ttl: FCM_TTL },
       },
     }),
   });
 }
 
-async function markCallNotified(projectId, callPath, accessToken) {
-  const url = `https://firestore.googleapis.com/v1/${callPath}?updateMask.fieldPaths=pushSentAt`;
-  await googleRequest(url, accessToken, {
-    method: "PATCH",
-    body: JSON.stringify({
-      fields: {
-        pushSentAt: { timestampValue: new Date().toISOString() },
-      },
-    }),
-  });
-}
-
-async function processRecentCalls(env) {
-  if (!env.FIREBASE_PROJECT_ID || !env.FIREBASE_SERVICE_ACCOUNT_JSON) {
-    throw new Error("Missing FIREBASE_PROJECT_ID or FIREBASE_SERVICE_ACCOUNT_JSON Worker secret.");
+async function handleIncomingCall(request, env) {
+  if (!env.FIREBASE_PROJECT_ID || !env.FIREBASE_WEB_API_KEY || !env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+    return new Response("Worker configuration is incomplete.", { status: 503 });
   }
 
-  let serviceAccount;
+  const authorization = request.headers.get("authorization") || "";
+  const idToken = authorization.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
+  if (!idToken) return new Response("Sign-in required.", { status: 401 });
+
+  let body;
+  try { body = await request.json(); } catch { return new Response("Invalid JSON body.", { status: 400 }); }
+  const callId = typeof body.callId === "string" ? body.callId.trim() : "";
+  if (!callId || callId.length > 180 || callId.includes("/")) {
+    return new Response("Invalid call ID.", { status: 400 });
+  }
+
   try {
-    serviceAccount = JSON.parse(env.FIREBASE_SERVICE_ACCOUNT_JSON);
-  } catch {
-    throw new Error("FIREBASE_SERVICE_ACCOUNT_JSON is not valid JSON.");
-  }
-  if (!serviceAccount.client_email || !serviceAccount.private_key) {
-    throw new Error("Service account JSON is missing client_email or private_key.");
-  }
-
-  const accessToken = await createGoogleAccessToken(serviceAccount);
-  const projectId = env.FIREBASE_PROJECT_ID;
-  const cutoff = new Date(Date.now() - CALL_WINDOW_MS).toISOString();
-  const queryUrl = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents:runQuery`;
-  const query = await googleRequest(queryUrl, accessToken, {
-    method: "POST",
-    body: JSON.stringify({
-      structuredQuery: {
-        from: [{ collectionId: "calls" }],
-        where: {
-          fieldFilter: {
-            field: { fieldPath: "createdAt" },
-            op: "GREATER_THAN_OR_EQUAL",
-            value: { timestampValue: cutoff },
-          },
-        },
-      },
-    }),
-  });
-
-  let sent = 0;
-  for (const row of query || []) {
-    const document = row.document;
-    if (!document) continue;
-    const fields = document.fields || {};
-    if (fields.status?.stringValue !== "calling" || fields.pushSentAt) continue;
-
-    const callId = document.name.split("/").pop();
-    try {
-      const calleeUid = fields.calleeUid?.stringValue;
-      const callerUid = fields.callerUid?.stringValue;
-      if (!calleeUid || !callerUid || calleeUid === callerUid) {
-        console.warn(`Skipping call ${callId}: invalid participant identifiers.`);
-        continue;
-      }
-
-      const privateUserUrl =
-        `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/privateUsers/${encodeURIComponent(calleeUid)}`;
-      const privateUser = await googleRequest(privateUserUrl, accessToken);
-      const fcmToken = privateUser?.fields?.fcmToken?.stringValue;
-      if (!fcmToken) {
-        console.warn(`No FCM token saved for callee ${calleeUid}; call push skipped.`);
-        continue;
-      }
-
-      const caller = fields.caller?.stringValue || "Hamza Jani user";
-      const isVideo = fields.isVideo?.booleanValue === true;
-      await sendCallPush(projectId, fcmToken, callId, caller, isVideo, accessToken);
-      const callPath = document.name;
-      await markCallNotified(projectId, callPath, accessToken);
-      sent += 1;
-      console.log(`Sent incoming-call push for call ${callId}.`);
-    } catch (error) {
-      console.error(`Could not process incoming-call push for call ${callId}:`, error.message);
+    const callerUid = await verifyFirebaseUser(idToken, env.FIREBASE_WEB_API_KEY);
+    const serviceAccount = JSON.parse(env.FIREBASE_SERVICE_ACCOUNT_JSON);
+    if (!serviceAccount.client_email || !serviceAccount.private_key) {
+      throw new Error("Service account credentials are incomplete.");
     }
+    const accessToken = await createGoogleAccessToken(serviceAccount);
+    const projectId = env.FIREBASE_PROJECT_ID;
+    const callUrl = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/calls/${encodeURIComponent(callId)}`;
+    const call = await googleRequest(callUrl, accessToken);
+    const fields = call.fields || {};
+
+    if (fields.callerUid?.stringValue !== callerUid) {
+      return new Response("Caller does not match this call.", { status: 403 });
+    }
+    if (fields.status?.stringValue !== "calling") {
+      return new Response("Call is no longer ringing.", { status: 409 });
+    }
+    if (fields.pushSentAt) {
+      return new Response("Call alert already sent.", { status: 200 });
+    }
+
+    const calleeUid = fields.calleeUid?.stringValue;
+    if (!calleeUid || calleeUid === callerUid) {
+      return new Response("Call participants are invalid.", { status: 400 });
+    }
+
+    const privateUserUrl =
+      `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/privateUsers/${encodeURIComponent(calleeUid)}`;
+    const privateUser = await googleRequest(privateUserUrl, accessToken);
+    const fcmToken = privateUser.fields?.fcmToken?.stringValue;
+    if (!fcmToken) return new Response("Recipient has no registered push token.", { status: 404 });
+
+    await sendCallPush(
+      projectId,
+      fcmToken,
+      callId,
+      fields.caller?.stringValue || "Hamza Jani user",
+      fields.isVideo?.booleanValue === true,
+      accessToken,
+    );
+
+    await googleRequest(`${callUrl}?updateMask.fieldPaths=pushSentAt`, accessToken, {
+      method: "PATCH",
+      body: JSON.stringify({
+        fields: { pushSentAt: { timestampValue: new Date().toISOString() } },
+      }),
+    });
+    return new Response("Incoming-call push accepted by Firebase.", { status: 200 });
+  } catch (error) {
+    console.error("Incoming-call push request failed:", error.message);
+    return new Response("Incoming-call push could not be sent.", { status: 502 });
   }
-  console.log(`Incoming-call poll complete. Pushes sent: ${sent}.`);
 }
 
 export default {
-  async scheduled(_controller, env, ctx) {
-    ctx.waitUntil(processRecentCalls(env));
-  },
-
-  async fetch() {
-    return new Response("Hamza Jani call-push worker is running.", {
-      status: 200,
-      headers: { "content-type": "text/plain; charset=utf-8" },
-    });
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname !== "/incoming-call") return new Response("Not found.", { status: 404 });
+    if (request.method !== "POST") return new Response("Method not allowed.", { status: 405 });
+    return handleIncomingCall(request, env);
   },
 };
