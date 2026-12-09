@@ -1,5 +1,6 @@
 package com.example.hamza_jani
 
+import android.app.NotificationManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -18,8 +19,11 @@ class MainActivity : FlutterFragmentActivity() {
         ).setMethodCallHandler { call, result ->
             when (call.method) {
                 "canUseFullScreenIntent" -> {
+                    val notificationManager =
+                        getSystemService(NotificationManager::class.java)
                     result.success(
-                        Build.VERSION.SDK_INT < 34 || packageManager.canUseFullScreenIntent()
+                        Build.VERSION.SDK_INT < 34 ||
+                            (notificationManager?.canUseFullScreenIntent() == true)
                     )
                 }
                 "openFullScreenIntentSettings" -> {
