@@ -128,9 +128,8 @@ async function main() {
       username: 'bob',
     }));
 
-    // Exercise the exact array-contains queries used by the Flutter Chats
-    // and Call History screens. A query must be provably scoped to documents
-    // whose participantUids include the signed-in user's UID.
+    // Exercise the exact scalar-field OR queries used by Flutter. Each query
+    // branch is constrained to one immutable participant UID field.
     const aliceChats = await assertSucceeds(getDocs(query(
       collection(alice, 'chats'), or(where('participantUid1', '==', 'alice'), where('participantUid2', '==', 'alice'))
     )));
