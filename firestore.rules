@@ -111,7 +111,9 @@ service cloud.firestore {
       allow update: if isUidParticipant(resource.data)
         && isUidParticipant(request.resource.data)
         && request.resource.data.participantUids == resource.data.participantUids
-        && request.resource.data.participants == resource.data.participants;
+        && request.resource.data.participants == resource.data.participants
+        && request.resource.data.participantUid1 == resource.data.participantUid1
+        && request.resource.data.participantUid2 == resource.data.participantUid2;
       allow delete: if isUidParticipant(resource.data);
 
       match /messages/{messageId} {
@@ -151,7 +153,9 @@ service cloud.firestore {
         && isUidParticipant(request.resource.data)
         && request.resource.data.participantUids == resource.data.participantUids
         && request.resource.data.callerUid == resource.data.callerUid
-        && request.resource.data.calleeUid == resource.data.calleeUid;
+        && request.resource.data.calleeUid == resource.data.calleeUid
+        && request.resource.data.participantUid1 == resource.data.participantUid1
+        && request.resource.data.participantUid2 == resource.data.participantUid2;
       allow delete: if false;
 
       match /candidates/{candidateId} {
