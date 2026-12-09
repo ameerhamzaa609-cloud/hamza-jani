@@ -25,17 +25,17 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 
 
-// ===== EVENT-DRIVEN BACKGROUND CALL PUSH =====
-// Set CALL_PUSH_WORKER_URL at APK build time after the Worker is deployed.
-// When unset, existing calling behavior is unchanged.
-const String _callPushWorkerUrl = String.fromEnvironment('CALL_PUSH_WORKER_URL');
+ // ===== EVENT-DRIVEN BACKGROUND CALL PUSH =====
+ // Set CALL_PUSH_WORKER_URL at APK build time after the Worker is deployed.
+ // When unset, existing calling behavior is unchanged.
+ const String _callPushWorkerUrl = String.fromEnvironment('CALL_PUSH_WORKER_URL');
 
-Future<void> _notifyIncomingCallWorker(String callId, User caller) async {
-  if (_callPushWorkerUrl.trim().isEmpty) return;
-  try {
-    final idToken = await caller.getIdToken();
-    if (idToken == null || idToken.isEmpty) return;
-    final baseUrl = _callPushWorkerUrl.trim().replaceFirst(RegExp(r'/+
+ Future<void> _notifyIncomingCallWorker(String callId, User caller) async {
+   if (_callPushWorkerUrl.trim().isEmpty) return;
+   try {
+     final idToken = await caller.getIdToken();
+     if (idToken == null || idToken.isEmpty) return;
+     final baseUrl = _callPushWorkerUrl.trim().replaceFirst(RegExp(r'/+
 const String cloudName = 'ajritqmx';
 const String uploadPreset = 'hamza_jani';
 
@@ -213,13 +213,25 @@ Future<void> stopRingtone() async {
 
 // ===== NOTIFICATIONS =====
 final FlutterLocalNotificationsPlugin localNotif = FlutterLocalNotificationsPlugin();
+const MethodChannel _callAlertChannel = MethodChannel('hamza_jani/call_alerts');
+
+int _callNotificationId(String callId) {
+  // Stable across the UI and Firebase background isolates.
+  var hash = 0x811c9dc5;
+  for (final unit in callId.codeUnits) {
+    hash = ((hash ^ unit) * 0x01000193) & 0x7fffffff;
+  }
+  return hash == 0 ? 1 : hash;
+}
 @pragma('vm:entry-point')
 Future<void> _firebaseBgHandler(RemoteMessage msg) async {
   await Firebase.initializeApp();
 
   // Data-only FCM messages do not display themselves in Android's tray.
   // Render them locally when the app is in the background or terminated.
-  if (msg.notification != null) return; // Android displays notification payloads.
+  // The server sends data-only call pushes so this isolate can create the
+  // full-screen notification itself. Keep the handler tolerant of payloads
+  // that also include notification metadata.
   final data = msg.data;
   final type = (data['type'] ?? '').toString();
   final isMessage = type == 'message' || data.containsKey('messageId');
@@ -259,8 +271,11 @@ Future<void> _firebaseBgHandler(RemoteMessage msg) async {
       : (data['body'] ?? data['text'] ?? 'You received a message').toString();
   final idSource = (data['messageId'] ?? data['callId'] ??
       DateTime.now().millisecondsSinceEpoch).toString();
+  final notificationId = isCall && data['callId'] != null
+      ? _callNotificationId(data['callId'].toString())
+      : idSource.hashCode & 0x7fffffff;
   await localNotif.show(
-    idSource.hashCode & 0x7fffffff,
+    notificationId,
     title,
     body,
     NotificationDetails(
@@ -1926,6 +1941,40 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         alert: true, badge: true, sound: true,
       );
       debugPrint('Notification permission: ${permission.authorizationStatus}');
+
+      // Android 14+ has a separate user-controlled full-screen alert access.
+      // Guide the user to that setting if the app is not allowed to show calls
+      // over the lock screen; the manifest permission alone is insufficient.
+      try {
+        final fullScreenAllowed = await _callAlertChannel.invokeMethod<bool>(
+          'canUseFullScreenIntent',
+        );
+        if (fullScreenAllowed == false && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: const Text(
+                'Enable full-screen notifications so incoming calls can appear over the lock screen.',
+              ),
+              duration: const Duration(seconds: 20),
+              action: SnackBarAction(
+                label: 'ENABLE',
+                onPressed: () async {
+                  try {
+                    await _callAlertChannel.invokeMethod<void>(
+                      'openFullScreenIntentSettings',
+                    );
+                  } catch (e) {
+                    debugPrint('Opening full-screen notification settings failed: $e');
+                  }
+                },
+              ),
+            ),
+          );
+        }
+      } catch (e) {
+        debugPrint('Full-screen notification permission check skipped: $e');
+      }
+
       final uid = FirebaseAuth.instance.currentUser?.uid;
       final token = await FirebaseMessaging.instance.getToken();
       if (token == null || token.isEmpty) {
@@ -2043,6 +2092,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       final call = await FirebaseFirestore.instance.collection('calls').doc(callId).get();
       if (!mounted || !call.exists || call.data()?['status'] != 'calling') {
         _shownCalls.remove(callId);
+        try { await localNotif.cancel(_callNotificationId(callId)); } catch (_) {}
         return;
       }
       final data = call.data()!;
@@ -2071,8 +2121,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         onAnswered: () async { await stopRingtone(); },
         onRejected: () async { await stopRingtone(); },
       ),
-    ).then((_) {
+    ).then((_) async {
       _shownCalls.remove(callId);
+      // Clear the persistent alert when the incoming-call flow closes.
+      try { await localNotif.cancel(_callNotificationId(callId)); }
+      catch (e) { debugPrint('Clearing incoming-call notification failed: $e'); }
     });
 
     // A notification is secondary while the app is already open. Run it
@@ -2080,7 +2133,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     unawaited(() async {
       try {
         await localNotif.show(
-          999,
+          _callNotificationId(callId),
           'Hamza Jani - Incoming Call',
           '$caller is calling you...',
           const NotificationDetails(
@@ -5769,22 +5822,22 @@ class _CallScreenState extends State<CallScreen> {
   }
 }
 ), '');
-    final response = await http.post(
-      Uri.parse('$baseUrl/incoming-call'),
-      headers: {
-        'authorization': 'Bearer $idToken',
-        'content-type': 'application/json',
-      },
-      body: jsonEncode({'callId': callId}),
-    ).timeout(const Duration(seconds: 8));
-    if (response.statusCode != 200) {
-      debugPrint('Incoming-call push request returned ${response.statusCode}.');
-    }
-  } catch (error) {
-    // Push is best-effort and must never interrupt the established call flow.
-    debugPrint('Incoming-call push request failed: $error');
-  }
-}
+     final response = await http.post(
+       Uri.parse('$baseUrl/incoming-call'),
+       headers: {
+         'authorization': 'Bearer $idToken',
+         'content-type': 'application/json',
+       },
+       body: jsonEncode({'callId': callId}),
+     ).timeout(const Duration(seconds: 8));
+     if (response.statusCode != 200) {
+       debugPrint('Incoming-call push request returned ${response.statusCode}.');
+     }
+   } catch (error) {
+     // Push is best-effort and must never interrupt the established call flow.
+     debugPrint('Incoming-call push request failed: $error');
+   }
+ }
 
 // ===== HAMZA JANI - CLOUDINARY =====
 const String cloudName = 'ajritqmx';
@@ -5964,13 +6017,25 @@ Future<void> stopRingtone() async {
 
 // ===== NOTIFICATIONS =====
 final FlutterLocalNotificationsPlugin localNotif = FlutterLocalNotificationsPlugin();
+const MethodChannel _callAlertChannel = MethodChannel('hamza_jani/call_alerts');
+
+int _callNotificationId(String callId) {
+  // Stable across the UI and Firebase background isolates.
+  var hash = 0x811c9dc5;
+  for (final unit in callId.codeUnits) {
+    hash = ((hash ^ unit) * 0x01000193) & 0x7fffffff;
+  }
+  return hash == 0 ? 1 : hash;
+}
 @pragma('vm:entry-point')
 Future<void> _firebaseBgHandler(RemoteMessage msg) async {
   await Firebase.initializeApp();
 
   // Data-only FCM messages do not display themselves in Android's tray.
   // Render them locally when the app is in the background or terminated.
-  if (msg.notification != null) return; // Android displays notification payloads.
+  // The server sends data-only call pushes so this isolate can create the
+  // full-screen notification itself. Keep the handler tolerant of payloads
+  // that also include notification metadata.
   final data = msg.data;
   final type = (data['type'] ?? '').toString();
   final isMessage = type == 'message' || data.containsKey('messageId');
@@ -6010,8 +6075,11 @@ Future<void> _firebaseBgHandler(RemoteMessage msg) async {
       : (data['body'] ?? data['text'] ?? 'You received a message').toString();
   final idSource = (data['messageId'] ?? data['callId'] ??
       DateTime.now().millisecondsSinceEpoch).toString();
+  final notificationId = isCall && data['callId'] != null
+      ? _callNotificationId(data['callId'].toString())
+      : idSource.hashCode & 0x7fffffff;
   await localNotif.show(
-    idSource.hashCode & 0x7fffffff,
+    notificationId,
     title,
     body,
     NotificationDetails(
@@ -7677,6 +7745,40 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         alert: true, badge: true, sound: true,
       );
       debugPrint('Notification permission: ${permission.authorizationStatus}');
+
+      // Android 14+ has a separate user-controlled full-screen alert access.
+      // Guide the user to that setting if the app is not allowed to show calls
+      // over the lock screen; the manifest permission alone is insufficient.
+      try {
+        final fullScreenAllowed = await _callAlertChannel.invokeMethod<bool>(
+          'canUseFullScreenIntent',
+        );
+        if (fullScreenAllowed == false && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: const Text(
+                'Enable full-screen notifications so incoming calls can appear over the lock screen.',
+              ),
+              duration: const Duration(seconds: 20),
+              action: SnackBarAction(
+                label: 'ENABLE',
+                onPressed: () async {
+                  try {
+                    await _callAlertChannel.invokeMethod<void>(
+                      'openFullScreenIntentSettings',
+                    );
+                  } catch (e) {
+                    debugPrint('Opening full-screen notification settings failed: $e');
+                  }
+                },
+              ),
+            ),
+          );
+        }
+      } catch (e) {
+        debugPrint('Full-screen notification permission check skipped: $e');
+      }
+
       final uid = FirebaseAuth.instance.currentUser?.uid;
       final token = await FirebaseMessaging.instance.getToken();
       if (token == null || token.isEmpty) {
@@ -7794,6 +7896,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       final call = await FirebaseFirestore.instance.collection('calls').doc(callId).get();
       if (!mounted || !call.exists || call.data()?['status'] != 'calling') {
         _shownCalls.remove(callId);
+        try { await localNotif.cancel(_callNotificationId(callId)); } catch (_) {}
         return;
       }
       final data = call.data()!;
@@ -7822,8 +7925,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         onAnswered: () async { await stopRingtone(); },
         onRejected: () async { await stopRingtone(); },
       ),
-    ).then((_) {
+    ).then((_) async {
       _shownCalls.remove(callId);
+      // Clear the persistent alert when the incoming-call flow closes.
+      try { await localNotif.cancel(_callNotificationId(callId)); }
+      catch (e) { debugPrint('Clearing incoming-call notification failed: $e'); }
     });
 
     // A notification is secondary while the app is already open. Run it
@@ -7831,7 +7937,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     unawaited(() async {
       try {
         await localNotif.show(
-          999,
+          _callNotificationId(callId),
           'Hamza Jani - Incoming Call',
           '$caller is calling you...',
           const NotificationDetails(
