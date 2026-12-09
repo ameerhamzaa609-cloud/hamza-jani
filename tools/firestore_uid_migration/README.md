@@ -40,11 +40,11 @@ authorize the correct participants.
 ## Collections handled
 
 - `chats/{chatId}`: maps the two legacy participant names to
-  `participantUids`.
+  `participantUids`, `participantUid1`, and `participantUid2`.
 - `chats/{chatId}/messages/{messageId}`: fills `senderUid` and
   `recipientUid` from the legacy `from` and `to` names.
-- `calls/{callId}`: fills `callerUid`, `calleeUid`, and
-  `participantUids`.
+- `calls/{callId}`: fills `callerUid`, `calleeUid`, `participantUids`, `participantUid1`, and
+  `participantUid2`.
 - `statuses/{statusId}`: fills `ownerUid`.
 - `publicProfiles/{uid}`: removes a phone number from the public username and phone-search fields when phone discovery is disabled. The private `users` record is retained.
 
