@@ -21,6 +21,12 @@ async function main() {
     await env.withSecurityRulesDisabled(async (ctx) => {
       const db = ctx.firestore();
       await setDoc(doc(db, 'users/alice'), { uid: 'alice', username: 'alice' });
+      await setDoc(doc(db, 'emailDirectory/bob@example.com'), {
+        uid: 'bob',
+        email: 'bob@example.com',
+        username: 'bob',
+        displayName: 'Bob',
+      });
       await setDoc(doc(db, 'users/legacy-phone'), {
         username: '+971501234567',
         phoneNumber: '+971501234567',
@@ -67,9 +73,28 @@ async function main() {
     const alice = env.authenticatedContext('alice').firestore();
     const bob = env.authenticatedContext('bob').firestore();
     const outsider = env.authenticatedContext('outsider').firestore();
+    const verifiedAlice = env.authenticatedContext('alice', {
+      email: 'alice@example.com',
+      email_verified: true,
+    }).firestore();
+    const unverified = env.authenticatedContext('unverified', {
+      email: 'unverified@example.com',
+      email_verified: false,
+    }).firestore();
     const phoneUser = env.authenticatedContext('phone-user', {
       phone_number: '+971501234567',
     }).firestore();
+
+    // Email directory supports exact GET only for verified signed-in users.
+    await assertSucceeds(getDoc(doc(verifiedAlice, 'emailDirectory/bob@example.com')));
+    await assertFails(getDoc(doc(unverified, 'emailDirectory/bob@example.com')));
+    await assertFails(getDocs(collection(verifiedAlice, 'emailDirectory')));
+    await assertSucceeds(setDoc(doc(verifiedAlice, 'emailDirectory/alice@example.com'), {
+      uid: 'alice', email: 'alice@example.com', username: 'alice',
+    }));
+    await assertFails(setDoc(doc(verifiedAlice, 'emailDirectory/bob@example.com'), {
+      uid: 'bob', email: 'bob@example.com', username: 'bob',
+    }));
 
     // Private account records: owner-only; verified legacy claim is one-time.
     await assertSucceeds(getDoc(doc(alice, 'users/alice')));
