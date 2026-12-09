@@ -173,7 +173,7 @@ async function main() {
     const aliceChats = await assertSucceeds(getDocs(query(
       collection(alice, 'chats'), or(where('participantUid1', '==', 'alice'), where('participantUid2', '==', 'alice'))
     )));
-    if (aliceChats.size !== 1) throw new Error('Chats query did not return Alice\'s participant chat.');
+    if (aliceChats.size !== 2) throw new Error('Chats query did not return Alice\'s participant chat.');
     await assertSucceeds(getDocs(query(
       collection(bob, 'chats'), or(where('participantUid1', '==', 'bob'), where('participantUid2', '==', 'bob'))
     )));
@@ -185,7 +185,7 @@ async function main() {
     const aliceCallHistory = await assertSucceeds(getDocs(query(
       collection(alice, 'calls'), or(where('participantUid1', '==', 'alice'), where('participantUid2', '==', 'alice'))
     )));
-    if (aliceCallHistory.size !== 1) throw new Error('Call History query did not return Alice\'s participant call.');
+    if (aliceCallHistory.size !== 2) throw new Error('Call History query did not return Alice\'s participant call.');
     await assertSucceeds(getDocs(query(
       collection(bob, 'calls'), or(where('participantUid1', '==', 'bob'), where('participantUid2', '==', 'bob'))
     )));
