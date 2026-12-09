@@ -158,6 +158,67 @@ async function main() {
       candidate: 'spoofed',
     }));
 
+    // Group calls: host and invited participants can signal; outsiders cannot.
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'groupCalls/group-1'), {
+        hostUid: 'alice',
+        participantUids: ['alice', 'bob', 'carol'],
+        participantNames: ['Alice', 'Bob', 'Carol'],
+        isVideo: true,
+        status: 'ringing',
+      });
+      await setDoc(doc(db, 'groupCalls/group-1/members/alice'), {
+        uid: 'alice', displayName: 'Alice', status: 'joined',
+      });
+      await setDoc(doc(db, 'groupCalls/group-1/members/bob'), {
+        uid: 'bob', displayName: 'Bob', status: 'invited',
+      });
+    });
+    await assertSucceeds(getDoc(doc(alice, 'groupCalls/group-1')));
+    await assertSucceeds(getDoc(doc(bob, 'groupCalls/group-1')));
+    await assertFails(getDoc(doc(outsider, 'groupCalls/group-1')));
+    await assertSucceeds(setDoc(doc(alice, 'groupCalls/group-2'), {
+      hostUid: 'alice',
+      participantUids: ['alice', 'bob'],
+      participantNames: ['Alice', 'Bob'],
+      isVideo: false,
+      status: 'ringing',
+    }));
+    await assertFails(setDoc(doc(outsider, 'groupCalls/group-3'), {
+      hostUid: 'alice',
+      participantUids: ['alice', 'bob'],
+      participantNames: ['Alice', 'Bob'],
+      isVideo: false,
+      status: 'ringing',
+    }));
+    await assertSucceeds(updateDoc(doc(alice, 'groupCalls/group-1'), {
+      status: 'active',
+    }));
+    await assertFails(updateDoc(doc(bob, 'groupCalls/group-1'), {
+      status: 'ended',
+    }));
+    await assertSucceeds(setDoc(doc(alice, 'groupCalls/group-1/members/carol'), {
+      uid: 'carol', displayName: 'Carol', status: 'invited',
+    }));
+    await assertSucceeds(updateDoc(doc(bob, 'groupCalls/group-1/members/bob'), {
+      status: 'joined',
+    }));
+    await assertFails(getDoc(doc(outsider, 'groupCalls/group-1/members/bob')));
+    await assertSucceeds(setDoc(doc(alice, 'groupCalls/group-1/sessions/alice-bob'), {
+      participantUids: ['alice', 'bob'],
+    }));
+    await assertSucceeds(getDoc(doc(bob, 'groupCalls/group-1/sessions/alice-bob')));
+    await assertFails(getDoc(doc(outsider, 'groupCalls/group-1/sessions/alice-bob')));
+    await assertSucceeds(setDoc(doc(alice, 'groupCalls/group-1/sessions/alice-bob/candidates/ice-1'), {
+      fromUid: 'alice',
+      candidate: 'candidate',
+    }));
+    await assertFails(setDoc(doc(alice, 'groupCalls/group-1/sessions/alice-bob/candidates/ice-2'), {
+      fromUid: 'bob',
+      candidate: 'spoofed sender',
+    }));
+
     // Status ownership and community membership are enforced.
     await assertSucceeds(setDoc(doc(alice, 'statuses/status-2'), { ownerUid: 'alice', text: 'hello' }));
     await assertFails(setDoc(doc(bob, 'statuses/status-3'), { ownerUid: 'alice', text: 'spoofed' }));
