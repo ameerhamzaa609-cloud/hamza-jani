@@ -150,39 +150,35 @@ async function processRecentCalls(env) {
     const document = row.document;
     if (!document) continue;
     const fields = document.fields || {};
-    if (fields.status?.stringValue !== "calling") continue;
-    if (fields.pushSentAt) continue;
-
-    const calleeUid = fields.calleeUid?.stringValue;
-    const callerUid = fields.callerUid?.stringValue;
-    if (!calleeUid || !callerUid || calleeUid === callerUid) {
-      console.warn("Skipping call with invalid participant identifiers.");
-      continue;
-    }
-
-    const privateUserUrl =
-      `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/privateUsers/${encodeURIComponent(calleeUid)}`;
-    const privateUser = await googleRequest(privateUserUrl, accessToken);
-    const fcmToken = privateUser?.fields?.fcmToken?.stringValue;
-    if (!fcmToken) {
-      console.warn(`No FCM token saved for callee ${calleeUid}; call push skipped.`);
-      continue;
-    }
+    if (fields.status?.stringValue !== "calling" || fields.pushSentAt) continue;
 
     const callId = document.name.split("/").pop();
-    const caller = fields.caller?.stringValue || "Hamza Jani user";
-    const isVideo = fields.isVideo?.booleanValue === true;
     try {
+      const calleeUid = fields.calleeUid?.stringValue;
+      const callerUid = fields.callerUid?.stringValue;
+      if (!calleeUid || !callerUid || calleeUid === callerUid) {
+        console.warn(`Skipping call ${callId}: invalid participant identifiers.`);
+        continue;
+      }
+
+      const privateUserUrl =
+        `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/privateUsers/${encodeURIComponent(calleeUid)}`;
+      const privateUser = await googleRequest(privateUserUrl, accessToken);
+      const fcmToken = privateUser?.fields?.fcmToken?.stringValue;
+      if (!fcmToken) {
+        console.warn(`No FCM token saved for callee ${calleeUid}; call push skipped.`);
+        continue;
+      }
+
+      const caller = fields.caller?.stringValue || "Hamza Jani user";
+      const isVideo = fields.isVideo?.booleanValue === true;
       await sendCallPush(projectId, fcmToken, callId, caller, isVideo, accessToken);
-      const callPath = document.name.replace(
-        "https://firestore.googleapis.com/v1/",
-        "",
-      );
+      const callPath = document.name;
       await markCallNotified(projectId, callPath, accessToken);
       sent += 1;
       console.log(`Sent incoming-call push for call ${callId}.`);
     } catch (error) {
-      console.error(`Could not send incoming-call push for call ${callId}:`, error.message);
+      console.error(`Could not process incoming-call push for call ${callId}:`, error.message);
     }
   }
   console.log(`Incoming-call poll complete. Pushes sent: ${sent}.`);
