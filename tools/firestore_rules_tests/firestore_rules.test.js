@@ -144,14 +144,14 @@ async function main() {
     if (!outsiderChats.empty) throw new Error('Outsider received a chat they do not participate in.');
 
     const aliceCallHistory = await assertSucceeds(getDocs(query(
-      collection(alice, 'calls'), where('participantUids', 'array-contains', 'alice')
+      collection(alice, 'calls'), or(where('participantUid1', '==', 'alice'), where('participantUid2', '==', 'alice'))
     )));
     if (aliceCallHistory.size !== 1) throw new Error('Call History query did not return Alice\'s participant call.');
     await assertSucceeds(getDocs(query(
-      collection(bob, 'calls'), where('participantUids', 'array-contains', 'bob')
+      collection(bob, 'calls'), or(where('participantUid1', '==', 'bob'), where('participantUid2', '==', 'bob'))
     )));
     const outsiderCallHistory = await assertSucceeds(getDocs(query(
-      collection(outsider, 'calls'), where('participantUids', 'array-contains', 'outsider')
+      collection(outsider, 'calls'), or(where('participantUid1', '==', 'outsider'), where('participantUid2', '==', 'outsider'))
     )));
     if (!outsiderCallHistory.empty) throw new Error('Outsider received a call they do not participate in.');
 
