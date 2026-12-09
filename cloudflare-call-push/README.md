@@ -1,30 +1,37 @@
-# Hamza Jani free-tier incoming-call push worker
+# Hamza Jani event-driven incoming-call push worker
 
-This Cloudflare Worker polls recent Firestore call documents once per minute and sends Android data-only FCM pushes for calls that are still in the `calling` state. It does not modify app code, call signaling, contacts, group calls, or TURN configuration.
+This Worker is triggered immediately by the caller's app after it creates a one-to-one call document. It verifies the caller's Firebase ID token, confirms that the caller owns the new Firestore call document, reads the recipient's private FCM token, and sends a high-priority Android data-only FCM push. There is no scheduled polling or one-minute wait.
 
-## Required Cloudflare Worker settings
+## Cloudflare settings (when you choose to deploy)
 
-Set these in the Cloudflare dashboard as Worker variables/secrets:
+Set these Worker variables/secrets:
 
 - Variable `FIREBASE_PROJECT_ID`: `hamza-jani-aa4e9`
+- Variable `FIREBASE_WEB_API_KEY`: the Firebase Web API key from the app's Firebase configuration (this is an app identifier, not a service-account private key).
 - Secret `FIREBASE_SERVICE_ACCOUNT_JSON`: the complete Firebase service-account JSON key. Add it using Cloudflare's Secret control. Never commit it to GitHub or share it in chat.
 
-The service account needs:
-- Firestore read/write access to read `calls`, read `privateUsers`, and set `calls/{callId}.pushSentAt`.
-- Permission to send Firebase Cloud Messaging messages (Firebase Cloud Messaging API Admin role).
+The service account needs permission to read Firestore call documents, read `privateUsers/{uid}`, update `calls/{callId}.pushSentAt`, and send Firebase Cloud Messaging messages.
 
-## Deploy
+## App configuration
 
-1. Create a Cloudflare Worker named `hamza-jani-call-push`.
-2. Upload/deploy this repository's `cloudflare-call-push/src/index.js` as its entry point, or connect the repository and use `cloudflare-call-push/wrangler.toml`.
-3. Add the variable and secret above.
-4. Add the cron trigger `* * * * *` (once per minute).
-5. Check Worker logs after the next test call.
+The Android app calls this endpoint immediately after a call document is created. Configure the Worker URL as the Flutter compile-time value `CALL_PUSH_WORKER_URL` when building the APK, for example:
 
-The Worker sends a data-only FCM message with high Android priority and a 60-second delivery TTL. The app must already have a current FCM token stored at `privateUsers/{calleeUid}.fcmToken`. Calls older than two minutes are not considered. A push can arrive up to about one minute later; delivery is not guaranteed by a free-tier polling design.
+```sh
+flutter build apk --release --dart-define=CALL_PUSH_WORKER_URL=https://YOUR-WORKER.workers.dev
+```
 
-## Cost and safety
+If this value is empty, the app continues its existing call flow and simply skips the push request. The caller does not wait for the push request to complete.
 
-Cloudflare Workers has a free tier, subject to its current limits. Firestore API reads/writes and FCM use Firebase project quotas. This design does not enable Firebase billing or deploy Firebase Cloud Functions. If Firebase's free quota is exhausted, requests can fail rather than silently activating paid billing.
+## Security and behavior
 
-Do not expose the service-account private key. Rotate it immediately if it is ever disclosed.
+- The Worker accepts only POST requests with a Firebase ID token.
+- It verifies the token with Firebase Authentication, then checks the Firestore call document's `callerUid` against the verified UID.
+- It sends only for a call whose status is still `calling`, and skips calls already marked `pushSentAt`.
+- The service-account private key stays in a Cloudflare secret; it is not put in the app or GitHub.
+- The FCM message is high priority and has a 60-second TTL.
+- The target is a few seconds under normal network conditions, not a guaranteed delivery SLA. Device connectivity, Android restrictions, FCM and Worker cold starts can add delay.
+- Cloudflare Free request/CPU quotas and Firebase free quotas apply. This code does not deploy Firebase Functions or enable Firebase billing.
+
+## Validation boundary
+
+GitHub checks can validate JavaScript syntax and compile the APK. Actual Cloudflare execution, credential permissions, FCM acceptance, and locked-screen behavior can only be confirmed after the Worker is configured and deployed and a real device test is performed. No deployment is performed by this repository change.
