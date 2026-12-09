@@ -8,7 +8,26 @@ service cloud.firestore {
     function isUidParticipant(data) {
       return signedIn()
         && data.participantUids is list
-        && request.auth.uid in data.participantUids;
+        && data.participantUids.hasAny([request.auth.uid]);
+    }
+
+    // The two scalar fields support Firestore list-query authorization.
+    // They must be a distinct, exact pair from the legacy participant list.
+    function hasValidParticipantPair(data) {
+      return data.participantUids is list
+        && data.participantUids.size() == 2
+        && data.participantUid1 is string
+        && data.participantUid2 is string
+        && data.participantUid1 != data.participantUid2
+        && data.participantUid1 in data.participantUids
+        && data.participantUid2 in data.participantUids;
+    }
+
+    function participantPairUnchangedOrBackfilled(oldData, newData) {
+      return (!('participantUid1' in oldData)
+          || newData.participantUid1 == oldData.participantUid1)
+        && (!('participantUid2' in oldData)
+          || newData.participantUid2 == oldData.participantUid2);
     }
 
     function ownsUser(data) {
@@ -99,13 +118,18 @@ service cloud.firestore {
     }
 
     match /chats/{chatId} {
-      allow read: if isUidParticipant(resource.data);
+      allow get: if isUidParticipant(resource.data);
+      allow list: if signedIn()
+        && (resource.data.participantUid1 == request.auth.uid
+          || resource.data.participantUid2 == request.auth.uid);
       allow create: if isUidParticipant(request.resource.data)
-        && request.resource.data.participantUids.size() == 2;
+        && hasValidParticipantPair(request.resource.data);
       allow update: if isUidParticipant(resource.data)
         && isUidParticipant(request.resource.data)
         && request.resource.data.participantUids == resource.data.participantUids
-        && request.resource.data.participants == resource.data.participants;
+        && request.resource.data.participants == resource.data.participants
+        && hasValidParticipantPair(request.resource.data)
+        && participantPairUnchangedOrBackfilled(resource.data, request.resource.data);
       allow delete: if isUidParticipant(resource.data);
 
       match /messages/{messageId} {
@@ -130,16 +154,21 @@ service cloud.firestore {
     }
 
     match /calls/{callId} {
-      allow read: if isUidParticipant(resource.data);
+      allow get: if isUidParticipant(resource.data);
+      allow list: if signedIn()
+        && (resource.data.participantUid1 == request.auth.uid
+          || resource.data.participantUid2 == request.auth.uid);
       allow create: if isUidParticipant(request.resource.data)
-        && request.resource.data.participantUids.size() == 2
+        && hasValidParticipantPair(request.resource.data)
         && request.resource.data.callerUid == request.auth.uid
         && request.resource.data.calleeUid in request.resource.data.participantUids;
       allow update: if isUidParticipant(resource.data)
         && isUidParticipant(request.resource.data)
         && request.resource.data.participantUids == resource.data.participantUids
         && request.resource.data.callerUid == resource.data.callerUid
-        && request.resource.data.calleeUid == resource.data.calleeUid;
+        && request.resource.data.calleeUid == resource.data.calleeUid
+        && hasValidParticipantPair(request.resource.data)
+        && participantPairUnchangedOrBackfilled(resource.data, request.resource.data);
       allow delete: if false;
 
       match /candidates/{candidateId} {

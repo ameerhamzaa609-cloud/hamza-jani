@@ -2004,7 +2004,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (uid == null) return;
     // UID-based query is required by participant-only Firestore rules.
     _incomingSub = FirebaseFirestore.instance.collection('calls')
-        .where('participantUids', arrayContains: uid)
+        .where(Filter.or(
+          Filter('participantUid1', isEqualTo: uid),
+          Filter('participantUid2', isEqualTo: uid),
+        ))
         .snapshots().listen((snap) {
       for (final doc in snap.docs) {
         final data = doc.data();
@@ -2971,7 +2974,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (uid == null) return const Center(child: Text('Please sign in again.'));
     return StreamBuilder<QuerySnapshot>(
       stream: FirebaseFirestore.instance.collection('chats')
-          .where('participantUids', arrayContains: uid).snapshots(),
+          .where(Filter.or(
+            Filter('participantUid1', isEqualTo: uid),
+            Filter('participantUid2', isEqualTo: uid),
+          )).snapshots(),
       builder: (context, snapshot) {
         if (snapshot.hasError) return Center(child: Text('Could not load chats: ${snapshot.error}'));
         if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
@@ -3085,7 +3091,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Widget _historyList() {
     return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance.collection('calls').where('participantUids', arrayContains: FirebaseAuth.instance.currentUser?.uid).limit(100).snapshots(),
+      stream: FirebaseFirestore.instance.collection('calls').where(Filter.or(
+        Filter('participantUid1', isEqualTo: FirebaseAuth.instance.currentUser?.uid),
+        Filter('participantUid2', isEqualTo: FirebaseAuth.instance.currentUser?.uid),
+      )).limit(100).snapshots(),
       builder: (c, s) {
         if (s.hasError) {
           return Center(
@@ -3176,6 +3185,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       await FirebaseFirestore.instance.collection('calls').doc(callId).set({
         'caller': myName, 'callee': other, 'participants': [myName, other],
         'callerUid': me.uid, 'calleeUid': otherUid, 'participantUids': [me.uid, otherUid],
+        'participantUid1': me.uid, 'participantUid2': otherUid,
         'isVideo': isVideo, 'status': 'calling', 'createdAt': FieldValue.serverTimestamp(),
       });
       unawaited(playOutgoingRingback());
@@ -3293,6 +3303,8 @@ class _ChatScreenState extends State<ChatScreen> {
       await FirebaseFirestore.instance.collection('chats').doc(chatId).set({
         'participants': ordered.map((entry) => entry.key).toList(),
         'participantUids': ordered.map((entry) => entry.value).toList(),
+        'participantUid1': ordered[0].value,
+        'participantUid2': ordered[1].value,
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
       if (mounted) {
@@ -3485,6 +3497,7 @@ class _ChatScreenState extends State<ChatScreen> {
         'callerUid': me.uid,
         'calleeUid': otherUid,
         'participantUids': [me.uid, otherUid],
+        'participantUid1': me.uid, 'participantUid2': otherUid,
         'participants': [widget.myName, widget.otherName],
         'isVideo': isVideo,
         'status': 'calling',
@@ -3620,6 +3633,8 @@ class _ChatScreenState extends State<ChatScreen> {
       await destination.set({
         'participants': orderedForwardParticipants.map((entry) => entry.key).toList(),
         'participantUids': orderedForwardParticipants.map((entry) => entry.value).toList(),
+        'participantUid1': orderedForwardParticipants[0].value,
+        'participantUid2': orderedForwardParticipants[1].value,
         'lastMessage': type == 'text' ? (data['text'] ?? '') : 'Forwarded ${type}',
         'lastSender': widget.myName,
         'lastSenderUid': me.uid,
@@ -5471,6 +5486,8 @@ class _CallScreenState extends State<CallScreen> {
       await chatRef.set({
         'participants': pairs.map((p) => p.key).toList(),
         'participantUids': pairs.map((p) => p.value).toList(),
+        'participantUid1': pairs[0].value,
+        'participantUid2': pairs[1].value,
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
       if (mounted) setState(() {

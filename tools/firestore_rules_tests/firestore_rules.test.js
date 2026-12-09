@@ -5,7 +5,7 @@ const {
   assertSucceeds,
   assertFails,
 } = require('@firebase/rules-unit-testing');
-const { doc, getDoc, setDoc, updateDoc } = require('firebase/firestore');
+const { collection, doc, getDoc, getDocs, or, query, setDoc, updateDoc, where } = require('firebase/firestore');
 
 const projectId = 'demo-hamza-jani';
 const rules = fs.readFileSync(path.resolve(__dirname, '../../firestore.rules'), 'utf8');
@@ -28,6 +28,7 @@ async function main() {
       await setDoc(doc(db, 'chats/alice-bob'), {
         participants: ['alice', 'bob'],
         participantUids: ['alice', 'bob'],
+        participantUid1: 'alice', participantUid2: 'bob',
       });
       await setDoc(doc(db, 'calls/call-1'), {
         caller: 'alice',
@@ -36,7 +37,21 @@ async function main() {
         calleeUid: 'bob',
         participants: ['alice', 'bob'],
         participantUids: ['alice', 'bob'],
+        participantUid1: 'alice', participantUid2: 'bob',
         status: 'calling',
+      });
+      // Existing records predate the scalar query fields and need a safe
+      // participant-authenticated one-time backfill.
+      await setDoc(doc(db, 'chats/legacy-alice-bob'), {
+        participants: ['alice', 'bob'],
+        participantUids: ['alice', 'bob'],
+      });
+      await setDoc(doc(db, 'calls/legacy-call'), {
+        callerUid: 'alice',
+        calleeUid: 'bob',
+        participants: ['alice', 'bob'],
+        participantUids: ['alice', 'bob'],
+        status: 'ended',
       });
       await setDoc(doc(db, 'statuses/status-1'), {
         ownerUid: 'alice',
@@ -125,6 +140,59 @@ async function main() {
       uid: 'bob',
       username: 'bob',
     }));
+
+    // Legacy records may be backfilled by a current participant, but the
+    // pair must be the two distinct UIDs already recorded on the document.
+    await assertSucceeds(updateDoc(doc(alice, 'chats/legacy-alice-bob'), {
+      participantUid1: 'alice',
+      participantUid2: 'bob',
+    }));
+    await assertSucceeds(updateDoc(doc(alice, 'calls/legacy-call'), {
+      participantUid1: 'alice',
+      participantUid2: 'bob',
+      status: 'ended',
+    }));
+    await assertFails(updateDoc(doc(bob, 'chats/legacy-alice-bob'), {
+      participantUid1: 'bob',
+      participantUid2: 'bob',
+    }));
+    await assertFails(setDoc(doc(alice, 'chats/invalid-duplicate-pair'), {
+      participants: ['alice', 'bob'],
+      participantUids: ['alice', 'bob'],
+      participantUid1: 'alice',
+      participantUid2: 'alice',
+    }));
+    await assertFails(updateDoc(doc(alice, 'calls/legacy-call'), {
+      participantUid1: 'alice',
+      participantUid2: 'alice',
+      status: 'ended',
+    }));
+
+    // Exercise the exact scalar-field OR queries used by Flutter. Each query
+    // branch is constrained to one immutable participant UID field.
+    const aliceChats = await assertSucceeds(getDocs(query(
+      collection(alice, 'chats'), or(where('participantUid1', '==', 'alice'), where('participantUid2', '==', 'alice'))
+    )));
+    if (aliceChats.size !== 2) throw new Error('Chats query did not return Alice\'s participant chat.');
+    await assertSucceeds(getDocs(query(
+      collection(bob, 'chats'), or(where('participantUid1', '==', 'bob'), where('participantUid2', '==', 'bob'))
+    )));
+    const outsiderChats = await assertSucceeds(getDocs(query(
+      collection(outsider, 'chats'), or(where('participantUid1', '==', 'outsider'), where('participantUid2', '==', 'outsider'))
+    )));
+    if (!outsiderChats.empty) throw new Error('Outsider received a chat they do not participate in.');
+
+    const aliceCallHistory = await assertSucceeds(getDocs(query(
+      collection(alice, 'calls'), or(where('participantUid1', '==', 'alice'), where('participantUid2', '==', 'alice'))
+    )));
+    if (aliceCallHistory.size !== 2) throw new Error('Call History query did not return Alice\'s participant call.');
+    await assertSucceeds(getDocs(query(
+      collection(bob, 'calls'), or(where('participantUid1', '==', 'bob'), where('participantUid2', '==', 'bob'))
+    )));
+    const outsiderCallHistory = await assertSucceeds(getDocs(query(
+      collection(outsider, 'calls'), or(where('participantUid1', '==', 'outsider'), where('participantUid2', '==', 'outsider'))
+    )));
+    if (!outsiderCallHistory.empty) throw new Error('Outsider received a call they do not participate in.');
 
     // Chats and messages: only the two recorded UIDs can access them.
     await assertSucceeds(getDoc(doc(alice, 'chats/alice-bob')));
