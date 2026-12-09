@@ -40,6 +40,19 @@ async function main() {
         participantUid1: 'alice', participantUid2: 'bob',
         status: 'calling',
       });
+      // Existing records predate the scalar query fields and need a safe
+      // participant-authenticated one-time backfill.
+      await setDoc(doc(db, 'chats/legacy-alice-bob'), {
+        participants: ['alice', 'bob'],
+        participantUids: ['alice', 'bob'],
+      });
+      await setDoc(doc(db, 'calls/legacy-call'), {
+        callerUid: 'alice',
+        calleeUid: 'bob',
+        participants: ['alice', 'bob'],
+        participantUids: ['alice', 'bob'],
+        status: 'ended',
+      });
       await setDoc(doc(db, 'statuses/status-1'), {
         ownerUid: 'alice',
         owner: 'alice',
@@ -126,6 +139,33 @@ async function main() {
       contactType: 'public_directory',
       uid: 'bob',
       username: 'bob',
+    }));
+
+    // Legacy records may be backfilled by a current participant, but the
+    // pair must be the two distinct UIDs already recorded on the document.
+    await assertSucceeds(updateDoc(doc(alice, 'chats/legacy-alice-bob'), {
+      participantUid1: 'alice',
+      participantUid2: 'bob',
+    }));
+    await assertSucceeds(updateDoc(doc(alice, 'calls/legacy-call'), {
+      participantUid1: 'alice',
+      participantUid2: 'bob',
+      status: 'ended',
+    }));
+    await assertFails(updateDoc(doc(bob, 'chats/legacy-alice-bob'), {
+      participantUid1: 'bob',
+      participantUid2: 'bob',
+    }));
+    await assertFails(setDoc(doc(alice, 'chats/invalid-duplicate-pair'), {
+      participants: ['alice', 'bob'],
+      participantUids: ['alice', 'bob'],
+      participantUid1: 'alice',
+      participantUid2: 'alice',
+    }));
+    await assertFails(updateDoc(doc(alice, 'calls/legacy-call'), {
+      participantUid1: 'alice',
+      participantUid2: 'alice',
+      status: 'ended',
     }));
 
     // Exercise the exact scalar-field OR queries used by Flutter. Each query
