@@ -8,7 +8,7 @@ service cloud.firestore {
     function isUidParticipant(data) {
       return signedIn()
         && data.participantUids is list
-        && request.auth.uid in data.participantUids;
+        && data.participantUids.hasAny([request.auth.uid]);
     }
 
     function ownsUser(data) {
