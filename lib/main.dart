@@ -204,7 +204,14 @@ Future<void> stopRingtone() async {
 final FlutterLocalNotificationsPlugin localNotif = FlutterLocalNotificationsPlugin();
 const MethodChannel _callAlertChannel = MethodChannel('hamza_jani/call_alerts');
 
-int _callNotificationId(String callId) => callId.hashCode & 0x7fffffff;
+int _callNotificationId(String callId) {
+  // Stable across the UI and Firebase background isolates.
+  var hash = 0x811c9dc5;
+  for (final unit in callId.codeUnits) {
+    hash = ((hash ^ unit) * 0x01000193) & 0x7fffffff;
+  }
+  return hash == 0 ? 1 : hash;
+}
 @pragma('vm:entry-point')
 Future<void> _firebaseBgHandler(RemoteMessage msg) async {
   await Firebase.initializeApp();
