@@ -1,0 +1,26 @@
+name: Cloudflare call-push worker check
+
+on:
+  pull_request:
+    paths:
+      - "cloudflare-call-push/**"
+      - ".github/workflows/cloudflare-call-push-check.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "cloudflare-call-push/**"
+      - ".github/workflows/cloudflare-call-push-check.yml"
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cloudflare-call-push
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm run check
