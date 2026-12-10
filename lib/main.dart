@@ -1,6 +1,7 @@
 import 'package:country_picker/country_picker.dart';
 import 'package:flutter_contacts/flutter_contacts.dart';
 import 'dart:async';
+import 'dart:ui' show DartPluginRegistrant;
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' show cos, pi, sin;
