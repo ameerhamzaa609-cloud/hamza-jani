@@ -38,7 +38,11 @@ Future<void> _notifyIncomingCallWorker(String callId, User caller) async {
       headers: {'Authorization': 'Bearer $idToken', 'Content-Type': 'application/json'},
       body: jsonEncode({'callId': callId}),
     ).timeout(const Duration(seconds: 8));
-    if (response.statusCode != 200) debugPrint('Incoming-call push Worker returned ${response.statusCode}.');
+    if (response.statusCode == 200) {
+      debugPrint('Incoming-call push Worker accepted the request: ${response.body}');
+    } else {
+      debugPrint('Incoming-call push Worker returned ${response.statusCode}: ${response.body}');
+    }
   } catch (e) { debugPrint('Incoming-call push request failed: $e'); }
 }
 
