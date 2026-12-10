@@ -1774,6 +1774,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Future<List<Map<String, dynamic>>>? _emailSearchFuture;
   String? _emailSearchValue;
   Timer? _presenceHeartbeat;
+  StreamSubscription<User?>? _authStatePushSub;
+  StreamSubscription<String>? _fcmTokenRefreshSub;
 
   String get myName {
     final user = FirebaseAuth.instance.currentUser;
@@ -1794,6 +1796,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       (_) => unawaited(_updatePresence(true)),
     );
     _setupPush();
+    _authStatePushSub = FirebaseAuth.instance.authStateChanges().listen((user) {
+      if (user != null) unawaited(_saveFcmTokenForCurrentUser());
+    });
     _listenIncoming();
     unawaited(_loadBiometricLock());
     unawaited(_ensureEmailDirectoryEntry());
@@ -1846,6 +1851,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       unawaited(_updatePresence(true));
+      unawaited(_saveFcmTokenForCurrentUser());
       if (_biometricLockEnabled && _lockOnNextResume) {
         setState(() => _biometricLocked = true);
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1927,6 +1933,31 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return username;
   }
 
+  Future<void> _saveFcmTokenForCurrentUser() async {
+    for (var attempt = 1; attempt <= 3; attempt++) {
+      try {
+        final user = FirebaseAuth.instance.currentUser;
+        if (user == null) {
+          debugPrint('FCM registration deferred: no signed-in user.');
+          return;
+        }
+        final token = await FirebaseMessaging.instance.getToken();
+        if (token == null || token.isEmpty) {
+          throw StateError('Firebase Messaging returned an empty token.');
+        }
+        await FirebaseFirestore.instance.collection('privateUsers').doc(user.uid)
+            .set({'fcmToken': token}, SetOptions(merge: true));
+        debugPrint('FCM token saved for signed-in user ${user.uid}.');
+        return;
+      } catch (e) {
+        debugPrint('FCM token registration attempt $attempt failed: $e');
+        if (attempt < 3) {
+          await Future.delayed(Duration(seconds: attempt * 2));
+        }
+      }
+    }
+  }
+
   Future<void> _setupPush() async {
     try {
       await FirebaseMessaging.instance.setAutoInitEnabled(true);
@@ -1935,27 +1966,24 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       );
       debugPrint('Notification permission: ${permission.authorizationStatus}');
       try { final allowed = await _callAlertChannel.invokeMethod<bool>('canUseFullScreenIntent'); if (allowed == false && mounted) { ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: const Text('Enable full-screen notifications so incoming calls can appear over the lock screen.'), duration: const Duration(seconds: 20), action: SnackBarAction(label: 'ENABLE', onPressed: () async { try { await _callAlertChannel.invokeMethod<void>('openFullScreenIntentSettings'); } catch (e) { debugPrint('Opening full-screen settings failed: $e'); } }))); } } catch (e) { debugPrint('Full-screen permission check skipped: $e'); }
-      final uid = FirebaseAuth.instance.currentUser?.uid;
-      final token = await FirebaseMessaging.instance.getToken();
-      if (token == null || token.isEmpty) {
-        debugPrint('FCM token is not available on this device yet.');
-      } else if (uid != null) {
-        await FirebaseFirestore.instance.collection('privateUsers').doc(uid)
-            .set({'fcmToken': token}, SetOptions(merge: true));
-        debugPrint('FCM token saved for signed-in user.');
-      } else {
-        debugPrint('Cannot save FCM token: no signed-in Firebase user.');
-      }
 
-      // Keep the server-side call destination current when FCM rotates a token.
-      FirebaseMessaging.instance.onTokenRefresh.listen((newToken) async {
-        final uid = FirebaseAuth.instance.currentUser?.uid;
-        if (uid == null || newToken.isEmpty) return;
+      // Register the current token and retry transient Firestore/network failures.
+      await _saveFcmTokenForCurrentUser();
+
+      // Keep the server-side call destination current when Firebase rotates a token.
+      _fcmTokenRefreshSub ??= FirebaseMessaging.instance.onTokenRefresh.listen((newToken) async {
+        final user = FirebaseAuth.instance.currentUser;
+        if (user == null || newToken.isEmpty) {
+          debugPrint('FCM token refreshed before a user was signed in.');
+          return;
+        }
         try {
-          await FirebaseFirestore.instance.collection('privateUsers').doc(uid)
+          await FirebaseFirestore.instance.collection('privateUsers').doc(user.uid)
               .set({'fcmToken': newToken}, SetOptions(merge: true));
+          debugPrint('Refreshed FCM token saved for signed-in user.');
         } catch (e) {
           debugPrint('FCM token refresh save failed: $e');
+          unawaited(_saveFcmTokenForCurrentUser());
         }
       });
 
@@ -2121,6 +2149,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _presenceHeartbeat?.cancel();
     unawaited(_updatePresence(false));
     _incomingSub?.cancel();
+    _authStatePushSub?.cancel();
+    _fcmTokenRefreshSub?.cancel();
     _searchCtrl.dispose();
     super.dispose();
   }
