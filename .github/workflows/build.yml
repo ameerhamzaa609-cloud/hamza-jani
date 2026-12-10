@@ -85,18 +85,18 @@ jobs:
           def patch_compile_sdk(source):
               # Upgrade legacy Android plugin compileSdk declarations (33–35) to 36.
               source = re.sub(
-                  r"(?m)^(\s*compileSdkVersion\s*(?:=\s*)?)\(?\s*3[3-5]\s*\)?(\s*)$",
-                  r"\g<1>36\g<2>",
+                  r"(?m)^(\\s*compileSdkVersion\\s*(?:=\\s*)?)\\(?\\s*3[3-5]\\s*\\)?(\\s*)$",
+                  r"\\g<1>36\\g<2>",
                   source,
               )
               source = re.sub(
-                  r"(?m)^(\s*compileSdk\s*=\s*)3[3-5](\s*)$",
-                  r"\g<1>36\g<2>",
+                  r"(?m)^(\\s*compileSdk\\s*=\\s*)3[3-5](\\s*)$",
+                  r"\\g<1>36\\g<2>",
                   source,
               )
               source = re.sub(
-                  r"(?m)^(\s*compileSdk\s+)3[3-5](\s*)$",
-                  r"\g<1>36\g<2>",
+                  r"(?m)^(\\s*compileSdk\\s+)3[3-5](\\s*)$",
+                  r"\\g<1>36\\g<2>",
                   source,
               )
               return source
@@ -123,7 +123,7 @@ jobs:
               raise SystemExit("ERROR: Firebase Android Gradle files were not found.")
 
           outdated = re.compile(
-              r"(?m)^\s*compileSdk(?:Version)?\s*(?:=\s*)?\(?\s*3[3-5]\b"
+              r"(?m)^\\s*compileSdk(?:Version)?\\s*(?:=\\s*)?\\(?\\s*3[3-5]\\b"
           )
           for path in firebase_plugin_files:
               content = path.read_text()
@@ -136,7 +136,7 @@ jobs:
           PY
 
       - name: Build Release APK
-        run: flutter build apk --release --dart-define=TURN_CONFIG_URL=https://hamza-jani-turn.ameerhamzaa609.workers.dev
+        run: flutter build apk --release --dart-define=TURN_CONFIG_URL=https://hamza-jani-turn.ameerhamzaa609.workers.dev --dart-define=CALL_PUSH_WORKER_URL=https://hamza-jani-call-push.ameerhamzaa609.workers.dev
 
       - name: Find APK
         run: |
