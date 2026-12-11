@@ -1,6 +1,7 @@
 import 'package:country_picker/country_picker.dart';
 import 'package:flutter_contacts/flutter_contacts.dart';
 import 'dart:async';
+import 'dart:ui' show DartPluginRegistrant;
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' show cos, pi, sin;
@@ -286,6 +287,10 @@ Future<void> stopRingtone() async {
 final FlutterLocalNotificationsPlugin localNotif = FlutterLocalNotificationsPlugin();
 @pragma('vm:entry-point')
 Future<void> _firebaseBgHandler(RemoteMessage msg) async {
+  // FCM runs this callback in a background isolate. Register plugins before
+  // using flutter_local_notifications to display the incoming-call alert.
+  WidgetsFlutterBinding.ensureInitialized();
+  DartPluginRegistrant.ensureInitialized();
   await Firebase.initializeApp();
 
   // Data-only FCM messages do not display themselves in Android's tray.
