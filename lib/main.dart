@@ -367,15 +367,8 @@ Future<String?> uploadToCloudinary(File file, String type) async {
   }
 }
 
-Future<void> main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  // Register FCM background delivery before the Flutter app starts.
-  try {
-    await Firebase.initializeApp();
-    FirebaseMessaging.onBackgroundMessage(_firebaseBgHandler);
-  } catch (e) {
-    debugPrint('Early Firebase/FCM setup will retry during app startup: $e');
-  }
   runApp(const HamzaJaniApp());
 }
 
@@ -406,6 +399,7 @@ class _HamzaJaniAppState extends State<HamzaJaniApp> {
 
     try {
       await Firebase.initializeApp();
+      FirebaseMessaging.onBackgroundMessage(_firebaseBgHandler);
 
       // Notifications are useful but must never prevent the app from opening.
       try {
