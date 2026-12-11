@@ -112,6 +112,13 @@ Future<String> resolveCurrentUsername() async {
 const String cloudName = 'ajritqmx';
 const String uploadPreset = 'hamza_jani';
 
+// Dedicated incoming-call push Worker. This request is best-effort and never
+// blocks the existing call setup or media connection.
+const String callPushWorkerUrl = String.fromEnvironment(
+  'CALL_PUSH_WORKER_URL',
+  defaultValue: 'https://hamza-jani-call-push.ameerhamzaa609.workers.dev/incoming-call',
+);
+
 // ===== DISTINCT CALL SOUNDS =====
 // Incoming calls use the app's ringtone. Outgoing calls use a separate
 // standard telephone-style ringback (2 seconds ringing, 4 seconds pause).
@@ -344,6 +351,32 @@ Future<void> _firebaseBgHandler(RemoteMessage msg) async {
     ),
     payload: jsonEncode(data),
   );
+}
+
+Future<void> _sendIncomingCallPush(String callId) async {
+  try {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null || callId.isEmpty) return;
+    final idToken = await user.getIdToken();
+    if (idToken == null || idToken.isEmpty) return;
+
+    final response = await http.post(
+      Uri.parse(callPushWorkerUrl),
+      headers: {
+        'Authorization': 'Bearer $idToken',
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode({'callId': callId}),
+    ).timeout(const Duration(seconds: 8));
+
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      debugPrint('Incoming-call push request failed (${response.statusCode}): ${response.body}');
+    }
+  } catch (e) {
+    // The call document is already saved. A push failure must never interrupt
+    // the existing outgoing call or WebRTC setup.
+    debugPrint('Incoming-call push request error: $e');
+  }
 }
 
 Future<String?> uploadToCloudinary(File file, String type) async {
@@ -3092,6 +3125,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         'status': 'calling',
         'createdAt': FieldValue.serverTimestamp(),
       });
+      // Send the background wake-up push without delaying the call UI.
+      unawaited(_sendIncomingCallPush(callId));
       unawaited(playOutgoingRingback());
       if (!mounted) { await stopRingtone(); return; }
       await Navigator.push(context, MaterialPageRoute(builder: (_) => CallScreen(
@@ -3425,6 +3460,8 @@ class _ChatScreenState extends State<ChatScreen> {
         'status': 'calling',
         'createdAt': FieldValue.serverTimestamp(),
       });
+      // Send the background wake-up push without delaying the call UI.
+      unawaited(_sendIncomingCallPush(callId));
       unawaited(playOutgoingRingback());
       if (!mounted) { await stopRingtone(); return; }
       await Navigator.push(context, MaterialPageRoute(builder: (_) => CallScreen(
