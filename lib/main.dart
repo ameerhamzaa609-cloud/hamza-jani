@@ -1,6 +1,7 @@
 import 'package:country_picker/country_picker.dart';
 import 'package:flutter_contacts/flutter_contacts.dart';
 import 'dart:async';
+import 'dart:ui' show DartPluginRegistrant;
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' show cos, pi, sin;
@@ -227,6 +228,10 @@ const MethodChannel _callAlertChannel = MethodChannel('hamza_jani/call_alerts');
 int _callNotificationId(String callId) { var hash = 0x811c9dc5; for (final unit in callId.codeUnits) { hash = ((hash ^ unit) * 0x01000193) & 0x7fffffff; } return hash == 0 ? 1 : hash; }
 @pragma('vm:entry-point')
 Future<void> _firebaseBgHandler(RemoteMessage msg) async {
+  // This handler runs in a background isolate. Register Flutter plugins there
+  // before using flutter_local_notifications to display the incoming-call alert.
+  WidgetsFlutterBinding.ensureInitialized();
+  DartPluginRegistrant.ensureInitialized();
   await Firebase.initializeApp();
 
   // Data-only FCM messages do not display themselves in Android's tray.
