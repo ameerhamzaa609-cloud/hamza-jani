@@ -1915,7 +1915,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       final signedInUser = await FirebaseAuth.instance.authStateChanges()
           .firstWhere((user) => user != null)
           .timeout(const Duration(seconds: 20));
-      final uid = signedInUser.uid;
+      final uid = signedInUser!.uid;
 
       // Replace the rejected registration and save the fresh token under the
       // exact authenticated UID used by the incoming-call worker.
