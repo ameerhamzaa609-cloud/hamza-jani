@@ -1896,29 +1896,37 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         alert: true, badge: true, sound: true,
       );
       debugPrint('Notification permission: ${permission.authorizationStatus}');
-      final uid = FirebaseAuth.instance.currentUser?.uid;
-      final token = await FirebaseMessaging.instance.getToken();
-      if (token == null || token.isEmpty) {
-        debugPrint('FCM token is not available on this device yet.');
-      } else if (uid != null) {
-        await FirebaseFirestore.instance.collection('privateUsers').doc(uid)
-            .set({'fcmToken': token}, SetOptions(merge: true));
-        debugPrint('FCM token saved for signed-in user.');
-      } else {
-        debugPrint('Cannot save FCM token: no signed-in Firebase user.');
-      }
-
-      // Keep the server-side call destination current when FCM rotates a token.
+      // Register the refresh listener before rotating the token so every
+      // newly issued token is written to the signed-in user's private profile.
       FirebaseMessaging.instance.onTokenRefresh.listen((newToken) async {
         final uid = FirebaseAuth.instance.currentUser?.uid;
         if (uid == null || newToken.isEmpty) return;
         try {
           await FirebaseFirestore.instance.collection('privateUsers').doc(uid)
               .set({'fcmToken': newToken}, SetOptions(merge: true));
+          debugPrint('Refreshed FCM token saved for signed-in user.');
         } catch (e) {
           debugPrint('FCM token refresh save failed: $e');
         }
       });
+
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid == null) {
+        debugPrint('Cannot refresh FCM token: no signed-in Firebase user.');
+      } else {
+        // The server reported that the stored token is UNREGISTERED.
+        // Remove that stale registration, request a fresh FCM token, and
+        // replace only the fcmToken field in this user's private profile.
+        await FirebaseMessaging.instance.deleteToken();
+        final token = await FirebaseMessaging.instance.getToken();
+        if (token == null || token.isEmpty) {
+          debugPrint('Fresh FCM token is not available on this device yet.');
+        } else {
+          await FirebaseFirestore.instance.collection('privateUsers').doc(uid)
+              .set({'fcmToken': token}, SetOptions(merge: true));
+          debugPrint('Fresh FCM token saved for signed-in user.');
+        }
+      }
 
       FirebaseMessaging.onMessage.listen((msg) {
         if (msg.data['type'] == 'call') {
