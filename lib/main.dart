@@ -1909,22 +1909,24 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         }
       });
 
-      final uid = FirebaseAuth.instance.currentUser?.uid;
-      if (uid == null) {
-        debugPrint('Cannot refresh FCM token: no signed-in Firebase user.');
+      // Wait for Firebase Auth's initial state before registering the device.
+      // A one-time currentUser check can skip registration while the persisted
+      // session is still being restored.
+      final signedInUser = await FirebaseAuth.instance.authStateChanges()
+          .firstWhere((user) => user != null)
+          .timeout(const Duration(seconds: 20));
+      final uid = signedInUser.uid;
+
+      // Replace the rejected registration and save the fresh token under the
+      // exact authenticated UID used by the incoming-call worker.
+      await FirebaseMessaging.instance.deleteToken();
+      final token = await FirebaseMessaging.instance.getToken();
+      if (token == null || token.isEmpty) {
+        debugPrint('Fresh FCM token is not available yet (uid: $uid).');
       } else {
-        // The server reported that the stored token is UNREGISTERED.
-        // Remove that stale registration, request a fresh FCM token, and
-        // replace only the fcmToken field in this user's private profile.
-        await FirebaseMessaging.instance.deleteToken();
-        final token = await FirebaseMessaging.instance.getToken();
-        if (token == null || token.isEmpty) {
-          debugPrint('Fresh FCM token is not available on this device yet.');
-        } else {
-          await FirebaseFirestore.instance.collection('privateUsers').doc(uid)
-              .set({'fcmToken': token}, SetOptions(merge: true));
-          debugPrint('Fresh FCM token saved for signed-in user.');
-        }
+        await FirebaseFirestore.instance.collection('privateUsers').doc(uid)
+            .set({'fcmToken': token}, SetOptions(merge: true));
+        debugPrint('Fresh FCM token saved for UID: $uid.');
       }
 
       FirebaseMessaging.onMessage.listen((msg) {
