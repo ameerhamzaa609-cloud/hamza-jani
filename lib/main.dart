@@ -1806,11 +1806,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Backgrounding the app is not the same as signing out. Keep the last
+    // presence state while Android temporarily pauses the Flutter activity.
     if (state == AppLifecycleState.resumed) {
       unawaited(_updatePresence(true));
-    } else if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.detached) {
-      unawaited(_updatePresence(false));
     }
   }
 
@@ -2078,7 +2077,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _presenceHeartbeat?.cancel();
-    unawaited(_updatePresence(false));
     _incomingSub?.cancel();
     _searchCtrl.dispose();
     super.dispose();
@@ -2732,7 +2730,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   final lastSeen = data?['lastSeen'];
                   final liveOnline = data != null && data['online'] == true &&
                       lastSeen is Timestamp &&
-                      DateTime.now().difference(lastSeen.toDate()) <= const Duration(minutes: 2);
+                      DateTime.now().difference(lastSeen.toDate()) <= const Duration(minutes: 10);
                   final online = data == null || statusSnapshot.hasError
                       ? fallbackOnline : liveOnline;
                   return Text('User ID: @$username • ${online ? 'Online' : 'Offline'}',
@@ -3784,7 +3782,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 final lastSeen = profile?['lastSeen'];
                 final online = profile != null && profile['online'] == true &&
                     lastSeen is Timestamp &&
-                    DateTime.now().difference(lastSeen.toDate()) <= const Duration(minutes: 2);
+                    DateTime.now().difference(lastSeen.toDate()) <= const Duration(minutes: 10);
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
