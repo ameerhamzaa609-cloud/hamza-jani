@@ -134,7 +134,7 @@ jobs:
 
       - name: Build Release APK
         env:
-          TURN_CONFIG_URL: ${{ vars.TURN_CONFIG_URL }}
+          TURN_CONFIG_URL: ${{ vars.TURN_CONFIG_URL || 'https://hamza-jani-turn.ameerhamzaa609.workers.dev' }}
         shell: bash
         run: |
           set -euo pipefail
