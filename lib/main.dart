@@ -3084,12 +3084,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           final updated = data['updatedAt'] as Timestamp?;
           final time = updated == null ? '' : TimeOfDay.fromDateTime(updated.toDate()).format(context);
           final otherUid = uids.firstWhere((value) => value != uid, orElse: () => '');
+          final profileFuture = otherUid.isEmpty
+              ? null
+              : FirebaseFirestore.instance.collection('publicProfiles').doc(otherUid).get();
           return Column(children: [
             ListTile(
               contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
               minVerticalPadding: 8,
               leading: FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-                future: otherUid.isEmpty ? null : FirebaseFirestore.instance.collection('publicProfiles').doc(otherUid).get(),
+                future: profileFuture,
                 builder: (context, profile) {
                   final p = profile.data?.data() ?? <String, dynamic>{};
                   final photo = (p['photoURL'] ?? p['photoUrl'] ?? p['avatarUrl'] ?? '').toString();
@@ -3104,7 +3107,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ),
               title: Row(children: [
                 Expanded(child: FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-                  future: otherUid.isEmpty ? null : FirebaseFirestore.instance.collection('publicProfiles').doc(otherUid).get(),
+                  future: profileFuture,
                   builder: (context, profile) {
                     final p = profile.data?.data() ?? <String, dynamic>{};
                     final displayName = (p['displayName'] ?? '').toString().trim();
@@ -3479,7 +3482,7 @@ class _ChatScreenState extends State<ChatScreen> {
         'fileName': p.basename(path),
         'createdAt': FieldValue.serverTimestamp(),
       });
-      await _notifyNewMessage(chatId, messageRef.id);
+      unawaited(_notifyNewMessage(chatId, messageRef.id));
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Could not send voice message: $e')),
@@ -3594,7 +3597,7 @@ class _ChatScreenState extends State<ChatScreen> {
       final chatRef=FirebaseFirestore.instance.collection('chats').doc(chatId);
       await chatRef.set({'lastMessage':t,'lastSender':widget.myName,'lastSenderUid':me.uid,'updatedAt':FieldValue.serverTimestamp()},SetOptions(merge:true));
       final messageRef = await chatRef.collection('messages').add({'from':widget.myName,'to':widget.otherName,'senderUid':me.uid,'recipientUid':otherUid,'type':'text','text':t,'url':'','createdAt':FieldValue.serverTimestamp(),if (_replyTo != null) 'replyTo': _replyTo,'replyToId': _replyToId});
-      await _notifyNewMessage(chatId, messageRef.id);
+      unawaited(_notifyNewMessage(chatId, messageRef.id));
       if(mounted) setState(() { _msgCtrl.clear(); _replyTo = null; _replyToId = null; });
     } catch (e) {
       debugPrint('Message send failed for $chatId: $e');
@@ -3715,7 +3718,7 @@ class _ChatScreenState extends State<ChatScreen> {
         'forwarded': true,
         'createdAt': FieldValue.serverTimestamp(),
       });
-      await _notifyNewMessage(destinationId, forwardedRef.id);
+      unawaited(_notifyNewMessage(destinationId, forwardedRef.id));
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Message forwarded.')));
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Forward failed: $e')));
@@ -3844,7 +3847,7 @@ class _ChatScreenState extends State<ChatScreen> {
         'fileName': p.basename(file.path),
         'createdAt': FieldValue.serverTimestamp(),
       });
-      await _notifyNewMessage(chatId, messageRef.id);
+      unawaited(_notifyNewMessage(chatId, messageRef.id));
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
