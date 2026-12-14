@@ -946,7 +946,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _sendPasswordResetEmail() async {
     final email = _email.text.trim().toLowerCase();
-    if (!RegExp(r'^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$').hasMatch(email)) {
+    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
       setState(() => _message = 'Enter a valid account email address first.');
       return;
     }
