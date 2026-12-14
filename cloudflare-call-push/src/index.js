@@ -213,11 +213,26 @@ async function handleIncomingCall(request, env) {
     const fcmToken = privateUser.fields?.fcmToken?.stringValue;
     if (!fcmToken) return new Response("Recipient has no registered push token.", { status: 404 });
 
+    let callerName = fields.caller?.stringValue || "Hamza Jani user";
+    try {
+      const profileUrl = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/publicProfiles/${encodeURIComponent(callerUid)}`;
+      const profile = await googleRequest(profileUrl, accessToken);
+      const profileFields = profile.fields || {};
+      callerName = profileFields.displayName?.stringValue ||
+        profileFields.name?.stringValue ||
+        profileFields.username?.stringValue ||
+        callerName;
+    } catch (profileError) {
+      // A missing public profile must not block the incoming call alert.
+      console.warn("Caller public profile lookup failed:", profileError.message);
+    }
+    if (callerName.startsWith("user_") || callerName.length > 28) callerName = "Hamza Jani user";
+
     await sendCallPush(
       projectId,
       fcmToken,
       callId,
-      fields.caller?.stringValue || "Hamza Jani user",
+      callerName,
       callerUid,
       fields.isVideo?.booleanValue === true,
       accessToken,
