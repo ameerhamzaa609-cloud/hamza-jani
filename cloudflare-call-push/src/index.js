@@ -95,18 +95,73 @@ async function verifyFirebaseUser(idToken, apiKey) {
   return uid;
 }
 
-async function sendCallPush(projectId, token, callId, caller, isVideo, accessToken) {
+async function sendCallPush(projectId, token, callId, caller, callerUid, isVideo, accessToken) {
   const url = `https://fcm.googleapis.com/v1/projects/${projectId}/messages:send`;
   await googleRequest(url, accessToken, {
     method: "POST",
     body: JSON.stringify({
       message: {
         token,
-        data: { type: "call", callId, caller, isVideo: String(isVideo) },
+        data: { type: "call", callId, caller, callerDisplayName: caller, callerUid, isVideo: String(isVideo) },
         android: { priority: "HIGH", ttl: FCM_TTL },
       },
     }),
   });
+}
+
+async function handleNewMessage(request, env) {
+  if (!env.FIREBASE_PROJECT_ID || !env.FIREBASE_WEB_API_KEY || !env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+    return new Response("Worker configuration is incomplete.", { status: 503 });
+  }
+  const authorization = request.headers.get("authorization") || "";
+  const idToken = authorization.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
+  if (!idToken) return new Response("Sign-in required.", { status: 401 });
+  let body;
+  try { body = await request.json(); } catch { return new Response("Invalid JSON body.", { status: 400 }); }
+  const chatId = typeof body.chatId === "string" ? body.chatId.trim() : "";
+  const messageId = typeof body.messageId === "string" ? body.messageId.trim() : "";
+  if (!chatId || !messageId || chatId.includes("/") || messageId.includes("/") ||
+      chatId.length > 180 || messageId.length > 180) {
+    return new Response("Invalid chat or message ID.", { status: 400 });
+  }
+  try {
+    const senderUid = await verifyFirebaseUser(idToken, env.FIREBASE_WEB_API_KEY);
+    const serviceAccount = JSON.parse(env.FIREBASE_SERVICE_ACCOUNT_JSON);
+    if (!serviceAccount.client_email || !serviceAccount.private_key) throw new Error("Service account credentials are incomplete.");
+    const accessToken = await createGoogleAccessToken(serviceAccount);
+    const projectId = env.FIREBASE_PROJECT_ID;
+    const messageUrl = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/chats/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(messageId)}`;
+    const message = await googleRequest(messageUrl, accessToken);
+    const fields = message.fields || {};
+    if (fields.senderUid?.stringValue !== senderUid) {
+      return new Response("Sender does not match this message.", { status: 403 });
+    }
+    const recipientUid = fields.recipientUid?.stringValue;
+    if (!recipientUid || recipientUid === senderUid) return new Response("Message recipient is invalid.", { status: 400 });
+    const privateUrl = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/privateUsers/${encodeURIComponent(recipientUid)}`;
+    const privateUser = await googleRequest(privateUrl, accessToken);
+    const fcmToken = privateUser.fields?.fcmToken?.stringValue;
+    if (!fcmToken) return new Response("Recipient has no registered push token.", { status: 404 });
+    const senderName = fields.from?.stringValue || "New message";
+    const type = fields.type?.stringValue || "text";
+    const rawText = fields.text?.stringValue || "";
+    const preview = rawText.trim() || (type === "voice" ? "Sent you a voice message" : "Sent you a message");
+    const fcmUrl = `https://fcm.googleapis.com/v1/projects/${projectId}/messages:send`;
+    await googleRequest(fcmUrl, accessToken, {
+      method: "POST",
+      body: JSON.stringify({
+        message: {
+          token: fcmToken,
+          data: { type: "message", chatId, messageId, senderName, body: preview },
+          android: { priority: "HIGH", ttl: FCM_TTL },
+        },
+      }),
+    });
+    return new Response("Chat message push accepted by Firebase.", { status: 200 });
+  } catch (error) {
+    console.error("Chat message push failed:", error.message);
+    return new Response("Chat message push could not be sent.", { status: 502 });
+  }
 }
 
 async function handleIncomingCall(request, env) {
@@ -163,6 +218,7 @@ async function handleIncomingCall(request, env) {
       fcmToken,
       callId,
       fields.caller?.stringValue || "Hamza Jani user",
+      callerUid,
       fields.isVideo?.booleanValue === true,
       accessToken,
     );
@@ -183,8 +239,9 @@ async function handleIncomingCall(request, env) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname !== "/incoming-call") return new Response("Not found.", { status: 404 });
     if (request.method !== "POST") return new Response("Method not allowed.", { status: 405 });
-    return handleIncomingCall(request, env);
+    if (url.pathname === "/incoming-call") return handleIncomingCall(request, env);
+    if (url.pathname === "/new-message") return handleNewMessage(request, env);
+    return new Response("Not found.", { status: 404 });
   },
 };
