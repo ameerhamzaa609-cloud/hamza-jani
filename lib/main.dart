@@ -224,6 +224,43 @@ Future<void> stopRingtone() async {
 
 // ===== NOTIFICATIONS =====
 final FlutterLocalNotificationsPlugin localNotif = FlutterLocalNotificationsPlugin();
+final GlobalKey<NavigatorState> _rootNavigatorKey = GlobalKey<NavigatorState>();
+
+Future<void> _openChatFromMessageData(Map<String, dynamic> data) async {
+  if (data['type'] != 'message' && !data.containsKey('messageId')) return;
+  final chatId = (data['chatId'] ?? '').toString().trim();
+  final user = FirebaseAuth.instance.currentUser;
+  if (chatId.isEmpty || user == null) return;
+  try {
+    final chatDoc = await FirebaseFirestore.instance.collection('chats').doc(chatId).get();
+    if (!chatDoc.exists) return;
+    final chatData = chatDoc.data() ?? <String, dynamic>{};
+    final participants = chatData['participantUids'];
+    final participantUids = participants is List ? participants.map((v) => v.toString()).toList() : <String>[];
+    final senderUid = (data['senderUid'] ?? '').toString().trim();
+    final otherUid = senderUid.isNotEmpty && senderUid != user.uid
+        ? senderUid
+        : participantUids.where((uid) => uid != user.uid).firstOrNull ?? '';
+    if (otherUid.isEmpty) return;
+    final profile = await FirebaseFirestore.instance.collection('publicProfiles').doc(otherUid).get();
+    final profileData = profile.data() ?? <String, dynamic>{};
+    final otherName = (data['senderName'] ?? profileData['displayName'] ?? profileData['username'] ?? 'Contact').toString();
+    final email = user.email ?? '';
+    final myName = (user.displayName?.trim().isNotEmpty == true)
+        ? user.displayName!.trim()
+        : (email.isNotEmpty ? email.split('@').first : user.uid);
+    final navigator = _rootNavigatorKey.currentState;
+    if (navigator == null) return;
+    navigator.push(MaterialPageRoute(builder: (_) => ChatScreen(
+      myName: myName,
+      otherName: otherName,
+      otherUid: otherUid,
+    )));
+  } catch (e) {
+    debugPrint('Opening chat from message notification failed: $e');
+  }
+}
+
 const MethodChannel _callAlertChannel = MethodChannel('hamza_jani/call_alerts');
 int _callNotificationId(String callId) { var hash = 0x811c9dc5; for (final unit in callId.codeUnits) { hash = ((hash ^ unit) * 0x01000193) & 0x7fffffff; } return hash == 0 ? 1 : hash; }
 @pragma('vm:entry-point')
@@ -358,6 +395,18 @@ class _HamzaJaniAppState extends State<HamzaJaniApp> {
         const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
         await localNotif.initialize(
           const InitializationSettings(android: androidInit),
+          onDidReceiveNotificationResponse: (response) {
+            final payload = response.payload;
+            if (payload == null || payload.isEmpty) return;
+            try {
+              final decoded = jsonDecode(payload);
+              if (decoded is Map) {
+                unawaited(_openChatFromMessageData(Map<String, dynamic>.from(decoded)));
+              }
+            } catch (e) {
+              debugPrint('Notification tap payload could not be opened: $e');
+            }
+          },
         );
         const channel = AndroidNotificationChannel(
           'hamza_calls_fullscreen_v2',
@@ -404,6 +453,7 @@ class _HamzaJaniAppState extends State<HamzaJaniApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: _rootNavigatorKey,
       debugShowCheckedModeBanner: false,
       title: 'Hamza Jani',
       theme: ThemeData(
@@ -2030,6 +2080,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     playSound: false,
                   ),
                 ),
+                payload: jsonEncode(msg.data),
               );
             } catch (e) {
               debugPrint('Message notification failed: $e');
@@ -2040,6 +2091,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       FirebaseMessaging.onMessageOpenedApp.listen((msg) {
         if (msg.data['type'] == 'call') {
           _showIncoming(msg.data['callId'] ?? '', msg.data['caller'] ?? 'Unknown', msg.data['isVideo'] == 'true');
+        } else if (msg.data['type'] == 'message' || msg.data.containsKey('messageId')) {
+          unawaited(_openChatFromMessageData(msg.data));
         }
       });
 
@@ -2052,6 +2105,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           initialMessage.data['caller'] ?? 'Unknown',
           initialMessage.data['isVideo'] == 'true',
         );
+      } else if (initialMessage != null &&
+          (initialMessage.data['type'] == 'message' || initialMessage.data.containsKey('messageId'))) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          unawaited(_openChatFromMessageData(initialMessage.data));
+        });
       }
     } catch (e) { debugPrint('Push setup: $e'); }
   }
@@ -3198,10 +3256,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           itemBuilder: (c, i) {
             final d = historyDocs[i];
             final other = (d['caller'] == myName) ? d['callee'] : d['caller'];
+            final isMissed = d['status'] == 'missed';
+            final isVideo = d['isVideo'] == true;
+            final currentUid = FirebaseAuth.instance.currentUser?.uid;
+            final missedLabel = isVideo ? 'Missed video call' : 'Missed voice call';
             return ListTile(
-              leading: Icon(d['isVideo'] == true ? Icons.videocam : Icons.call, color: const Color(0xFFD4AF37)),
+              leading: Icon(
+                isMissed ? Icons.call_missed : (isVideo ? Icons.videocam : Icons.call),
+                color: isMissed ? Colors.redAccent : const Color(0xFFD4AF37),
+              ),
               title: Text(other.toString()),
-              subtitle: Text('${d['caller']} → ${d['callee']} • ${d['status'] ?? ''}'),
+              subtitle: Text(isMissed
+                  ? (d['calleeUid'] == currentUid ? missedLabel : 'No answer')
+                  : '${d['caller']} → ${d['callee']} • ${d['status'] ?? ''}'),
               trailing: IconButton(icon: const Icon(Icons.call), onPressed: () => _startCall(other.toString(), d['isVideo'] == true)),
             );
           },
