@@ -2138,6 +2138,27 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       debugPrint('Incoming ringtone failed: $e');
     }));
 
+    // Keep watching this specific call while the incoming dialog is ringing.
+    // If the caller hangs up (or the call is otherwise ended), dismiss the
+    // dialog and stop both the ringtone and its persistent notification.
+    var incomingDialogVisible = true;
+    final callStatusSub = FirebaseFirestore.instance
+        .collection('calls').doc(callId).snapshots().listen((doc) {
+      final status = doc.data()?['status'];
+      if (incomingDialogVisible &&
+          (status == 'ended' || status == 'missed' || status == 'rejected')) {
+        incomingDialogVisible = false;
+        unawaited(stopRingtone());
+        unawaited(localNotif.cancel(_callNotificationId(callId)));
+        if (mounted) {
+          final navigator = Navigator.of(context, rootNavigator: true);
+          if (navigator.canPop()) navigator.pop();
+        }
+      }
+    }, onError: (Object error) {
+      debugPrint('Incoming call cancellation listener failed: $error');
+    });
+
     showDialog<void>(
       context: context,
       barrierDismissible: false,
@@ -2150,6 +2171,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         onRejected: () async { await stopRingtone(); },
       ),
     ).then((_) async {
+      incomingDialogVisible = false;
+      await callStatusSub.cancel();
       _shownCalls.remove(callId);
       try { await localNotif.cancel(_callNotificationId(callId)); } catch (_) {}
     });
