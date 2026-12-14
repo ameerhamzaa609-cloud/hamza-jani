@@ -1,6 +1,6 @@
 # Hamza Jani event-driven incoming-call push worker
 
-This Worker is triggered immediately by the caller's app after it creates a one-to-one call document. It verifies the caller's Firebase ID token, confirms that the caller owns the new Firestore call document, reads the recipient's private FCM token, and sends a high-priority Android data-only FCM push. There is no scheduled polling or one-minute wait.
+This Worker sends event-driven incoming-call and chat-message pushes. The app triggers it immediately after creating a call or saving a message. It verifies the caller's Firebase ID token, confirms that the caller owns the new Firestore call document, reads the recipient's private FCM token, and sends a high-priority Android data-only FCM push. There is no scheduled polling or one-minute wait.
 
 ## Cloudflare settings (when you choose to deploy)
 
@@ -35,3 +35,8 @@ If this value is empty, the app continues its existing call flow and simply skip
 ## Validation boundary
 
 GitHub checks can validate JavaScript syntax and compile the APK. Actual Cloudflare execution, credential permissions, FCM acceptance, and locked-screen behavior can only be confirmed after the Worker is configured and deployed and a real device test is performed. No deployment is performed by this repository change.
+
+
+## Chat message notifications
+
+The app posts `/new-message` with the chat and message IDs. The Worker verifies the signed-in sender against the saved message, reads its recipient UID and the recipient's FCM token, then sends a high-priority data-only FCM message. It does not change call notification delivery or require Firebase Functions/billing.
