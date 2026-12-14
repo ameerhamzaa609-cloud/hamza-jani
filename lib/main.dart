@@ -4314,7 +4314,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     TextField(controller: _msgCtrl, enabled: _chatReady && !_isRecordingVoice && !_sendingText, style: const TextStyle(color: Colors.white), decoration: InputDecoration(hintText: _isRecordingVoice ? 'Recording voice message...' : 'Message...', border: OutlineInputBorder(borderRadius: BorderRadius.circular(30)))),
                   ])),
                   const SizedBox(width: 6),
-                  CircleAvatar(backgroundColor: const Color(0xFFD4AF37), child: IconButton(icon: Icon(_sendingText ? Icons.hourglass_top : Icons.send, color: Colors.black), onPressed: (_chatReady && !_sendingText) ? _sendText : null)),
+                  CircleAvatar(backgroundColor: const Color(0xFFD4AF37), child: IconButton(icon: Icon(_uploading ? Icons.hourglass_top : Icons.send, color: Colors.black), onPressed: (_chatReady && !_sendingText && !_uploading) ? (_isRecordingVoice ? _stopAndSendVoice : _sendText) : null)),
                 ],
               ),
             ),
