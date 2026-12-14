@@ -238,9 +238,10 @@ Future<void> _openChatFromMessageData(Map<String, dynamic> data) async {
     final participants = chatData['participantUids'];
     final participantUids = participants is List ? participants.map((v) => v.toString()).toList() : <String>[];
     final senderUid = (data['senderUid'] ?? '').toString().trim();
+    final otherParticipants = participantUids.where((uid) => uid != user.uid).toList();
     final otherUid = senderUid.isNotEmpty && senderUid != user.uid
         ? senderUid
-        : participantUids.where((uid) => uid != user.uid).firstOrNull ?? '';
+        : (otherParticipants.isNotEmpty ? otherParticipants.first : '');
     if (otherUid.isEmpty) return;
     final profile = await FirebaseFirestore.instance.collection('publicProfiles').doc(otherUid).get();
     final profileData = profile.data() ?? <String, dynamic>{};
