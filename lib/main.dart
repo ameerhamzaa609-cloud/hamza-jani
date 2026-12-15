@@ -5378,23 +5378,16 @@ class _CallScreenState extends State<CallScreen> {
   Future<void> _init() async {
     try {
     if (mounted) setState(() => _callStatus = 'Preparing call...');
-    // Prepare independent call resources together instead of waiting for each
-    // network/device operation in sequence. TURN settings and WebRTC policy
-    // remain unchanged; this only overlaps renderer, media and credential setup.
-    final setup = await Future.wait<dynamic>([
-      _local.initialize(),
-      _remote.initialize(),
-      navigator.mediaDevices.getUserMedia({
-        'audio': true,
-        'video': widget.isVideo ? {'facingMode': 'user'} : false,
-      }),
-      _loadIceServers(),
-    ]);
-    _localStream = setup[2] as MediaStream;
-    final iceServers = (setup[3] as List).cast<Map<String, dynamic>>();
-    _local.srcObject = _localStream;
+    await _local.initialize();
+    await _remote.initialize();
     // Start calls on the private earpiece; the in-call button can switch to loudspeaker.
     await Helper.setSpeakerphoneOn(false);
+    _localStream = await navigator.mediaDevices.getUserMedia({
+      'audio': true,
+      'video': widget.isVideo ? {'facingMode': 'user'} : false,
+    });
+    _local.srcObject = _localStream;
+    final iceServers = await _loadIceServers();
     _pc = await createPeerConnection({
       'iceServers': iceServers,
       // Use direct and relay candidates; TURN is selected when required.
