@@ -944,6 +944,32 @@ class _LoginScreenState extends State<LoginScreen> {
     } finally { if (mounted) setState(() => _busy = false); }
   }
 
+  Future<void> _sendPasswordResetEmail() async {
+    final email = _email.text.trim().toLowerCase();
+    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
+      setState(() => _message = 'Enter a valid account email address first.');
+      return;
+    }
+    if (_busy) return;
+    setState(() { _busy = true; _message = 'Sending password reset email…'; });
+    try {
+      await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
+      if (mounted) {
+        setState(() => _message = 'If an account exists for this email, a password reset link has been sent. Check your inbox and spam folder.');
+      }
+    } on FirebaseAuthException catch (e) {
+      if (mounted) {
+        setState(() => _message = e.code == 'invalid-email'
+            ? 'Enter a valid email address.'
+            : 'Could not send the reset email. Please check your connection and try again.');
+      }
+    } catch (_) {
+      if (mounted) setState(() => _message = 'Could not send the reset email. Please try again.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _legacyLogin() async {
     final name = _legacyUsername.text.trim().toLowerCase(), password = _password.text;
     if (name.isEmpty || password.isEmpty) { setState(() => _message = 'Enter your old username and password.'); return; }
@@ -1057,6 +1083,11 @@ class _LoginScreenState extends State<LoginScreen> {
               TextField(controller: _password, obscureText: true, decoration: _decoration('Password (at least 8 characters)')),
               const SizedBox(height: 12),
               ElevatedButton(onPressed: _busy ? null : (_registerMode ? _registerWithEmail : _loginWithEmail), child: Text(_busy ? 'Please wait…' : (_registerMode ? 'CREATE ACCOUNT' : 'LOGIN'))),
+              if (!_registerMode)
+                TextButton(
+                  onPressed: _busy ? null : _sendPasswordResetEmail,
+                  child: const Text('FORGOT PASSWORD? RESET BY EMAIL'),
+                ),
               TextButton(onPressed: _busy ? null : () => setState(() { _registerMode = !_registerMode; _message = ''; }), child: Text(_registerMode ? 'Already have an account? Log in' : 'New to Hamza Jani? Create account')),
             ],
             if (_message.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 10), child: Text(_message, textAlign: TextAlign.center, style: TextStyle(color: _message.contains('successfully') ? Colors.green : Colors.orangeAccent))),
@@ -1969,13 +2000,28 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Future<void> _setupPush() async {
     try {
+      // A full-screen local notification launches MainActivity, not an FCM
+      // notification tap. Restore its payload here so the existing in-app
+      // answer/reject UI is displayed after Android brings the app forward.
+      await localNotif.initialize(
+        const InitializationSettings(
+          android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+        ),
+        onDidReceiveNotificationResponse: (response) {
+          _openIncomingCallFromLocalPayload(response.payload);
+        },
+      );
+      final launchDetails = await localNotif.getNotificationAppLaunchDetails();
+      if (launchDetails?.didNotificationLaunchApp == true) {
+        _openIncomingCallFromLocalPayload(
+          launchDetails?.notificationResponse?.payload,
+        );
+      }
       await FirebaseMessaging.instance.setAutoInitEnabled(true);
       final permission = await FirebaseMessaging.instance.requestPermission(
         alert: true, badge: true, sound: true,
       );
       debugPrint('Notification permission: ${permission.authorizationStatus}');
-      try { final allowed = await _callAlertChannel.invokeMethod<bool>('canUseFullScreenIntent'); if (allowed == false && mounted) { ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: const Text('Enable full-screen notifications so incoming calls can appear over the lock screen.'), duration: const Duration(seconds: 20), action: SnackBarAction(label: 'ENABLE', onPressed: () async { try { await _callAlertChannel.invokeMethod<void>('openFullScreenIntentSettings'); } catch (e) { debugPrint('Opening full-screen settings failed: $e'); } }))); } } catch (e) { debugPrint('Full-screen permission check skipped: $e'); }
-
       // Register the current token and retry transient Firestore/network failures.
       await _saveFcmTokenForCurrentUser();
 
@@ -2056,6 +2102,26 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     } catch (e) { debugPrint('Push setup: $e'); }
   }
 
+  void _openIncomingCallFromLocalPayload(String? payload) {
+    if (!mounted || payload == null || payload.isEmpty) return;
+    try {
+      final data = jsonDecode(payload) as Map<String, dynamic>;
+      final callId = (data['callId'] ?? '').toString();
+      if (callId.isEmpty || data['type'] != 'call') return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _showIncoming(
+            callId,
+            (data['caller'] ?? data['senderName'] ?? 'Unknown').toString(),
+            data['isVideo'] == true || data['isVideo'] == 'true',
+          );
+        }
+      });
+    } catch (e) {
+      debugPrint('Incoming-call notification payload could not be restored: $e');
+    }
+  }
+
   void _listenIncoming() {
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return;
@@ -2094,6 +2160,23 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
       final data = call.data()!;
       caller = (data['caller'] ?? caller).toString();
+      final callerUid = (data['callerUid'] ?? '').toString();
+      if (callerUid.isNotEmpty) {
+        try {
+          final profile = await FirebaseFirestore.instance
+              .collection('publicProfiles').doc(callerUid).get();
+          final profileData = profile.data() ?? <String, dynamic>{};
+          final displayName = (profileData['displayName'] ??
+                  profileData['name'] ?? profileData['username'] ?? '')
+              .toString().trim();
+          if (displayName.isNotEmpty) caller = displayName;
+        } catch (e) {
+          debugPrint('Caller profile lookup failed: $e');
+        }
+      }
+      if (caller.startsWith('user_') || caller.length > 28) {
+        caller = 'Hamza Jani user';
+      }
       isVideo = data['isVideo'] == true;
     } catch (e) {
       debugPrint('Checking incoming call failed: $e');
@@ -2107,6 +2190,27 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       debugPrint('Incoming ringtone failed: $e');
     }));
 
+    // Keep watching this specific call while the incoming dialog is ringing.
+    // If the caller hangs up (or the call is otherwise ended), dismiss the
+    // dialog and stop both the ringtone and its persistent notification.
+    var incomingDialogVisible = true;
+    final callStatusSub = FirebaseFirestore.instance
+        .collection('calls').doc(callId).snapshots().listen((doc) {
+      final status = doc.data()?['status'];
+      if (incomingDialogVisible &&
+          (status == 'ended' || status == 'missed' || status == 'rejected')) {
+        incomingDialogVisible = false;
+        unawaited(stopRingtone());
+        unawaited(localNotif.cancel(_callNotificationId(callId)));
+        if (mounted) {
+          final navigator = Navigator.of(context, rootNavigator: true);
+          if (navigator.canPop()) navigator.pop();
+        }
+      }
+    }, onError: (Object error) {
+      debugPrint('Incoming call cancellation listener failed: $error');
+    });
+
     showDialog<void>(
       context: context,
       barrierDismissible: false,
@@ -2119,6 +2223,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         onRejected: () async { await stopRingtone(); },
       ),
     ).then((_) async {
+      incomingDialogVisible = false;
+      await callStatusSub.cancel();
       _shownCalls.remove(callId);
       try { await localNotif.cancel(_callNotificationId(callId)); } catch (_) {}
     });
@@ -5272,12 +5378,23 @@ class _CallScreenState extends State<CallScreen> {
   Future<void> _init() async {
     try {
     if (mounted) setState(() => _callStatus = 'Preparing call...');
-    await _local.initialize(); await _remote.initialize();
+    // Prepare independent call resources together instead of waiting for each
+    // network/device operation in sequence. TURN settings and WebRTC policy
+    // remain unchanged; this only overlaps renderer, media and credential setup.
+    final setup = await Future.wait<dynamic>([
+      _local.initialize(),
+      _remote.initialize(),
+      navigator.mediaDevices.getUserMedia({
+        'audio': true,
+        'video': widget.isVideo ? {'facingMode': 'user'} : false,
+      }),
+      _loadIceServers(),
+    ]);
+    _localStream = setup[2] as MediaStream;
+    final iceServers = (setup[3] as List).cast<Map<String, dynamic>>();
+    _local.srcObject = _localStream;
     // Start calls on the private earpiece; the in-call button can switch to loudspeaker.
     await Helper.setSpeakerphoneOn(false);
-    _localStream = await navigator.mediaDevices.getUserMedia({'audio': true, 'video': widget.isVideo ? {'facingMode': 'user'} : false});
-    _local.srcObject = _localStream;
-    final iceServers = await _loadIceServers();
     _pc = await createPeerConnection({
       'iceServers': iceServers,
       // Use direct and relay candidates; TURN is selected when required.
