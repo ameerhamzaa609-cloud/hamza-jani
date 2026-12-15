@@ -2005,7 +2005,47 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         alert: true, badge: true, sound: true,
       );
       debugPrint('Notification permission: ${permission.authorizationStatus}');
-      try { final allowed = await _callAlertChannel.invokeMethod<bool>('canUseFullScreenIntent'); if (allowed == false && mounted) { ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: const Text('Enable full-screen notifications so incoming calls can appear over the lock screen.'), duration: const Duration(seconds: 20), action: SnackBarAction(label: 'ENABLE', onPressed: () async { try { await _callAlertChannel.invokeMethod<void>('openFullScreenIntentSettings'); } catch (e) { debugPrint('Opening full-screen settings failed: $e'); } }))); } } catch (e) { debugPrint('Full-screen permission check skipped: $e'); }
+      try {
+        final allowed = await _callAlertChannel.invokeMethod<bool>('canUseFullScreenIntent');
+        if (allowed == false && mounted) {
+          await showDialog<void>(
+            context: context,
+            barrierDismissible: true,
+            builder: (dialogContext) => AlertDialog(
+              backgroundColor: const Color(0xFF171717),
+              title: const Text(
+                'Allow full-screen incoming calls',
+                style: TextStyle(color: Color(0xFFD4AF37)),
+              ),
+              content: const Text(
+                'Android is currently limiting Hamza Jani to ordinary notifications. '
+                'To show the incoming-call screen over the lock screen, enable '
+                '"Allow full-screen notifications" for Hamza Jani in Android settings.',
+                style: TextStyle(color: Colors.white),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  child: const Text('LATER'),
+                ),
+                ElevatedButton(
+                  onPressed: () async {
+                    Navigator.of(dialogContext).pop();
+                    try {
+                      await _callAlertChannel.invokeMethod<void>('openFullScreenIntentSettings');
+                    } catch (e) {
+                      debugPrint('Opening full-screen settings failed: $e');
+                    }
+                  },
+                  child: const Text('OPEN SETTINGS'),
+                ),
+              ],
+            ),
+          );
+        }
+      } catch (e) {
+        debugPrint('Full-screen permission check skipped: $e');
+      }
 
       // Register the current token and retry transient Firestore/network failures.
       await _saveFcmTokenForCurrentUser();
