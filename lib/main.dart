@@ -2000,53 +2000,28 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Future<void> _setupPush() async {
     try {
+      // A full-screen local notification launches MainActivity, not an FCM
+      // notification tap. Restore its payload here so the existing in-app
+      // answer/reject UI is displayed after Android brings the app forward.
+      await localNotif.initialize(
+        const InitializationSettings(
+          android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+        ),
+        onDidReceiveNotificationResponse: (response) {
+          _openIncomingCallFromLocalPayload(response.payload);
+        },
+      );
+      final launchDetails = await localNotif.getNotificationAppLaunchDetails();
+      if (launchDetails?.didNotificationLaunchApp == true) {
+        _openIncomingCallFromLocalPayload(
+          launchDetails?.notificationResponse?.payload,
+        );
+      }
       await FirebaseMessaging.instance.setAutoInitEnabled(true);
       final permission = await FirebaseMessaging.instance.requestPermission(
         alert: true, badge: true, sound: true,
       );
       debugPrint('Notification permission: ${permission.authorizationStatus}');
-      try {
-        final allowed = await _callAlertChannel.invokeMethod<bool>('canUseFullScreenIntent');
-        if (allowed == false && mounted) {
-          await showDialog<void>(
-            context: context,
-            barrierDismissible: true,
-            builder: (dialogContext) => AlertDialog(
-              backgroundColor: const Color(0xFF171717),
-              title: const Text(
-                'Allow full-screen incoming calls',
-                style: TextStyle(color: Color(0xFFD4AF37)),
-              ),
-              content: const Text(
-                'Android is currently limiting Hamza Jani to ordinary notifications. '
-                'To show the incoming-call screen over the lock screen, enable '
-                '"Allow full-screen notifications" for Hamza Jani in Android settings.',
-                style: TextStyle(color: Colors.white),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.of(dialogContext).pop(),
-                  child: const Text('LATER'),
-                ),
-                ElevatedButton(
-                  onPressed: () async {
-                    Navigator.of(dialogContext).pop();
-                    try {
-                      await _callAlertChannel.invokeMethod<void>('openFullScreenIntentSettings');
-                    } catch (e) {
-                      debugPrint('Opening full-screen settings failed: $e');
-                    }
-                  },
-                  child: const Text('OPEN SETTINGS'),
-                ),
-              ],
-            ),
-          );
-        }
-      } catch (e) {
-        debugPrint('Full-screen permission check skipped: $e');
-      }
-
       // Register the current token and retry transient Firestore/network failures.
       await _saveFcmTokenForCurrentUser();
 
@@ -2125,6 +2100,26 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         );
       }
     } catch (e) { debugPrint('Push setup: $e'); }
+  }
+
+  void _openIncomingCallFromLocalPayload(String? payload) {
+    if (!mounted || payload == null || payload.isEmpty) return;
+    try {
+      final data = jsonDecode(payload) as Map<String, dynamic>;
+      final callId = (data['callId'] ?? '').toString();
+      if (callId.isEmpty || data['type'] != 'call') return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _showIncoming(
+            callId,
+            (data['caller'] ?? data['senderName'] ?? 'Unknown').toString(),
+            data['isVideo'] == true || data['isVideo'] == 'true',
+          );
+        }
+      });
+    } catch (e) {
+      debugPrint('Incoming-call notification payload could not be restored: $e');
+    }
   }
 
   void _listenIncoming() {
