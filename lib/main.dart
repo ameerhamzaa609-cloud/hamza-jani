@@ -2165,6 +2165,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     playSound: false,
                   ),
                 ),
+                payload: jsonEncode(msg.data),
               );
             } catch (e) {
               debugPrint('Message notification failed: $e');
@@ -2175,18 +2176,25 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       FirebaseMessaging.onMessageOpenedApp.listen((msg) {
         if (msg.data['type'] == 'call') {
           _showIncoming(msg.data['callId'] ?? '', msg.data['caller'] ?? 'Unknown', msg.data['isVideo'] == 'true');
+        } else if (msg.data['type'] == 'message' || msg.data.containsKey('messageId')) {
+          unawaited(_openMessageChatFromNotification(msg.data));
         }
       });
 
-      // If Android launched the app from a call notification after it was
-      // terminated, open the incoming-call flow once the app is ready.
+      // Restore the correct destination when Android starts the app from a
+      // notification tap after the process was terminated.
       final initialMessage = await FirebaseMessaging.instance.getInitialMessage();
-      if (initialMessage != null && initialMessage.data['type'] == 'call') {
-        _showIncoming(
-          initialMessage.data['callId'] ?? '',
-          initialMessage.data['caller'] ?? 'Unknown',
-          initialMessage.data['isVideo'] == 'true',
-        );
+      if (initialMessage != null) {
+        if (initialMessage.data['type'] == 'call') {
+          _showIncoming(
+            initialMessage.data['callId'] ?? '',
+            initialMessage.data['caller'] ?? 'Unknown',
+            initialMessage.data['isVideo'] == 'true',
+          );
+        } else if (initialMessage.data['type'] == 'message' ||
+            initialMessage.data.containsKey('messageId')) {
+          unawaited(_openMessageChatFromNotification(initialMessage.data));
+        }
       }
     } catch (e) { debugPrint('Push setup: $e'); }
   }
@@ -2195,6 +2203,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (!mounted || payload == null || payload.isEmpty) return;
     try {
       final data = jsonDecode(payload) as Map<String, dynamic>;
+      if (data['type'] == 'message' || data.containsKey('messageId')) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) unawaited(_openMessageChatFromNotification(data));
+        });
+        return;
+      }
       final callId = (data['callId'] ?? '').toString();
       if (callId.isEmpty || data['type'] != 'call') return;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -2208,6 +2222,65 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       });
     } catch (e) {
       debugPrint('Incoming-call notification payload could not be restored: $e');
+    }
+  }
+
+  Future<void> _openMessageChatFromNotification(Map<String, dynamic> notificationData) async {
+    final chatId = (notificationData['chatId'] ?? '').toString().trim();
+    final currentUser = FirebaseAuth.instance.currentUser;
+    if (!mounted || currentUser == null || chatId.isEmpty) return;
+    try {
+      final chat = await FirebaseFirestore.instance.collection('chats').doc(chatId).get()
+          .timeout(const Duration(seconds: 12));
+      final chatData = chat.data();
+      if (!chat.exists || chatData == null) {
+        throw StateError('This conversation is no longer available.');
+      }
+      final rawUids = chatData['participantUids'];
+      final rawNames = chatData['participants'];
+      if (rawUids is! List || rawUids.length != 2) {
+        throw StateError('The conversation participants could not be identified.');
+      }
+      final myIndex = rawUids.indexWhere((uid) => uid.toString() == currentUser.uid);
+      if (myIndex < 0) {
+        throw StateError('You are not a participant in this conversation.');
+      }
+      final otherIndex = myIndex == 0 ? 1 : 0;
+      final otherUid = rawUids[otherIndex].toString();
+      var otherName = rawNames is List && rawNames.length == 2
+          ? rawNames[otherIndex].toString().trim()
+          : '';
+      if (otherUid.isEmpty || otherUid == currentUser.uid) {
+        throw StateError('The other participant could not be identified.');
+      }
+      if (otherName.isEmpty || otherName == otherUid) {
+        final profile = await FirebaseFirestore.instance
+            .collection('publicProfiles').doc(otherUid).get()
+            .timeout(const Duration(seconds: 8));
+        final profileData = profile.data() ?? <String, dynamic>{};
+        otherName = (profileData['username'] ?? profileData['displayName'] ?? '')
+            .toString().trim();
+      }
+      if (otherName.isEmpty) {
+        throw StateError('The other participant profile could not be loaded.');
+      }
+      final myUsername = await _ensureOwnChatUsername()
+          .timeout(const Duration(seconds: 12));
+      if (!mounted) return;
+      await Navigator.push(context, MaterialPageRoute(
+        builder: (_) => ChatScreen(
+          myName: myUsername,
+          otherName: otherName,
+          otherUid: otherUid,
+        ),
+      ));
+    } catch (e) {
+      debugPrint('Opening chat from message notification failed: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not open message chat: $e')),
+        );
+      }
     }
   }
 
@@ -3870,8 +3943,14 @@ class _ChatScreenState extends State<ChatScreen> {
     final original = (data['text'] ?? '').toString().trim();
     if (original.isEmpty) return;
     try {
-      final settings = await FirebaseFirestore.instance.collection('users').doc(widget.myName).get();
-      final language = (settings.data()?['preferredLanguage'] ?? 'English').toString();
+      final currentUser = FirebaseAuth.instance.currentUser;
+      if (currentUser == null) throw StateError('Please sign in again.');
+      final settings = await FirebaseFirestore.instance.collection('users')
+          .where('uid', isEqualTo: currentUser.uid).limit(1).get()
+          .timeout(const Duration(seconds: 8));
+      final language = (settings.docs.isNotEmpty
+          ? settings.docs.first.data()['preferredLanguage'] ?? 'English'
+          : 'English').toString();
       final callable = FirebaseFunctions.instance.httpsCallable('translateMessage');
       final result = await callable.call({'text': original, 'targetLanguage': language});
       final response = result.data;
@@ -5481,6 +5560,8 @@ class _CallScreenState extends State<CallScreen> {
   String? _turnDiagnostic;
   StreamSubscription? _callSub; StreamSubscription? _candSub;
   Timer? _callTimeout;
+  Timer? _mediaTimeout;
+  bool _remoteMediaReceived = false;
   bool _remoteDescriptionReady = false;
   bool _handlingOffer = false;
   bool _handlingAnswer = false;
@@ -5503,7 +5584,8 @@ class _CallScreenState extends State<CallScreen> {
       if (!_connected && mounted) {
         try {
           await FirebaseFirestore.instance.collection('calls').doc(widget.callId)
-              .set({'status': 'missed', 'endedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true));
+              .set({'status': 'missed', 'endedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true))
+              .timeout(const Duration(seconds: 3));
         } catch (e) { debugPrint('Call timeout update failed: $e'); }
         _endLocal();
       }
@@ -5548,8 +5630,13 @@ class _CallScreenState extends State<CallScreen> {
     });
     _pc!.onTrack = (e) {
       debugPrint('WebRTC remote track received: ${e.track.kind}, streams=${e.streams.length}');
+      _remoteMediaReceived = true;
+      _mediaTimeout?.cancel();
       if (e.streams.isNotEmpty && mounted) {
-        setState(() => _remote.srcObject = e.streams[0]);
+        setState(() {
+          _remote.srcObject = e.streams[0];
+          _callStatus = 'Connected';
+        });
       }
     };
     _pc!.onIceConnectionState = (state) {
@@ -5579,8 +5666,20 @@ class _CallScreenState extends State<CallScreen> {
       debugPrint('WebRTC peer connection state: $state');
       if (state == RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
         _callTimeout?.cancel();
+        _mediaTimeout?.cancel();
+        if (!_remoteMediaReceived) {
+          _mediaTimeout = Timer(const Duration(seconds: 25), () {
+            if (!_remoteMediaReceived && mounted && !_ending) {
+              setState(() => _callStatus = 'The network connected, but remote audio/video did not arrive. Ending this failed call.');
+              unawaited(_markCallMissedAndEnd());
+            }
+          });
+        }
         unawaited(stopRingtone());
-        setState(() { _connected = true; _callStatus = 'Connected'; });
+        setState(() {
+          _connected = true;
+          _callStatus = _remoteMediaReceived ? 'Connected' : 'Network connected; waiting for media...';
+        });
         unawaited(FirebaseFirestore.instance.collection('calls').doc(widget.callId)
             .set({'status': 'connected', 'connectedAt': FieldValue.serverTimestamp()},
                 SetOptions(merge: true))
@@ -5984,18 +6083,65 @@ class _CallScreenState extends State<CallScreen> {
   }
 
   Future<void> _endCall() async {
-    await stopRingtone();
-    await FirebaseFirestore.instance.collection('calls').doc(widget.callId).set({'status': 'ended'}, SetOptions(merge: true));
-    _endLocal();
-  }
-  void _endLocal() async {
     if (_ending) return;
     _ending = true;
-    await stopRingtone();
+    try {
+      await stopRingtone().timeout(const Duration(seconds: 2));
+    } catch (e) {
+      debugPrint('Stopping ringtone during hang-up failed: $e');
+    }
+    try {
+      await FirebaseFirestore.instance.collection('calls').doc(widget.callId)
+          .set({'status': 'ended', 'endedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true))
+          .timeout(const Duration(seconds: 3));
+    } catch (e) {
+      // Always leave the call screen locally, even if Firestore is offline.
+      debugPrint('Saving call end status failed; closing locally: $e');
+    } finally {
+      await _cleanupCallScreen();
+    }
+  }
+
+  Future<void> _markCallMissedAndEnd() async {
+    if (_ending) return;
+    try {
+      await FirebaseFirestore.instance.collection('calls').doc(widget.callId)
+          .set({'status': 'missed', 'endedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true))
+          .timeout(const Duration(seconds: 3));
+    } catch (e) {
+      debugPrint('Saving failed-media call status failed: $e');
+    } finally {
+      _endLocal();
+    }
+  }
+
+  void _endLocal() {
+    if (_ending) return;
+    _ending = true;
+    unawaited(_cleanupCallScreen());
+  }
+
+  Future<void> _cleanupCallScreen() async {
     _callTimeout?.cancel();
-    await _callSub?.cancel(); await _candSub?.cancel();
-    await _pc?.close(); await _localStream?.dispose();
-    _local.dispose(); _remote.dispose();
+    _mediaTimeout?.cancel();
+    try { await stopRingtone().timeout(const Duration(seconds: 2)); }
+    catch (e) { debugPrint('Ringtone cleanup failed: $e'); }
+    final callSub = _callSub;
+    final candSub = _candSub;
+    _callSub = null;
+    _candSub = null;
+    try { await callSub?.cancel().timeout(const Duration(seconds: 2)); }
+    catch (e) { debugPrint('Call listener cleanup failed: $e'); }
+    try { await candSub?.cancel().timeout(const Duration(seconds: 2)); }
+    catch (e) { debugPrint('Candidate listener cleanup failed: $e'); }
+    try { await _pc?.close().timeout(const Duration(seconds: 3)); }
+    catch (e) { debugPrint('Peer connection cleanup failed: $e'); }
+    try { await _localStream?.dispose().timeout(const Duration(seconds: 3)); }
+    catch (e) { debugPrint('Local media cleanup failed: $e'); }
+    try { await _local.dispose().timeout(const Duration(seconds: 2)); }
+    catch (e) { debugPrint('Local renderer cleanup failed: $e'); }
+    try { await _remote.dispose().timeout(const Duration(seconds: 2)); }
+    catch (e) { debugPrint('Remote renderer cleanup failed: $e'); }
     await _disableCallScreenWakeLock();
     if (mounted && Navigator.of(context).canPop()) Navigator.pop(context);
   }
