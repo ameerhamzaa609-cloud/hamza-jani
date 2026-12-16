@@ -6,6 +6,24 @@ plugins {
     id "com.google.gms.google-services"
 }
 
+// Release signing is supplied through CI secrets. Without all four values,
+// release artifacts intentionally fall back to the debug key for testing only.
+def releaseStoreFilePath = System.getenv("ANDROID_KEYSTORE_PATH")
+def releaseStorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+def releaseKeyAlias = System.getenv("ANDROID_KEY_ALIAS")
+def releaseKeyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+def releaseSigningValues = [
+    releaseStoreFilePath,
+    releaseStorePassword,
+    releaseKeyAlias,
+    releaseKeyPassword
+]
+def hasReleaseSigning = releaseSigningValues.every { it != null && !it.trim().isEmpty() }
+def hasPartialReleaseSigning = releaseSigningValues.any { it != null && !it.trim().isEmpty() }
+if (hasPartialReleaseSigning && !hasReleaseSigning) {
+    throw new GradleException("Android release signing is incomplete. Configure ANDROID_KEYSTORE_PATH, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD.")
+}
+
 android {
     namespace = "com.example.hamza_jani"
     compileSdk = 36
@@ -29,9 +47,20 @@ android {
         versionName = "1.0.0"
     }
 
+    signingConfigs {
+        release {
+            if (hasReleaseSigning) {
+                storeFile file(releaseStoreFilePath)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
-            signingConfig = signingConfigs.debug
+            signingConfig = hasReleaseSigning ? signingConfigs.release : signingConfigs.debug
         }
     }
 }
