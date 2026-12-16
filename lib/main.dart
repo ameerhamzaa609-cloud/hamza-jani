@@ -87,7 +87,7 @@ Uint8List _makeMessageToneWav() {
   const sampleRate = 16000;
   const seconds = 0.85;
   final sampleCount = (sampleRate * seconds).round();
-  const dataLength = sampleCount * 2;
+  final dataLength = sampleCount * 2;
   final bytes = Uint8List(44 + dataLength);
   final header = ByteData.sublistView(bytes);
   void writeText(int offset, String value) {
