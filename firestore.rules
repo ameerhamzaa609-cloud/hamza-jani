@@ -61,11 +61,13 @@ service cloud.firestore {
         && uid == request.auth.uid
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.keys().hasOnly([
-          'uid', 'username', 'displayName', 'displayNameLower', 'photoUrl', 'coverPhotoUrl', 'online',
+          'uid', 'username', 'displayName', 'displayNameLower', 'photoUrl', 'coverPhotoUrl', 'online', 'lastSeen',
           'discoverableByPhone', 'phoneNumber', 'phoneSearch'
         ])
         && (!('coverPhotoUrl' in request.resource.data)
           || request.resource.data.coverPhotoUrl is string)
+        && (!('lastSeen' in request.resource.data)
+          || request.resource.data.lastSeen is timestamp)
         && (
           request.resource.data.discoverableByPhone == true
           || (
