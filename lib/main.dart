@@ -1870,6 +1870,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   String _search = '';
   StreamSubscription? _incomingSub;
   Set<String> _shownCalls = {};
+  String? _activeIncomingCallId;
   bool _contactsLoading = false;
   bool _contactsPermissionDenied = false;
   String? _contactsError;
@@ -2316,12 +2317,50 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           Filter('participantUid2', isEqualTo: uid),
         ))
         .snapshots().listen((snap) {
-      for (final doc in snap.docs) {
+      final pending = snap.docs.where((doc) {
         final data = doc.data();
-        if (data['calleeUid'] == uid && data['status'] == 'calling' &&
-            _isFreshIncomingCall(data)) {
-          _showIncoming(doc.id, (data['caller'] ?? 'Unknown').toString(), data['isVideo'] == true);
-        }
+        return data['calleeUid'] == uid &&
+            data['status'] == 'calling' &&
+            _isFreshIncomingCall(data);
+      }).toList();
+
+      // When the app reconnects, several unanswered call documents may have
+      // accumulated. Ring only the newest one; record earlier attempts as
+      // missed instead of opening a stack of incoming-call dialogs.
+      pending.sort((a, b) {
+        final aTime = (a.data()['createdAt'] as Timestamp).millisecondsSinceEpoch;
+        final bTime = (b.data()['createdAt'] as Timestamp).millisecondsSinceEpoch;
+        return bTime.compareTo(aTime);
+      });
+
+      final activeCallId = _activeIncomingCallId;
+      final selected = activeCallId == null && pending.isNotEmpty
+          ? pending.first
+          : null;
+      final superseded = activeCallId == null
+          ? pending.skip(1)
+          : pending.where((doc) => doc.id != activeCallId);
+
+      for (final oldCall in superseded) {
+        unawaited(() async {
+          try {
+            await oldCall.reference.set({
+              'status': 'missed',
+              'endedAt': FieldValue.serverTimestamp(),
+            }, SetOptions(merge: true)).timeout(const Duration(seconds: 3));
+          } catch (e) {
+            debugPrint('Could not mark superseded call ${oldCall.id} missed: $e');
+          }
+        }());
+      }
+
+      if (selected != null) {
+        final data = selected.data();
+        _showIncoming(
+          selected.id,
+          (data['caller'] ?? 'Unknown').toString(),
+          data['isVideo'] == true,
+        );
       }
     }, onError: (Object error) {
       debugPrint('Incoming call listener failed: $error');
@@ -2333,6 +2372,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Future<void> _showIncoming(String callId, String caller, bool isVideo) async {
     if (!mounted || callId.isEmpty || _shownCalls.contains(callId)) return;
+    if (_activeIncomingCallId != null && _activeIncomingCallId != callId) return;
+    _activeIncomingCallId = callId;
     _shownCalls.add(callId);
 
     // Ignore stale push notifications or calls already answered elsewhere.
@@ -2342,6 +2383,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (!mounted || !call.exists || callData == null ||
           callData['status'] != 'calling' || !_isFreshIncomingCall(callData)) {
         _shownCalls.remove(callId);
+        if (_activeIncomingCallId == callId) _activeIncomingCallId = null;
         try { await localNotif.cancel(_callNotificationId(callId)); } catch (_) {}
         return;
       }
@@ -2368,6 +2410,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     } catch (e) {
       debugPrint('Checking incoming call failed: $e');
       _shownCalls.remove(callId);
+      if (_activeIncomingCallId == callId) _activeIncomingCallId = null;
       return;
     }
 
@@ -2413,6 +2456,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       incomingDialogVisible = false;
       await callStatusSub.cancel();
       _shownCalls.remove(callId);
+      if (_activeIncomingCallId == callId) _activeIncomingCallId = null;
       try { await localNotif.cancel(_callNotificationId(callId)); } catch (_) {}
     });
 
@@ -3616,7 +3660,7 @@ class IncomingCallDialog extends StatelessWidget {
               children: [
                 FloatingActionButton.large(backgroundColor: Colors.red, onPressed: () async {
                   onRejected();
-                  await FirebaseFirestore.instance.collection('calls').doc(callId).set({'status': 'ended'}, SetOptions(merge: true));
+                  await FirebaseFirestore.instance.collection('calls').doc(callId).set({'status': 'rejected', 'endedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true));
                   Navigator.pop(context);
                 }, child: const Icon(Icons.call_end, color: Colors.white)),
                 FloatingActionButton.large(backgroundColor: const Color(0xFFD4AF37), onPressed: () async {
