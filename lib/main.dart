@@ -2115,18 +2115,25 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       FirebaseMessaging.onMessageOpenedApp.listen((msg) {
         if (msg.data['type'] == 'call') {
           _showIncoming(msg.data['callId'] ?? '', msg.data['caller'] ?? 'Unknown', msg.data['isVideo'] == 'true');
+        } else if (msg.data['type'] == 'message' || msg.data.containsKey('messageId')) {
+          unawaited(_openMessageChatFromNotification(msg.data));
         }
       });
 
-      // If Android launched the app from a call notification after it was
-      // terminated, open the incoming-call flow once the app is ready.
+      // If Android launched the app from a notification after it was
+      // terminated, restore the corresponding call or chat.
       final initialMessage = await FirebaseMessaging.instance.getInitialMessage();
-      if (initialMessage != null && initialMessage.data['type'] == 'call') {
-        _showIncoming(
-          initialMessage.data['callId'] ?? '',
-          initialMessage.data['caller'] ?? 'Unknown',
-          initialMessage.data['isVideo'] == 'true',
-        );
+      if (initialMessage != null) {
+        if (initialMessage.data['type'] == 'call') {
+          _showIncoming(
+            initialMessage.data['callId'] ?? '',
+            initialMessage.data['caller'] ?? 'Unknown',
+            initialMessage.data['isVideo'] == 'true',
+          );
+        } else if (initialMessage.data['type'] == 'message' ||
+            initialMessage.data.containsKey('messageId')) {
+          unawaited(_openMessageChatFromNotification(initialMessage.data));
+        }
       }
     } catch (e) { debugPrint('Push setup: $e'); }
   }
@@ -2135,6 +2142,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (!mounted || payload == null || payload.isEmpty) return;
     try {
       final data = jsonDecode(payload) as Map<String, dynamic>;
+      if (data['type'] == 'message' || data.containsKey('messageId')) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) unawaited(_openMessageChatFromNotification(data));
+        });
+        return;
+      }
       final callId = (data['callId'] ?? '').toString();
       if (callId.isEmpty || data['type'] != 'call') return;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -2147,7 +2160,63 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         }
       });
     } catch (e) {
-      debugPrint('Incoming-call notification payload could not be restored: $e');
+      debugPrint('Notification payload could not be restored: $e');
+    }
+  }
+
+  Future<void> _openMessageChatFromNotification(Map<String, dynamic> notificationData) async {
+    final chatId = (notificationData['chatId'] ?? '').toString().trim();
+    final currentUser = FirebaseAuth.instance.currentUser;
+    if (!mounted || currentUser == null || chatId.isEmpty) return;
+    try {
+      final chat = await FirebaseFirestore.instance.collection('chats').doc(chatId).get();
+      final chatData = chat.data();
+      if (!chat.exists || chatData == null) {
+        throw StateError('This conversation is no longer available.');
+      }
+      final rawUids = chatData['participantUids'];
+      final rawNames = chatData['participants'];
+      if (rawUids is! List || rawUids.length != 2) {
+        throw StateError('The conversation participants could not be identified.');
+      }
+      final myIndex = rawUids.indexWhere((uid) => uid.toString() == currentUser.uid);
+      if (myIndex < 0) {
+        throw StateError('You are not a participant in this conversation.');
+      }
+      final otherIndex = myIndex == 0 ? 1 : 0;
+      final otherUid = rawUids[otherIndex].toString();
+      var otherName = rawNames is List && rawNames.length == 2
+          ? rawNames[otherIndex].toString().trim()
+          : '';
+      if (otherUid.isEmpty || otherUid == currentUser.uid) {
+        throw StateError('The other participant could not be identified.');
+      }
+      if (otherName.isEmpty || otherName == otherUid) {
+        final profile = await FirebaseFirestore.instance
+            .collection('publicProfiles').doc(otherUid).get();
+        final profileData = profile.data() ?? <String, dynamic>{};
+        otherName = (profileData['username'] ?? profileData['displayName'] ?? '')
+            .toString().trim();
+      }
+      if (otherName.isEmpty) {
+        throw StateError('The other participant profile could not be loaded.');
+      }
+      final myUsername = await _ensureOwnChatUsername();
+      if (!mounted) return;
+      await Navigator.push(context, MaterialPageRoute(
+        builder: (_) => ChatScreen(
+          myName: myUsername,
+          otherName: otherName,
+          otherUid: otherUid,
+        ),
+      ));
+    } catch (e) {
+      debugPrint('Opening chat from message notification failed: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not open message chat: $e')),
+        );
+      }
     }
   }
 
