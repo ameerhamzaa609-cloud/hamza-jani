@@ -1879,6 +1879,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Map<String, String> _contactNamesByUid = {};
   Future<List<Map<String, dynamic>>>? _emailSearchFuture;
   String? _emailSearchValue;
+  Future<String>? _ownChatUsernameFuture;
   Timer? _presenceHeartbeat;
   StreamSubscription<User?>? _authStatePushSub;
   StreamSubscription<String>? _fcmTokenRefreshSub;
@@ -1908,6 +1909,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _listenIncoming();
     unawaited(_loadBiometricLock());
     unawaited(_ensureEmailDirectoryEntry());
+    // Warm the signed-in username lookup while the home screen is visible.
+    // Chat taps can then navigate without waiting for an Auth reload/profile read.
+    unawaited(_ensureOwnChatUsername().catchError((Object e) {
+      debugPrint('Own chat username preload deferred: $e');
+      return '';
+    }));
   }
 
   Future<void> _updatePresence(bool online) async {
@@ -2015,30 +2022,31 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
-  // Chat entry must wait for the signed-in user's public identity to exist.
-  // Startup profile publication is asynchronous, so tapping a chat immediately
-  // after launch must not race it and show "username is not ready".
-  Future<String> _ensureOwnChatUsername() async {
-    final initialUser = FirebaseAuth.instance.currentUser;
-    if (initialUser == null) throw StateError('Please sign in again.');
-    await initialUser.reload();
-    final user = FirebaseAuth.instance.currentUser ?? initialUser;
-    final db = FirebaseFirestore.instance;
-    var profile = await db.collection('publicProfiles').doc(user.uid).get();
-    var username = (profile.data()?['username'] ?? '').toString().trim().toLowerCase();
+  // Resolve the signed-in username once and reuse it for chat navigation.
+  // Auth reload and verified-email publishing already run in the background;
+  // repeating them for every chat tap caused avoidable navigation delays.
+  Future<String> _ensureOwnChatUsername() {
+    final cached = _ownChatUsernameFuture;
+    if (cached != null) return cached;
+    final future = _loadOwnChatUsername();
+    final guarded = future.catchError((Object error, StackTrace stackTrace) {
+      _ownChatUsernameFuture = null;
+      Error.throwWithStackTrace(error, stackTrace);
+    });
+    _ownChatUsernameFuture = guarded;
+    return guarded;
+  }
 
-    final email = (user.email ?? '').trim().toLowerCase();
-    if (username.isEmpty && user.emailVerified &&
-        email.isNotEmpty && !email.endsWith('@hamzajani.app')) {
-      await user.getIdToken(true);
-      await _publishVerifiedEmailProfile(user);
-      profile = await db.collection('publicProfiles').doc(user.uid).get();
-      username = (profile.data()?['username'] ?? '').toString().trim().toLowerCase();
-    }
-
+  Future<String> _loadOwnChatUsername() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) throw StateError('Please sign in again.');
+    final profile = await FirebaseFirestore.instance
+        .collection('publicProfiles').doc(user.uid).get()
+        .timeout(const Duration(seconds: 8));
+    final username = (profile.data()?['username'] ?? '').toString().trim().toLowerCase();
     if (username.isEmpty) {
       throw StateError(
-        'Your account profile is incomplete. Open Profile and save your username, then try again.',
+        'Your account profile is still being prepared. Please try again in a moment.',
       );
     }
     return username;
@@ -3188,9 +3196,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   icon: const Icon(Icons.chat, color: Color(0xFFD4AF37)),
                   onPressed: username.isEmpty ? null : () async {
                     try {
-                      await _saveContactSearchResult(person);
                       final currentUser = FirebaseAuth.instance.currentUser;
                       if (currentUser == null) throw StateError('Please sign in again.');
+                      // Save the contact in the background; it must not block
+                      // opening the conversation.
+                      unawaited(_saveContactSearchResult(person).catchError((Object e) {
+                        debugPrint('Background saved-contact update failed: $e');
+                      }));
                       final myUsername = await _ensureOwnChatUsername();
                       if (!mounted) return;
                       await Navigator.push(context, MaterialPageRoute(
@@ -3764,24 +3776,101 @@ class _ChatScreenState extends State<ChatScreen> {
       final me = FirebaseAuth.instance.currentUser;
       if (me == null) throw StateError('Please sign in again.');
       final otherUid = await _otherUidFuture;
-      // Keep participant order identical on both devices for this chat ID.
+      if (otherUid == me.uid) {
+        throw StateError('You cannot chat with your own account.');
+      }
+
+      // Use the existing deterministic chat ID and keep new-chat creation
+      // on the normal Firestore create path. Existing chats may have been
+      // written with the opposite participant order by an older app build.
       final ordered = <MapEntry<String, String>>[
         MapEntry(widget.myName.trim().toLowerCase(), me.uid),
         MapEntry(widget.otherName.trim().toLowerCase(), otherUid),
       ]..sort((a, b) => a.key.compareTo(b.key));
-      debugPrint('Chat setup: resolved both participant UIDs; writing chat $chatId.');
-      await FirebaseFirestore.instance.collection('chats').doc(chatId).set({
-        'participants': ordered.map((entry) => entry.key).toList(),
-        'participantUids': ordered.map((entry) => entry.value).toList(),
-        'participantUid1': ordered[0].value,
-        'participantUid2': ordered[1].value,
-        'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true)).timeout(
-        const Duration(seconds: 15),
-        onTimeout: () => throw TimeoutException(
-          'Firebase did not confirm secure-chat setup within 15 seconds. Check the internet connection and Firestore access, then try again.',
-        ),
-      );
+      final chatRef = FirebaseFirestore.instance.collection('chats').doc(chatId);
+
+      try {
+        await chatRef.set({
+          'participants': ordered.map((entry) => entry.key).toList(),
+          'participantUids': ordered.map((entry) => entry.value).toList(),
+          'participantUid1': ordered[0].value,
+          'participantUid2': ordered[1].value,
+          'updatedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true)).timeout(
+          const Duration(seconds: 15),
+          onTimeout: () => throw TimeoutException(
+            'Firebase did not confirm secure-chat setup within 15 seconds. Check the connection and Firestore access, then try again.',
+          ),
+        );
+      } on FirebaseException catch (writeError) {
+        // A legacy chat may already exist with participant arrays in the
+        // opposite order. The rules correctly reject changing those arrays.
+        // Read it only after the attempted create/update is rejected, so a
+        // brand-new chat does not need permission to read a missing document.
+        if (writeError.code != 'permission-denied') rethrow;
+        final existing = await chatRef.get().timeout(
+          const Duration(seconds: 10),
+          onTimeout: () => throw TimeoutException(
+            'Firebase could not verify the existing chat within 10 seconds. Check the connection and Firestore access, then try again.',
+          ),
+        );
+        final data = existing.data();
+        if (!existing.exists || data == null) rethrow;
+
+        final rawUids = data['participantUids'];
+        if (rawUids is! List || rawUids.length != 2) {
+          throw StateError(
+            'This existing chat is missing its secure participant records. It cannot be opened safely yet.',
+          );
+        }
+        final existingUids = rawUids.map((uid) => uid.toString()).toList();
+        final expectedUids = <String>{me.uid, otherUid};
+        if (existingUids.toSet().length != 2 ||
+            existingUids.toSet().difference(expectedUids).isNotEmpty ||
+            expectedUids.difference(existingUids.toSet()).isNotEmpty) {
+          throw StateError(
+            'This chat is linked to different accounts. No messages were changed.',
+          );
+        }
+
+        final first = data['participantUid1'];
+        final second = data['participantUid2'];
+        final firstValid = first is String && existingUids.contains(first);
+        final secondValid = second is String &&
+            existingUids.contains(second) && second != first;
+        if ((first != null && !firstValid) ||
+            (second != null && !secondValid)) {
+          throw StateError(
+            'This chat has conflicting participant records and needs a safe repair.',
+          );
+        }
+
+        // Backfill only absent scalar fields. Never change the existing
+        // participant arrays or an already-established UID order.
+        if (!firstValid || !secondValid) {
+          final resolvedFirst = firstValid
+              ? first
+              : existingUids.firstWhere((uid) => uid != second);
+          final resolvedSecond = secondValid
+              ? second
+              : existingUids.firstWhere((uid) => uid != resolvedFirst);
+          final patch = <String, dynamic>{
+            if (!firstValid) 'participantUid1': resolvedFirst,
+            if (!secondValid) 'participantUid2': resolvedSecond,
+          };
+          await chatRef.set(patch, SetOptions(merge: true)).timeout(
+            const Duration(seconds: 15),
+            onTimeout: () => throw TimeoutException(
+              'Firebase did not confirm the secure chat repair within 15 seconds. Check Firestore access, then try again.',
+            ),
+          );
+        } else {
+          // The existing chat is already secured for these two accounts.
+          // Skip the conflicting rewrite and open it without changing data.
+          debugPrint('Chat setup: reusing existing secure chat $chatId.');
+        }
+      }
+
       debugPrint('Chat setup: Firestore chat $chatId is ready.');
       if (mounted) {
         setState(() {
@@ -3799,7 +3888,6 @@ class _ChatScreenState extends State<ChatScreen> {
       }
     }
   }
-
   @override
   void dispose() {
     _presenceRefreshTimer?.cancel();
