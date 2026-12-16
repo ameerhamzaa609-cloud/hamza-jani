@@ -3335,12 +3335,26 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           itemCount: historyDocs.length,
           itemBuilder: (c, i) {
             final d = historyDocs[i];
-            final other = (d['caller'] == myName) ? d['callee'] : d['caller'];
+            final currentUid = FirebaseAuth.instance.currentUser?.uid ?? '';
+            final callerUid = (d['callerUid'] ?? '').toString();
+            final calleeUid = (d['calleeUid'] ?? '').toString();
+            final isOutgoing = callerUid.isNotEmpty
+                ? callerUid == currentUid
+                : d['caller'] == myName;
+            final other = isOutgoing ? d['callee'] : d['caller'];
+            final otherUid = isOutgoing ? calleeUid : callerUid;
             return ListTile(
               leading: Icon(d['isVideo'] == true ? Icons.videocam : Icons.call, color: const Color(0xFFD4AF37)),
               title: Text(other.toString()),
               subtitle: Text('${d['caller']} → ${d['callee']} • ${d['status'] ?? ''}'),
-              trailing: IconButton(icon: const Icon(Icons.call), onPressed: () => _startCall(other.toString(), d['isVideo'] == true)),
+              trailing: IconButton(
+                icon: const Icon(Icons.call),
+                onPressed: () => _startCall(
+                  other.toString(),
+                  d['isVideo'] == true,
+                  targetUid: otherUid.isNotEmpty ? otherUid : null,
+                ),
+              ),
             );
           },
         );
@@ -5317,7 +5331,11 @@ class StatusViewer extends StatelessWidget {
           : (me.email?.split('@').first ?? me.uid);
       if (!context.mounted) return;
       await Navigator.push(context, MaterialPageRoute(
-        builder: (_) => ChatScreen(myName: myName, otherName: username),
+        builder: (_) => ChatScreen(
+          myName: myName,
+          otherName: username,
+          otherUid: ownerUid.isNotEmpty ? ownerUid : null,
+        ),
       ));
     } catch (e) {
       if (context.mounted) {
