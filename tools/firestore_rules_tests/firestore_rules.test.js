@@ -219,6 +219,39 @@ async function main() {
     )));
     if (!outsiderCallHistory.empty) throw new Error('Outsider received a call they do not participate in.');
 
+    // Exercise the exact app payloads for creating a new 1:1 chat and call
+    // from either participant's device (including reversed UID ordering).
+    await assertSucceeds(setDoc(doc(alice, 'chats/alice-bob-new'), {
+      participants: ['alice', 'bob'],
+      participantUids: ['alice', 'bob'],
+      participantUid1: 'alice',
+      participantUid2: 'bob',
+      updatedAt: new Date(),
+    }));
+    await assertSucceeds(setDoc(doc(bob, 'chats/bob-alice-new'), {
+      participants: ['alice', 'bob'],
+      participantUids: ['bob', 'alice'],
+      participantUid1: 'bob',
+      participantUid2: 'alice',
+      updatedAt: new Date(),
+    }));
+    await assertSucceeds(setDoc(doc(alice, 'calls/alice-to-bob-new'), {
+      caller: 'alice', callee: 'bob',
+      callerUid: 'alice', calleeUid: 'bob',
+      participants: ['alice', 'bob'],
+      participantUids: ['alice', 'bob'],
+      participantUid1: 'alice', participantUid2: 'bob',
+      isVideo: false, status: 'calling', createdAt: new Date(),
+    }));
+    await assertSucceeds(setDoc(doc(bob, 'calls/bob-to-alice-new'), {
+      caller: 'bob', callee: 'alice',
+      callerUid: 'bob', calleeUid: 'alice',
+      participants: ['bob', 'alice'],
+      participantUids: ['bob', 'alice'],
+      participantUid1: 'bob', participantUid2: 'alice',
+      isVideo: false, status: 'calling', createdAt: new Date(),
+    }));
+
     // Chats and messages: only the two recorded UIDs can access them.
     await assertSucceeds(getDoc(doc(alice, 'chats/alice-bob')));
     await assertFails(getDoc(doc(outsider, 'chats/alice-bob')));

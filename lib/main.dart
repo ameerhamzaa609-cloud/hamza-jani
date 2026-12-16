@@ -3335,12 +3335,26 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           itemCount: historyDocs.length,
           itemBuilder: (c, i) {
             final d = historyDocs[i];
-            final other = (d['caller'] == myName) ? d['callee'] : d['caller'];
+            final currentUid = FirebaseAuth.instance.currentUser?.uid ?? '';
+            final callerUid = (d['callerUid'] ?? '').toString();
+            final calleeUid = (d['calleeUid'] ?? '').toString();
+            final isOutgoing = callerUid.isNotEmpty
+                ? callerUid == currentUid
+                : d['caller'] == myName;
+            final other = isOutgoing ? d['callee'] : d['caller'];
+            final otherUid = isOutgoing ? calleeUid : callerUid;
             return ListTile(
               leading: Icon(d['isVideo'] == true ? Icons.videocam : Icons.call, color: const Color(0xFFD4AF37)),
               title: Text(other.toString()),
               subtitle: Text('${d['caller']} → ${d['callee']} • ${d['status'] ?? ''}'),
-              trailing: IconButton(icon: const Icon(Icons.call), onPressed: () => _startCall(other.toString(), d['isVideo'] == true)),
+              trailing: IconButton(
+                icon: const Icon(Icons.call),
+                onPressed: () => _startCall(
+                  other.toString(),
+                  d['isVideo'] == true,
+                  targetUid: otherUid.isNotEmpty ? otherUid : null,
+                ),
+              ),
             );
           },
         );
@@ -3382,14 +3396,26 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (me == null) throw StateError('Please sign in again.');
       final otherUid = targetUid?.trim().isNotEmpty == true
           ? targetUid!.trim()
-          : await _resolveSavedContactUid(other);
+          : await _resolveSavedContactUid(other).timeout(
+              const Duration(seconds: 15),
+              onTimeout: () => throw TimeoutException(
+                'Could not resolve this contact within 15 seconds. Check the internet connection and saved contact, then try again.',
+              ),
+            );
       if (otherUid == me.uid) throw StateError('You cannot call your own account.');
+      debugPrint('Call setup: resolved callee UID; creating Firestore call $callId.');
       await FirebaseFirestore.instance.collection('calls').doc(callId).set({
         'caller': myName, 'callee': other, 'participants': [myName, other],
         'callerUid': me.uid, 'calleeUid': otherUid, 'participantUids': [me.uid, otherUid],
         'participantUid1': me.uid, 'participantUid2': otherUid,
         'isVideo': isVideo, 'status': 'calling', 'createdAt': FieldValue.serverTimestamp(),
-      });
+      }).timeout(
+        const Duration(seconds: 15),
+        onTimeout: () => throw TimeoutException(
+          'Firebase did not confirm call creation within 15 seconds. Check the internet connection and Firestore access, then try again.',
+        ),
+      );
+      debugPrint('Call setup: Firestore call $callId created successfully.');
       unawaited(_notifyIncomingCallWorker(callId, me));
       unawaited(playOutgoingRingback());
       if (!mounted) { await stopRingtone(); return; }
@@ -3481,7 +3507,12 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void initState() {
     super.initState();
-    _otherUidFuture = _resolveOtherUid();
+    _otherUidFuture = _resolveOtherUid().timeout(
+      const Duration(seconds: 15),
+      onTimeout: () => throw TimeoutException(
+        'Could not resolve this contact within 15 seconds. Check the internet connection and saved contact, then try again.',
+      ),
+    );
     _presenceRefreshTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted) setState(() {});
     });
@@ -3503,13 +3534,20 @@ class _ChatScreenState extends State<ChatScreen> {
         MapEntry(widget.myName.trim().toLowerCase(), me.uid),
         MapEntry(widget.otherName.trim().toLowerCase(), otherUid),
       ]..sort((a, b) => a.key.compareTo(b.key));
+      debugPrint('Chat setup: resolved both participant UIDs; writing chat $chatId.');
       await FirebaseFirestore.instance.collection('chats').doc(chatId).set({
         'participants': ordered.map((entry) => entry.key).toList(),
         'participantUids': ordered.map((entry) => entry.value).toList(),
         'participantUid1': ordered[0].value,
         'participantUid2': ordered[1].value,
         'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
+      }, SetOptions(merge: true)).timeout(
+        const Duration(seconds: 15),
+        onTimeout: () => throw TimeoutException(
+          'Firebase did not confirm secure-chat setup within 15 seconds. Check the internet connection and Firestore access, then try again.',
+        ),
+      );
+      debugPrint('Chat setup: Firestore chat $chatId is ready.');
       if (mounted) {
         setState(() {
           _chatReady = true;
@@ -3694,6 +3732,7 @@ class _ChatScreenState extends State<ChatScreen> {
       if (me == null) throw StateError('Please sign in again.');
       final otherUid = await _otherUidFuture;
       if (otherUid == me.uid) throw StateError('You cannot call your own account.');
+      debugPrint('Chat call setup: resolved callee UID; creating Firestore call $callId.');
       await FirebaseFirestore.instance.collection('calls').doc(callId).set({
         'caller': widget.myName,
         'callee': widget.otherName,
@@ -3705,7 +3744,13 @@ class _ChatScreenState extends State<ChatScreen> {
         'isVideo': isVideo,
         'status': 'calling',
         'createdAt': FieldValue.serverTimestamp(),
-      });
+      }).timeout(
+        const Duration(seconds: 15),
+        onTimeout: () => throw TimeoutException(
+          'Firebase did not confirm call creation within 15 seconds. Check the internet connection and Firestore access, then try again.',
+        ),
+      );
+      debugPrint('Chat call setup: Firestore call $callId created successfully.');
       unawaited(_notifyIncomingCallWorker(callId, me));
       unawaited(playOutgoingRingback());
       if (!mounted) { await stopRingtone(); return; }
@@ -5286,7 +5331,11 @@ class StatusViewer extends StatelessWidget {
           : (me.email?.split('@').first ?? me.uid);
       if (!context.mounted) return;
       await Navigator.push(context, MaterialPageRoute(
-        builder: (_) => ChatScreen(myName: myName, otherName: username),
+        builder: (_) => ChatScreen(
+          myName: myName,
+          otherName: username,
+          otherUid: ownerUid.isNotEmpty ? ownerUid : null,
+        ),
       ));
     } catch (e) {
       if (context.mounted) {
