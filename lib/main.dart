@@ -3768,45 +3768,49 @@ class _ChatScreenState extends State<ChatScreen> {
         throw StateError('You cannot chat with your own account.');
       }
 
-      // Chat documents were historically written by both devices. Read first
-      // and preserve an existing participant order: Firestore rules require
-      // participant identity arrays to remain unchanged on updates.
+      // Use the existing deterministic chat ID and keep new-chat creation
+      // on the normal Firestore create path. Existing chats may have been
+      // written with the opposite participant order by an older app build.
       final ordered = <MapEntry<String, String>>[
         MapEntry(widget.myName.trim().toLowerCase(), me.uid),
         MapEntry(widget.otherName.trim().toLowerCase(), otherUid),
       ]..sort((a, b) => a.key.compareTo(b.key));
-
       final chatRef = FirebaseFirestore.instance.collection('chats').doc(chatId);
-      final existing = await chatRef.get().timeout(
-        const Duration(seconds: 10),
-        onTimeout: () => throw TimeoutException(
-          'Firebase could not read this chat within 10 seconds. Check the connection and Firestore access, then try again.',
-        ),
-      );
 
-      if (!existing.exists) {
-        debugPrint('Chat setup: creating new chat $chatId.');
+      try {
         await chatRef.set({
           'participants': ordered.map((entry) => entry.key).toList(),
           'participantUids': ordered.map((entry) => entry.value).toList(),
           'participantUid1': ordered[0].value,
           'participantUid2': ordered[1].value,
           'updatedAt': FieldValue.serverTimestamp(),
-        }).timeout(
+        }, SetOptions(merge: true)).timeout(
           const Duration(seconds: 15),
           onTimeout: () => throw TimeoutException(
-            'Firebase did not confirm creating this chat within 15 seconds. Check the connection and Firestore access, then try again.',
+            'Firebase did not confirm secure-chat setup within 15 seconds. Check the connection and Firestore access, then try again.',
           ),
         );
-      } else {
-        final data = existing.data() ?? <String, dynamic>{};
+      } on FirebaseException catch (writeError) {
+        // A legacy chat may already exist with participant arrays in the
+        // opposite order. The rules correctly reject changing those arrays.
+        // Read it only after the attempted create/update is rejected, so a
+        // brand-new chat does not need permission to read a missing document.
+        if (writeError.code != 'permission-denied') rethrow;
+        final existing = await chatRef.get().timeout(
+          const Duration(seconds: 10),
+          onTimeout: () => throw TimeoutException(
+            'Firebase could not verify the existing chat within 10 seconds. Check the connection and Firestore access, then try again.',
+          ),
+        );
+        final data = existing.data();
+        if (!existing.exists || data == null) rethrow;
+
         final rawUids = data['participantUids'];
         if (rawUids is! List || rawUids.length != 2) {
           throw StateError(
             'This existing chat is missing its secure participant records. It cannot be opened safely yet.',
           );
         }
-
         final existingUids = rawUids.map((uid) => uid.toString()).toList();
         final expectedUids = <String>{me.uid, otherUid};
         if (existingUids.toSet().length != 2 ||
@@ -3822,7 +3826,6 @@ class _ChatScreenState extends State<ChatScreen> {
         final firstValid = first is String && existingUids.contains(first);
         final secondValid = second is String &&
             existingUids.contains(second) && second != first;
-
         if ((first != null && !firstValid) ||
             (second != null && !secondValid)) {
           throw StateError(
@@ -3830,8 +3833,8 @@ class _ChatScreenState extends State<ChatScreen> {
           );
         }
 
-        // Backfill only missing scalar UID fields. Keep the existing arrays
-        // and any already-established UID order exactly as stored.
+        // Backfill only absent scalar fields. Never change the existing
+        // participant arrays or an already-established UID order.
         if (!firstValid || !secondValid) {
           final resolvedFirst = firstValid
               ? first as String
@@ -3851,8 +3854,8 @@ class _ChatScreenState extends State<ChatScreen> {
           );
         } else {
           // The existing chat is already secured for these two accounts.
-          // Avoid a needless write that can delay opening the conversation.
-          debugPrint('Chat setup: existing secure chat $chatId is already valid.');
+          // Skip the conflicting rewrite and open it without changing data.
+          debugPrint('Chat setup: reusing existing secure chat $chatId.');
         }
       }
 
