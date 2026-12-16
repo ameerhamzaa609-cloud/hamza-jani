@@ -2027,6 +2027,46 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _ensureFullScreenCallAccess() async {
+    // Android 14+ can deny full-screen notifications separately from normal
+    // notification permission. Without this access, incoming calls may only
+    // appear as a regular notification even when fullScreenIntent is enabled.
+    try {
+      final canUse = await _callAlertChannel.invokeMethod<bool>('canUseFullScreenIntent');
+      if (canUse == true || !mounted) return;
+      final openSettings = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          backgroundColor: const Color(0xFF171717),
+          title: const Text(
+            'Enable full-screen calls',
+            style: TextStyle(color: Color(0xFFD4AF37)),
+          ),
+          content: const Text(
+            'Android is currently blocking full-screen call alerts. Allow Hamza Jani to use full-screen notifications so incoming calls can appear over the lock screen.',
+            style: TextStyle(color: Colors.white70),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('NOT NOW'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('OPEN SETTINGS'),
+            ),
+          ],
+        ),
+      );
+      if (openSettings == true) {
+        await _callAlertChannel.invokeMethod<bool>('openFullScreenIntentSettings');
+      }
+    } catch (e) {
+      // A permission-check failure must not block app startup or normal calls.
+      debugPrint('Full-screen call access check skipped: $e');
+    }
+  }
+
   Future<void> _setupPush() async {
     try {
       // A full-screen local notification launches MainActivity, not an FCM
@@ -2051,6 +2091,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         alert: true, badge: true, sound: true,
       );
       debugPrint('Notification permission: ${permission.authorizationStatus}');
+      await _ensureFullScreenCallAccess();
       // Register the current token and retry transient Firestore/network failures.
       await _saveFcmTokenForCurrentUser();
 
