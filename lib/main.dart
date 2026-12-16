@@ -3382,7 +3382,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (me == null) throw StateError('Please sign in again.');
       final otherUid = targetUid?.trim().isNotEmpty == true
           ? targetUid!.trim()
-          : await _resolveSavedContactUid(other);
+          : await _resolveSavedContactUid(other).timeout(
+              const Duration(seconds: 15),
+              onTimeout: () => throw TimeoutException(
+                'Could not resolve this contact within 15 seconds. Check the internet connection and saved contact, then try again.',
+              ),
+            );
       if (otherUid == me.uid) throw StateError('You cannot call your own account.');
       debugPrint('Call setup: resolved callee UID; creating Firestore call $callId.');
       await FirebaseFirestore.instance.collection('calls').doc(callId).set({
