@@ -115,6 +115,14 @@ async function main() {
     if (alicePublicProfile.data().coverPhotoUrl !== 'https://example.com/alice-cover.jpg') {
       throw new Error('Public profile cover photo was not readable.');
     }
+    // Presence heartbeats may update online and lastSeen, but only by the owner.
+    await assertSucceeds(updateDoc(doc(alice, 'publicProfiles/alice'), {
+      online: true,
+      lastSeen: Timestamp.fromDate(new Date()),
+    }));
+    await assertFails(updateDoc(doc(bob, 'publicProfiles/alice'), {
+      online: false,
+    }));
     // Normalized display-name field supports case-insensitive public discovery.
     await assertSucceeds(updateDoc(doc(alice, 'publicProfiles/alice'), {
       displayNameLower: 'alice',
