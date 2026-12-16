@@ -3338,14 +3338,29 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 final username = (profile?['username'] ?? '').toString();
                 final matchedUid = (profile?['uid'] ?? '').toString();
                 final displayName = (profile?['displayName'] ?? '').toString();
-                final online = profile?['online'] == true;
                 return ListTile(
                   leading: CircleAvatar(backgroundColor: const Color(0xFF332A16), child: Text(localName.isNotEmpty ? localName[0].toUpperCase() : '?', style: const TextStyle(color: Color(0xFFD4AF37)))),
                   title: Text(localName, style: const TextStyle(fontWeight: FontWeight.bold)),
-                  subtitle: Text(isUser
-                      ? 'Hamza Jani user${displayName.isNotEmpty ? ' • $displayName' : ''} • ${online ? 'Online' : 'Offline'}'
-                      : (contact['phoneNumber'] ?? '').toString() + ' • Not on Hamza Jani',
-                    style: TextStyle(color: isUser ? const Color(0xFFD4AF37) : Colors.grey)),
+                  subtitle: isUser
+                      ? StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                          stream: matchedUid.isEmpty ? null : FirebaseFirestore.instance
+                              .collection('publicProfiles').doc(matchedUid).snapshots(),
+                          builder: (context, statusSnapshot) {
+                            final status = statusSnapshot.data?.data();
+                            final lastSeen = status?['lastSeen'];
+                            final online = status != null && status['online'] == true &&
+                                lastSeen is Timestamp &&
+                                DateTime.now().difference(lastSeen.toDate()) <= const Duration(minutes: 2);
+                            return Text(
+                              'Hamza Jani user${displayName.isNotEmpty ? ' • $displayName' : ''} • ${online ? 'Online' : 'Offline'}',
+                              style: const TextStyle(color: Color(0xFFD4AF37)),
+                            );
+                          },
+                        )
+                      : Text(
+                          (contact['phoneNumber'] ?? '').toString() + ' • Not on Hamza Jani',
+                          style: const TextStyle(color: Colors.grey),
+                        ),
                   trailing: isUser ? Row(mainAxisSize: MainAxisSize.min, children: [
                     IconButton(
                       tooltip: 'Message',
