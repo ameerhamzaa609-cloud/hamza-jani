@@ -1879,6 +1879,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Map<String, String> _contactNamesByUid = {};
   Future<List<Map<String, dynamic>>>? _emailSearchFuture;
   String? _emailSearchValue;
+  Future<String>? _ownChatUsernameFuture;
   Timer? _presenceHeartbeat;
   StreamSubscription<User?>? _authStatePushSub;
   StreamSubscription<String>? _fcmTokenRefreshSub;
@@ -1908,6 +1909,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _listenIncoming();
     unawaited(_loadBiometricLock());
     unawaited(_ensureEmailDirectoryEntry());
+    // Warm the signed-in username lookup while the home screen is visible.
+    // Chat taps can then navigate without waiting for an Auth reload/profile read.
+    unawaited(_ensureOwnChatUsername().catchError((Object e) {
+      debugPrint('Own chat username preload deferred: $e');
+      return '';
+    }));
   }
 
   Future<void> _updatePresence(bool online) async {
@@ -2015,30 +2022,33 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
-  // Chat entry must wait for the signed-in user's public identity to exist.
-  // Startup profile publication is asynchronous, so tapping a chat immediately
-  // after launch must not race it and show "username is not ready".
-  Future<String> _ensureOwnChatUsername() async {
-    final initialUser = FirebaseAuth.instance.currentUser;
-    if (initialUser == null) throw StateError('Please sign in again.');
-    await initialUser.reload();
-    final user = FirebaseAuth.instance.currentUser ?? initialUser;
-    final db = FirebaseFirestore.instance;
-    var profile = await db.collection('publicProfiles').doc(user.uid).get();
-    var username = (profile.data()?['username'] ?? '').toString().trim().toLowerCase();
+  // Resolve the signed-in username once and reuse it for chat navigation.
+  // Auth reload and verified-email publishing already run in the background;
+  // repeating them for every chat tap caused avoidable navigation delays.
+  Future<String> _ensureOwnChatUsername() {
+    final cached = _ownChatUsernameFuture;
+    if (cached != null) return cached;
+    final future = _loadOwnChatUsername();
+    final guarded = future.catchError((Object error, StackTrace stackTrace) {
+      if (identical(_ownChatUsernameFuture, guarded)) {
+        _ownChatUsernameFuture = null;
+      }
+      Error.throwWithStackTrace(error, stackTrace);
+    });
+    _ownChatUsernameFuture = guarded;
+    return guarded;
+  }
 
-    final email = (user.email ?? '').trim().toLowerCase();
-    if (username.isEmpty && user.emailVerified &&
-        email.isNotEmpty && !email.endsWith('@hamzajani.app')) {
-      await user.getIdToken(true);
-      await _publishVerifiedEmailProfile(user);
-      profile = await db.collection('publicProfiles').doc(user.uid).get();
-      username = (profile.data()?['username'] ?? '').toString().trim().toLowerCase();
-    }
-
+  Future<String> _loadOwnChatUsername() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) throw StateError('Please sign in again.');
+    final profile = await FirebaseFirestore.instance
+        .collection('publicProfiles').doc(user.uid).get()
+        .timeout(const Duration(seconds: 8));
+    final username = (profile.data()?['username'] ?? '').toString().trim().toLowerCase();
     if (username.isEmpty) {
       throw StateError(
-        'Your account profile is incomplete. Open Profile and save your username, then try again.',
+        'Your account profile is still being prepared. Please try again in a moment.',
       );
     }
     return username;
@@ -3188,9 +3198,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   icon: const Icon(Icons.chat, color: Color(0xFFD4AF37)),
                   onPressed: username.isEmpty ? null : () async {
                     try {
-                      await _saveContactSearchResult(person);
                       final currentUser = FirebaseAuth.instance.currentUser;
                       if (currentUser == null) throw StateError('Please sign in again.');
+                      // Save the contact in the background; it must not block
+                      // opening the conversation.
+                      unawaited(_saveContactSearchResult(person).catchError((Object e) {
+                        debugPrint('Background saved-contact update failed: $e');
+                      }));
                       final myUsername = await _ensureOwnChatUsername();
                       if (!mounted) return;
                       await Navigator.push(context, MaterialPageRoute(
