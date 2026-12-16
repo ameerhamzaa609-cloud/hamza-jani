@@ -3733,8 +3733,16 @@ class _ChatScreenState extends State<ChatScreen> {
     final original = (data['text'] ?? '').toString().trim();
     if (original.isEmpty) return;
     try {
-      final settings = await FirebaseFirestore.instance.collection('users').doc(widget.myName).get();
-      final language = (settings.data()?['preferredLanguage'] ?? 'English').toString();
+      final currentUser = FirebaseAuth.instance.currentUser;
+      if (currentUser == null) throw StateError('Please sign in again.');
+      // Query only the signed-in user's own record. Firestore rules authorize
+      // this query by uid; looking up by username can fail when the legacy
+      // username document does not match the authenticated UID.
+      final settings = await FirebaseFirestore.instance.collection('users')
+          .where('uid', isEqualTo: currentUser.uid).limit(1).get();
+      final language = (settings.docs.isNotEmpty
+          ? settings.docs.first.data()['preferredLanguage'] ?? 'English'
+          : 'English').toString();
       final callable = FirebaseFunctions.instance.httpsCallable('translateMessage');
       final result = await callable.call({'text': original, 'targetLanguage': language});
       final response = result.data;
