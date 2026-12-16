@@ -3849,10 +3849,10 @@ class _ChatScreenState extends State<ChatScreen> {
         // participant arrays or an already-established UID order.
         if (!firstValid || !secondValid) {
           final resolvedFirst = firstValid
-              ? first as String
+              ? first
               : existingUids.firstWhere((uid) => uid != second);
           final resolvedSecond = secondValid
-              ? second as String
+              ? second
               : existingUids.firstWhere((uid) => uid != resolvedFirst);
           final patch = <String, dynamic>{
             if (!firstValid) 'participantUid1': resolvedFirst,
