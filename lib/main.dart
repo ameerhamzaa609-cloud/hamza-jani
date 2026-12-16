@@ -31,20 +31,36 @@ const String _callPushWorkerUrl = String.fromEnvironment('CALL_PUSH_WORKER_URL')
 Future<void> _notifyIncomingCallWorker(String callId, User caller) async {
   final configuredUrl = _callPushWorkerUrl.trim();
   if (configuredUrl.isEmpty) return;
-  try {
-    final idToken = await caller.getIdToken();
-    if (idToken == null || idToken.isEmpty) return;
-    final baseUrl = configuredUrl.replaceFirst(RegExp(r'/+$'), '');
-    final response = await http.post(Uri.parse('$baseUrl/incoming-call'),
-      headers: {'Authorization': 'Bearer $idToken', 'Content-Type': 'application/json'},
-      body: jsonEncode({'callId': callId}),
-    ).timeout(const Duration(seconds: 8));
-    if (response.statusCode == 200) {
-      debugPrint('Incoming-call push Worker accepted the request: ${response.body}');
-    } else {
+  final baseUrl = configuredUrl.replaceFirst(RegExp(r'/+$'), '');
+  for (var attempt = 1; attempt <= 2; attempt++) {
+    try {
+      // Refresh only on retry so an expired cached ID token cannot block push delivery.
+      final idToken = await caller.getIdToken(attempt == 2);
+      if (idToken == null || idToken.isEmpty) {
+        debugPrint('Incoming-call push skipped: Firebase ID token is unavailable.');
+        return;
+      }
+      final response = await http.post(Uri.parse('$baseUrl/incoming-call'),
+        headers: {'Authorization': 'Bearer $idToken', 'Content-Type': 'application/json'},
+        body: jsonEncode({'callId': callId}),
+      ).timeout(const Duration(seconds: 8));
+      if (response.statusCode == 200) {
+        debugPrint('Incoming-call push Worker accepted the request: ${response.body}');
+        return;
+      }
       debugPrint('Incoming-call push Worker returned ${response.statusCode}: ${response.body}');
+      if (attempt == 1 &&
+          (response.statusCode == 401 || response.statusCode == 403 ||
+              response.statusCode >= 500)) {
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+        continue;
+      }
+      return;
+    } catch (e) {
+      debugPrint('Incoming-call push attempt $attempt failed: $e');
+      if (attempt == 1) await Future<void>.delayed(const Duration(milliseconds: 500));
     }
-  } catch (e) { debugPrint('Incoming-call push request failed: $e'); }
+  }
 }
 
 const String cloudName = 'ajritqmx';
@@ -1946,9 +1962,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           if (mounted) unawaited(_authenticateToUnlock());
         });
       }
-    } else if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.detached) {
+    } else if (state == AppLifecycleState.detached) {
+      // Android backgrounding is not the same as going offline. The lastSeen
+      // heartbeat expires naturally while the process is suspended.
       unawaited(_updatePresence(false));
+      if (_biometricLockEnabled) _lockOnNextResume = true;
+    } else if (state == AppLifecycleState.paused) {
+      // Keep the last heartbeat; the two-minute lastSeen window determines
+      // when another device should display this account as offline.
       if (_biometricLockEnabled) _lockOnNextResume = true;
     }
   }
