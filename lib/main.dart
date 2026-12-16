@@ -3764,24 +3764,93 @@ class _ChatScreenState extends State<ChatScreen> {
       final me = FirebaseAuth.instance.currentUser;
       if (me == null) throw StateError('Please sign in again.');
       final otherUid = await _otherUidFuture;
-      // Keep participant order identical on both devices for this chat ID.
+      if (otherUid == me.uid) {
+        throw StateError('You cannot chat with your own account.');
+      }
+
+      // Chat documents were historically written by both devices. Read first
+      // and preserve an existing participant order: Firestore rules require
+      // participant identity arrays to remain unchanged on updates.
       final ordered = <MapEntry<String, String>>[
         MapEntry(widget.myName.trim().toLowerCase(), me.uid),
         MapEntry(widget.otherName.trim().toLowerCase(), otherUid),
       ]..sort((a, b) => a.key.compareTo(b.key));
-      debugPrint('Chat setup: resolved both participant UIDs; writing chat $chatId.');
-      await FirebaseFirestore.instance.collection('chats').doc(chatId).set({
-        'participants': ordered.map((entry) => entry.key).toList(),
-        'participantUids': ordered.map((entry) => entry.value).toList(),
-        'participantUid1': ordered[0].value,
-        'participantUid2': ordered[1].value,
-        'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true)).timeout(
-        const Duration(seconds: 15),
+
+      final chatRef = FirebaseFirestore.instance.collection('chats').doc(chatId);
+      final existing = await chatRef.get().timeout(
+        const Duration(seconds: 10),
         onTimeout: () => throw TimeoutException(
-          'Firebase did not confirm secure-chat setup within 15 seconds. Check the internet connection and Firestore access, then try again.',
+          'Firebase could not read this chat within 10 seconds. Check the connection and Firestore access, then try again.',
         ),
       );
+
+      if (!existing.exists) {
+        debugPrint('Chat setup: creating new chat $chatId.');
+        await chatRef.set({
+          'participants': ordered.map((entry) => entry.key).toList(),
+          'participantUids': ordered.map((entry) => entry.value).toList(),
+          'participantUid1': ordered[0].value,
+          'participantUid2': ordered[1].value,
+          'updatedAt': FieldValue.serverTimestamp(),
+        }).timeout(
+          const Duration(seconds: 15),
+          onTimeout: () => throw TimeoutException(
+            'Firebase did not confirm creating this chat within 15 seconds. Check the connection and Firestore access, then try again.',
+          ),
+        );
+      } else {
+        final data = existing.data() ?? <String, dynamic>{};
+        final rawUids = data['participantUids'];
+        if (rawUids is! List || rawUids.length != 2) {
+          throw StateError(
+            'This existing chat is missing its secure participant records. It cannot be opened safely yet.',
+          );
+        }
+
+        final existingUids = rawUids.map((uid) => uid.toString()).toList();
+        final expectedUids = <String>{me.uid, otherUid};
+        if (existingUids.toSet().length != 2 ||
+            existingUids.toSet().difference(expectedUids).isNotEmpty ||
+            expectedUids.difference(existingUids.toSet()).isNotEmpty) {
+          throw StateError(
+            'This chat is linked to different accounts. No messages were changed.',
+          );
+        }
+
+        final first = data['participantUid1'];
+        final second = data['participantUid2'];
+        final firstValid = first is String && existingUids.contains(first);
+        final secondValid = second is String &&
+            existingUids.contains(second) && second != first;
+
+        if ((first != null && !firstValid) ||
+            (second != null && !secondValid)) {
+          throw StateError(
+            'This chat has conflicting participant records and needs a safe repair.',
+          );
+        }
+
+        // Backfill only missing scalar UID fields. Keep the existing arrays
+        // and any already-established UID order exactly as stored.
+        if (!firstValid || !secondValid) {
+          final remaining = existingUids.where((uid) => uid != first).toList();
+          final patch = <String, dynamic>{
+            if (!firstValid) 'participantUid1': existingUids.first,
+            if (!secondValid) 'participantUid2': remaining.first,
+          };
+          await chatRef.set(patch, SetOptions(merge: true)).timeout(
+            const Duration(seconds: 15),
+            onTimeout: () => throw TimeoutException(
+              'Firebase did not confirm the secure chat repair within 15 seconds. Check Firestore access, then try again.',
+            ),
+          );
+        } else {
+          // The existing chat is already secured for these two accounts.
+          // Avoid a needless write that can delay opening the conversation.
+          debugPrint('Chat setup: existing secure chat $chatId is already valid.');
+        }
+      }
+
       debugPrint('Chat setup: Firestore chat $chatId is ready.');
       if (mounted) {
         setState(() {
@@ -3799,7 +3868,6 @@ class _ChatScreenState extends State<ChatScreen> {
       }
     }
   }
-
   @override
   void dispose() {
     _presenceRefreshTimer?.cancel();
