@@ -226,6 +226,15 @@ Future<void> stopRingtone() async {
 final FlutterLocalNotificationsPlugin localNotif = FlutterLocalNotificationsPlugin();
 const MethodChannel _callAlertChannel = MethodChannel('hamza_jani/call_alerts');
 int _callNotificationId(String callId) { var hash = 0x811c9dc5; for (final unit in callId.codeUnits) { hash = ((hash ^ unit) * 0x01000193) & 0x7fffffff; } return hash == 0 ? 1 : hash; }
+
+// Ring only calls that are still inside the caller's 45-second unanswered-call window.
+bool _isFreshIncomingCall(Map<String, dynamic> data) {
+  final createdAt = data['createdAt'];
+  if (createdAt is! Timestamp) return false;
+  final age = DateTime.now().difference(createdAt.toDate());
+  return age <= const Duration(seconds: 45) &&
+      age >= const Duration(seconds: -10);
+}
 @pragma('vm:entry-point')
 Future<void> _firebaseBgHandler(RemoteMessage msg) async {
   // This handler runs in a background isolate. Register Flutter plugins there
@@ -242,6 +251,26 @@ Future<void> _firebaseBgHandler(RemoteMessage msg) async {
   final isMessage = type == 'message' || data.containsKey('messageId');
   final isCall = type == 'call' || data.containsKey('callId');
   if (!isMessage && !isCall) return;
+
+  // FCM can deliver a call push after the recipient has been offline.
+  // Re-check the live Firestore call before showing any ringing notification.
+  if (isCall) {
+    final callId = (data['callId'] ?? '').toString();
+    if (callId.isEmpty) return;
+    try {
+      final call = await FirebaseFirestore.instance.collection('calls').doc(callId).get();
+      final callData = call.data();
+      if (!call.exists || callData == null ||
+          callData['status'] != 'calling' || !_isFreshIncomingCall(callData)) {
+        await localNotif.cancel(_callNotificationId(callId));
+        return;
+      }
+    } catch (e) {
+      // Fail closed: never replay an old call when its current state cannot be verified.
+      debugPrint('Skipping unverified incoming-call push: $e');
+      return;
+    }
+  }
 
   const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
   await localNotif.initialize(
@@ -2134,7 +2163,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         .snapshots().listen((snap) {
       for (final doc in snap.docs) {
         final data = doc.data();
-        if (data['calleeUid'] == uid && data['status'] == 'calling') {
+        if (data['calleeUid'] == uid && data['status'] == 'calling' &&
+            _isFreshIncomingCall(data)) {
           _showIncoming(doc.id, (data['caller'] ?? 'Unknown').toString(), data['isVideo'] == true);
         }
       }
@@ -2153,7 +2183,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     // Ignore stale push notifications or calls already answered elsewhere.
     try {
       final call = await FirebaseFirestore.instance.collection('calls').doc(callId).get();
-      if (!mounted || !call.exists || call.data()?['status'] != 'calling') {
+      final callData = call.data();
+      if (!mounted || !call.exists || callData == null ||
+          callData['status'] != 'calling' || !_isFreshIncomingCall(callData)) {
         _shownCalls.remove(callId);
         try { await localNotif.cancel(_callNotificationId(callId)); } catch (_) {}
         return;
@@ -5378,23 +5410,16 @@ class _CallScreenState extends State<CallScreen> {
   Future<void> _init() async {
     try {
     if (mounted) setState(() => _callStatus = 'Preparing call...');
-    // Prepare independent call resources together instead of waiting for each
-    // network/device operation in sequence. TURN settings and WebRTC policy
-    // remain unchanged; this only overlaps renderer, media and credential setup.
-    final setup = await Future.wait<dynamic>([
-      _local.initialize(),
-      _remote.initialize(),
-      navigator.mediaDevices.getUserMedia({
-        'audio': true,
-        'video': widget.isVideo ? {'facingMode': 'user'} : false,
-      }),
-      _loadIceServers(),
-    ]);
-    _localStream = setup[2] as MediaStream;
-    final iceServers = (setup[3] as List).cast<Map<String, dynamic>>();
-    _local.srcObject = _localStream;
+    await _local.initialize();
+    await _remote.initialize();
     // Start calls on the private earpiece; the in-call button can switch to loudspeaker.
     await Helper.setSpeakerphoneOn(false);
+    _localStream = await navigator.mediaDevices.getUserMedia({
+      'audio': true,
+      'video': widget.isVideo ? {'facingMode': 'user'} : false,
+    });
+    _local.srcObject = _localStream;
+    final iceServers = await _loadIceServers();
     _pc = await createPeerConnection({
       'iceServers': iceServers,
       // Use direct and relay candidates; TURN is selected when required.
