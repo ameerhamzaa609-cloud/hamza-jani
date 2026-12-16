@@ -2030,9 +2030,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (cached != null) return cached;
     final future = _loadOwnChatUsername();
     final guarded = future.catchError((Object error, StackTrace stackTrace) {
-      if (identical(_ownChatUsernameFuture, guarded)) {
-        _ownChatUsernameFuture = null;
-      }
+      _ownChatUsernameFuture = null;
       Error.throwWithStackTrace(error, stackTrace);
     });
     _ownChatUsernameFuture = guarded;
