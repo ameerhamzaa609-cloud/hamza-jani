@@ -3833,10 +3833,15 @@ class _ChatScreenState extends State<ChatScreen> {
         // Backfill only missing scalar UID fields. Keep the existing arrays
         // and any already-established UID order exactly as stored.
         if (!firstValid || !secondValid) {
-          final remaining = existingUids.where((uid) => uid != first).toList();
+          final resolvedFirst = firstValid
+              ? first as String
+              : existingUids.firstWhere((uid) => uid != second);
+          final resolvedSecond = secondValid
+              ? second as String
+              : existingUids.firstWhere((uid) => uid != resolvedFirst);
           final patch = <String, dynamic>{
-            if (!firstValid) 'participantUid1': existingUids.first,
-            if (!secondValid) 'participantUid2': remaining.first,
+            if (!firstValid) 'participantUid1': resolvedFirst,
+            if (!secondValid) 'participantUid2': resolvedSecond,
           };
           await chatRef.set(patch, SetOptions(merge: true)).timeout(
             const Duration(seconds: 15),
