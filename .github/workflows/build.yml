@@ -135,25 +135,60 @@ jobs:
           print("Verified: Firebase and Cloud Functions plugins no longer target compileSdk 33–35.")
           PY
 
+      - name: Prepare Android release signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            if [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
+              echo "ERROR: Android release signing secrets are incomplete."
+              exit 1
+            fi
+            KEYSTORE_PATH="$RUNNER_TEMP/hamza-jani-upload-key.jks"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+            {
+              echo "ANDROID_KEYSTORE_PATH=$KEYSTORE_PATH"
+              echo "ANDROID_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD"
+              echo "ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS"
+              echo "ANDROID_KEY_PASSWORD=$ANDROID_KEY_PASSWORD"
+            } >> "$GITHUB_ENV"
+            echo "Android release signing key configured."
+          else
+            echo "No Play Store upload key configured. APK/AAB will be debug-signed for validation only."
+          fi
+
       - name: Build Release APK
         run: flutter build apk --release --dart-define=TURN_CONFIG_URL=https://hamza-jani-turn.ameerhamzaa609.workers.dev --dart-define=CALL_PUSH_WORKER_URL=https://hamza-jani-call-push.ameerhamzaa609.workers.dev
 
-      - name: Find APK
+      - name: Build Release App Bundle
+        run: flutter build appbundle --release --dart-define=TURN_CONFIG_URL=https://hamza-jani-turn.ameerhamzaa609.workers.dev --dart-define=CALL_PUSH_WORKER_URL=https://hamza-jani-call-push.ameerhamzaa609.workers.dev
+
+      - name: Find Android release artifacts
         run: |
-          echo "Searching for APK..."
-          find . -type f -name "*.apk"
           APK="build/app/outputs/flutter-apk/app-release.apk"
+          AAB="build/app/outputs/bundle/release/app-release.aab"
           if [ ! -f "$APK" ]; then
             echo "ERROR: APK not found."
             exit 1
           fi
+          if [ ! -f "$AAB" ]; then
+            echo "ERROR: Android App Bundle not found."
+            exit 1
+          fi
           mkdir -p dist
           cp "$APK" dist/Hamza-Jani-release.apk
+          cp "$AAB" dist/Hamza-Jani-release.aab
+          echo "Both APK and AAB were built. Check the signing step above before Play Store upload."
 
-      - name: Upload APK
+      - name: Upload Android release artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Hamza-Jani-Android-APK
-          path: dist/Hamza-Jani-release.apk
+          name: Hamza-Jani-Android-Build
+          path: |
+            dist/Hamza-Jani-release.apk
+            dist/Hamza-Jani-release.aab
           if-no-files-found: error
           retention-days: 14
