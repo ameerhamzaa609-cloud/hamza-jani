@@ -235,6 +235,25 @@ bool _isFreshIncomingCall(Map<String, dynamic> data) {
   return age <= const Duration(seconds: 45) &&
       age >= const Duration(seconds: -10);
 }
+
+// Retry short-lived Firestore read failures before dropping an incoming-call alert.
+// Keep the existing status and 45-second freshness checks after the read succeeds.
+Future<DocumentSnapshot<Map<String, dynamic>>> _readIncomingCallWithRetry(String callId) async {
+  Object? lastError;
+  for (var attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await FirebaseFirestore.instance.collection('calls').doc(callId).get()
+          .timeout(const Duration(seconds: 4));
+    } catch (e) {
+      lastError = e;
+      debugPrint('Incoming call read attempt ${attempt + 1} failed: $e');
+      if (attempt < 2) {
+        await Future<void>.delayed(Duration(milliseconds: 400 * (attempt + 1)));
+      }
+    }
+  }
+  throw lastError ?? StateError('Could not verify incoming call.');
+}
 @pragma('vm:entry-point')
 Future<void> _firebaseBgHandler(RemoteMessage msg) async {
   // This handler runs in a background isolate. Register Flutter plugins there
@@ -258,7 +277,7 @@ Future<void> _firebaseBgHandler(RemoteMessage msg) async {
     final callId = (data['callId'] ?? '').toString();
     if (callId.isEmpty) return;
     try {
-      final call = await FirebaseFirestore.instance.collection('calls').doc(callId).get();
+      final call = await _readIncomingCallWithRetry(callId);
       final callData = call.data();
       if (!call.exists || callData == null ||
           callData['status'] != 'calling' || !_isFreshIncomingCall(callData)) {
@@ -2182,7 +2201,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
     // Ignore stale push notifications or calls already answered elsewhere.
     try {
-      final call = await FirebaseFirestore.instance.collection('calls').doc(callId).get();
+      final call = await _readIncomingCallWithRetry(callId);
       final callData = call.data();
       if (!mounted || !call.exists || callData == null ||
           callData['status'] != 'calling' || !_isFreshIncomingCall(callData)) {
