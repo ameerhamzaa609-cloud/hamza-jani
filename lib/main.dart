@@ -4778,6 +4778,7 @@ class _CallScreenState extends State<CallScreen> {
   final _local = RTCVideoRenderer();
   final _remote = RTCVideoRenderer();
   MediaStream? _localStream;
+  MediaStream? _remoteFallbackStream;
   bool _muted = false; bool _speaker = false; bool _connected = false; bool _front = true;
   bool _localVideoExpanded = false;
   String _callStatus = 'Starting call...';
@@ -4845,10 +4846,36 @@ class _CallScreenState extends State<CallScreen> {
       'iceTransportPolicy': 'all',
       'iceCandidatePoolSize': 10,
     });
-    _pc!.onTrack = (e) {
-      debugPrint('WebRTC remote track received: ${e.track.kind}, streams=${e.streams.length}');
-      if (e.streams.isNotEmpty && mounted) {
-        setState(() => _remote.srcObject = e.streams[0]);
+    _pc!.onTrack = (e) async {
+      final track = e.track;
+      debugPrint('WebRTC remote track received: kind=${track.kind}, id=${track.id}, streams=${e.streams.length}, enabled=${track.enabled}, muted=${track.muted}');
+      if (!mounted) return;
+      try {
+        // Use the actual remote MediaStream supplied by WebRTC whenever it is
+        // available. A locally-created stream is only a fallback for Android
+        // implementations that emit an onTrack event with no stream.
+        if (e.streams.isNotEmpty) {
+          final remoteStream = e.streams.first;
+          if (mounted) {
+            setState(() => _remote.srcObject = remoteStream);
+          }
+          debugPrint('Using WebRTC remote stream: ${remoteStream.id}; tracks=${remoteStream.getTracks().map((t) => '${t.kind}:enabled=${t.enabled}').join(', ')}');
+          return;
+        }
+
+        _remoteFallbackStream ??=
+            await createLocalMediaStream('remote-${widget.callId}');
+        final alreadyAttached = _remoteFallbackStream!.getTracks()
+            .any((existingTrack) => existingTrack.id == track.id);
+        if (!alreadyAttached) {
+          await _remoteFallbackStream!.addTrack(track);
+        }
+        if (mounted) {
+          setState(() => _remote.srcObject = _remoteFallbackStream);
+        }
+        debugPrint('Using fallback remote stream: ${_remoteFallbackStream!.id}; tracks=${_remoteFallbackStream!.getTracks().map((t) => '${t.kind}:enabled=${t.enabled}').join(', ')}');
+      } catch (error, stack) {
+        debugPrint('Attaching remote WebRTC track failed: $error\\n$stack');
       }
     };
     _pc!.onIceConnectionState = (state) {
