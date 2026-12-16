@@ -6245,9 +6245,8 @@ class _CallScreenState extends State<CallScreen> {
 }
 ), '')}/new-message';
 
-    // Use the same Firebase-authenticated Cloudflare Worker already used for
-    // incoming calls. This keeps message push delivery off the obsolete
-    // Supabase endpoint and avoids introducing another paid backend.
+    // Use the existing Firebase-authenticated Cloudflare Worker for chat pushes.
+    // The message is already saved, so push failure must never block sending.
     for (var attempt = 1; attempt <= 2; attempt++) {
       try {
         final firebaseIdToken = await user.getIdToken(attempt == 2);
