@@ -2317,12 +2317,33 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           Filter('participantUid2', isEqualTo: uid),
         ))
         .snapshots().listen((snap) {
-      final pending = snap.docs.where((doc) {
+      final incoming = snap.docs.where((doc) {
         final data = doc.data();
-        return data['calleeUid'] == uid &&
-            data['status'] == 'calling' &&
-            _isFreshIncomingCall(data);
+        return data['calleeUid'] == uid && data['status'] == 'calling';
       }).toList();
+
+      // If the caller went offline or closed the app before the call timed
+      // out, expire the unanswered attempt the next time the recipient is
+      // online so it appears in missed-call history instead of staying stale.
+      final expired = incoming.where((doc) {
+        final createdAt = doc.data()['createdAt'];
+        return createdAt is Timestamp &&
+            DateTime.now().difference(createdAt.toDate()) > const Duration(seconds: 45);
+      });
+      for (final expiredCall in expired) {
+        unawaited(() async {
+          try {
+            await expiredCall.reference.set({
+              'status': 'missed',
+              'endedAt': FieldValue.serverTimestamp(),
+            }, SetOptions(merge: true)).timeout(const Duration(seconds: 3));
+          } catch (e) {
+            debugPrint('Could not expire unanswered call ${expiredCall.id}: $e');
+          }
+        }());
+      }
+
+      final pending = incoming.where((doc) => _isFreshIncomingCall(doc.data())).toList();
 
       // When the app reconnects, several unanswered call documents may have
       // accumulated. Ring only the newest one; record earlier attempts as
