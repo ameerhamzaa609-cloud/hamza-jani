@@ -5,7 +5,7 @@ const {
   assertSucceeds,
   assertFails,
 } = require('@firebase/rules-unit-testing');
-const { collection, doc, getDoc, getDocs, or, query, setDoc, updateDoc, where } = require('firebase/firestore');
+const { Timestamp, collection, doc, getDoc, getDocs, or, query, setDoc, updateDoc, where } = require('firebase/firestore');
 
 const projectId = 'demo-hamza-jani';
 const rules = fs.readFileSync(path.resolve(__dirname, '../../firestore.rules'), 'utf8');
@@ -115,6 +115,17 @@ async function main() {
     if (alicePublicProfile.data().coverPhotoUrl !== 'https://example.com/alice-cover.jpg') {
       throw new Error('Public profile cover photo was not readable.');
     }
+    // Presence heartbeats may update online and lastSeen, but only by the owner.
+    await assertSucceeds(updateDoc(doc(alice, 'publicProfiles/alice'), {
+      online: true,
+      lastSeen: Timestamp.fromDate(new Date()),
+    }));
+    await assertFails(updateDoc(doc(bob, 'publicProfiles/alice'), {
+      online: false,
+    }));
+    await assertFails(updateDoc(doc(alice, 'publicProfiles/alice'), {
+      online: 'yes',
+    }));
     // Normalized display-name field supports case-insensitive public discovery.
     await assertSucceeds(updateDoc(doc(alice, 'publicProfiles/alice'), {
       displayNameLower: 'alice',

@@ -67,6 +67,20 @@ jobs:
       - name: Install Dependencies
         run: flutter pub get
 
+      - name: Remove generated placeholder test
+        run: rm -f test/widget_test.dart
+
+      - name: Analyze Flutter source
+        run: flutter analyze --no-pub --no-fatal-infos lib
+
+      - name: Run Flutter tests when present
+        run: |
+          if [ -d test ] && find test -type f -name '*_test.dart' -print -quit | grep -q .; then
+            flutter test --no-pub
+          else
+            echo "No Flutter unit tests are defined yet; Firestore emulator rules tests ran above."
+          fi
+
       - name: Set Android plugin compile SDK
         shell: bash
         run: |

@@ -66,6 +66,8 @@ service cloud.firestore {
         ])
         && (!('coverPhotoUrl' in request.resource.data)
           || request.resource.data.coverPhotoUrl is string)
+        && (!('online' in request.resource.data)
+          || request.resource.data.online is bool)
         && (!('lastSeen' in request.resource.data)
           || request.resource.data.lastSeen is timestamp)
         && (
