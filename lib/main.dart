@@ -3384,12 +3384,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           ? targetUid!.trim()
           : await _resolveSavedContactUid(other);
       if (otherUid == me.uid) throw StateError('You cannot call your own account.');
+      debugPrint('Call setup: resolved callee UID; creating Firestore call $callId.');
       await FirebaseFirestore.instance.collection('calls').doc(callId).set({
         'caller': myName, 'callee': other, 'participants': [myName, other],
         'callerUid': me.uid, 'calleeUid': otherUid, 'participantUids': [me.uid, otherUid],
         'participantUid1': me.uid, 'participantUid2': otherUid,
         'isVideo': isVideo, 'status': 'calling', 'createdAt': FieldValue.serverTimestamp(),
-      });
+      }).timeout(
+        const Duration(seconds: 15),
+        onTimeout: () => throw TimeoutException(
+          'Firebase did not confirm call creation within 15 seconds. Check the internet connection and Firestore access, then try again.',
+        ),
+      );
+      debugPrint('Call setup: Firestore call $callId created successfully.');
       unawaited(_notifyIncomingCallWorker(callId, me));
       unawaited(playOutgoingRingback());
       if (!mounted) { await stopRingtone(); return; }
@@ -3481,7 +3488,12 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void initState() {
     super.initState();
-    _otherUidFuture = _resolveOtherUid();
+    _otherUidFuture = _resolveOtherUid().timeout(
+      const Duration(seconds: 15),
+      onTimeout: () => throw TimeoutException(
+        'Could not resolve this contact within 15 seconds. Check the internet connection and saved contact, then try again.',
+      ),
+    );
     _presenceRefreshTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted) setState(() {});
     });
@@ -3503,13 +3515,20 @@ class _ChatScreenState extends State<ChatScreen> {
         MapEntry(widget.myName.trim().toLowerCase(), me.uid),
         MapEntry(widget.otherName.trim().toLowerCase(), otherUid),
       ]..sort((a, b) => a.key.compareTo(b.key));
+      debugPrint('Chat setup: resolved both participant UIDs; writing chat $chatId.');
       await FirebaseFirestore.instance.collection('chats').doc(chatId).set({
         'participants': ordered.map((entry) => entry.key).toList(),
         'participantUids': ordered.map((entry) => entry.value).toList(),
         'participantUid1': ordered[0].value,
         'participantUid2': ordered[1].value,
         'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
+      }, SetOptions(merge: true)).timeout(
+        const Duration(seconds: 15),
+        onTimeout: () => throw TimeoutException(
+          'Firebase did not confirm secure-chat setup within 15 seconds. Check the internet connection and Firestore access, then try again.',
+        ),
+      );
+      debugPrint('Chat setup: Firestore chat $chatId is ready.');
       if (mounted) {
         setState(() {
           _chatReady = true;
@@ -3694,6 +3713,7 @@ class _ChatScreenState extends State<ChatScreen> {
       if (me == null) throw StateError('Please sign in again.');
       final otherUid = await _otherUidFuture;
       if (otherUid == me.uid) throw StateError('You cannot call your own account.');
+      debugPrint('Chat call setup: resolved callee UID; creating Firestore call $callId.');
       await FirebaseFirestore.instance.collection('calls').doc(callId).set({
         'caller': widget.myName,
         'callee': widget.otherName,
@@ -3705,7 +3725,13 @@ class _ChatScreenState extends State<ChatScreen> {
         'isVideo': isVideo,
         'status': 'calling',
         'createdAt': FieldValue.serverTimestamp(),
-      });
+      }).timeout(
+        const Duration(seconds: 15),
+        onTimeout: () => throw TimeoutException(
+          'Firebase did not confirm call creation within 15 seconds. Check the internet connection and Firestore access, then try again.',
+        ),
+      );
+      debugPrint('Chat call setup: Firestore call $callId created successfully.');
       unawaited(_notifyIncomingCallWorker(callId, me));
       unawaited(playOutgoingRingback());
       if (!mounted) { await stopRingtone(); return; }
