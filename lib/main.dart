@@ -4609,6 +4609,10 @@ class ProfileHubScreen extends StatelessWidget {
     final uid = user?.uid;
     final profileStream = uid == null ? null :
         FirebaseFirestore.instance.collection('publicProfiles').doc(uid).snapshots();
+    // Older profile edits may have saved the cover on the username-keyed
+    // users document. Keep it live as a fallback for the profile hub.
+    final legacyProfileStream = uid == null ? null :
+        FirebaseFirestore.instance.collection('users').doc(myName).snapshots();
     const cardColor = Color(0xFF171717);
     const gold = Color(0xFFD4AF37);
 
@@ -4663,7 +4667,6 @@ class ProfileHubScreen extends StatelessWidget {
                 final data = snapshot.data?.data() ?? <String, dynamic>{};
                 final displayName = (data['displayName'] ?? user?.displayName ?? myName).toString();
                 final photo = (data['photoUrl'] ?? user?.photoURL)?.toString();
-                final coverPhoto = data['coverPhotoUrl']?.toString();
                 final about = (data['about'] ?? 'Hey there! I am using Hamza Jani.').toString();
                 return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   InkWell(
@@ -4671,52 +4674,60 @@ class ProfileHubScreen extends StatelessWidget {
                     onTap: () => Navigator.push(context, MaterialPageRoute(
                       builder: (_) => ProfileScreen(myName: myName),
                     )),
-                    child: Container(
-                      height: 142,
-                      width: double.infinity,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF171717),
-                        borderRadius: BorderRadius.circular(18),
-                        image: coverPhoto == null || coverPhoto.isEmpty
-                            ? null
-                            : DecorationImage(
-                                image: NetworkImage(coverPhoto),
-                                fit: BoxFit.cover,
-                              ),
-                      ),
-                      child: Stack(
-                        children: [
-                          if (coverPhoto == null || coverPhoto.isEmpty)
-                            const Center(
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(Icons.add_photo_alternate_outlined,
-                                      color: gold, size: 34),
-                                  SizedBox(height: 7),
-                                  Text('Add a cover photo',
-                                      style: TextStyle(color: Colors.white70)),
-                                ],
-                              ),
-                            ),
-                          Align(
-                            alignment: Alignment.bottomRight,
-                            child: Padding(
-                              padding: const EdgeInsets.all(10),
-                              child: DecoratedBox(
-                                decoration: const BoxDecoration(
-                                  color: Colors.black54,
-                                  shape: BoxShape.circle,
-                                ),
-                                child: const Padding(
-                                  padding: EdgeInsets.all(8),
-                                  child: Icon(Icons.edit, color: Colors.white, size: 18),
-                                ),
-                              ),
-                            ),
+                    child: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                      stream: legacyProfileStream,
+                      builder: (context, legacySnapshot) {
+                        final publicCover = (data['coverPhotoUrl'] ?? '').toString().trim();
+                        final legacyCover = (legacySnapshot.data?.data()?['coverPhotoUrl'] ?? '').toString().trim();
+                        final coverPhoto = publicCover.isNotEmpty ? publicCover : legacyCover;
+                        return Container(
+                          height: 142,
+                          width: double.infinity,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF171717),
+                            borderRadius: BorderRadius.circular(18),
+                            image: coverPhoto.isEmpty
+                                ? null
+                                : DecorationImage(
+                                    image: NetworkImage(coverPhoto),
+                                    fit: BoxFit.cover,
+                                  ),
                           ),
-                        ],
-                      ),
+                          child: Stack(
+                            children: [
+                              if (coverPhoto.isEmpty)
+                                const Center(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(Icons.add_photo_alternate_outlined,
+                                          color: gold, size: 34),
+                                      SizedBox(height: 7),
+                                      Text('Add a cover photo',
+                                          style: TextStyle(color: Colors.white70)),
+                                    ],
+                                  ),
+                                ),
+                              Align(
+                                alignment: Alignment.bottomRight,
+                                child: Padding(
+                                  padding: const EdgeInsets.all(10),
+                                  child: DecoratedBox(
+                                    decoration: const BoxDecoration(
+                                      color: Colors.black54,
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: const Padding(
+                                      padding: EdgeInsets.all(8),
+                                      child: Icon(Icons.edit, color: Colors.white, size: 18),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
                     ),
                   ),
                   const SizedBox(height: 18),
