@@ -6170,6 +6170,7 @@ class _CallScreenState extends State<CallScreen> {
   void dispose() {
     _disableCallScreenWakeLock();
     _callTimeout?.cancel();
+    _mediaTimeout?.cancel();
     _callSub?.cancel(); _candSub?.cancel();
     _pc?.close(); _localStream?.dispose(); _local.dispose(); _remote.dispose();
     _inCallMsgController.dispose();
