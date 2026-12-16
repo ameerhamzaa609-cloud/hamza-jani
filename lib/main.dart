@@ -5688,14 +5688,28 @@ class _CallScreenState extends State<CallScreen> {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) throw StateError('You must be signed in to place a call');
     Object? lastError;
-    // Retry once for brief mobile-network or Worker cold-start failures.
+    // Prefer Firebase's cached ID token: forcing a refresh on every call adds
+    // an avoidable network round-trip before TURN credentials can be requested.
+    String? token = await user.getIdToken();
+    if (token == null || token.isEmpty) {
+      throw StateError('Could not obtain your sign-in token');
+    }
+    // Keep one bounded retry for transient Worker/network failures. Refresh the
+    // token only when the Worker explicitly reports an authentication failure.
     for (var attempt = 0; attempt < 2; attempt++) {
       try {
-        final token = await user.getIdToken(true);
         final response = await http.post(
           Uri.parse(endpoint),
           headers: {'Authorization': 'Bearer $token', 'Content-Type': 'application/json'},
-        ).timeout(const Duration(seconds: 12));
+        ).timeout(const Duration(seconds: 7));
+        if ((response.statusCode == 401 || response.statusCode == 403) && attempt == 0) {
+          token = await user.getIdToken(true);
+          if (token == null || token.isEmpty) {
+            throw StateError('Could not refresh your sign-in token');
+          }
+          debugPrint('TURN Worker requested refreshed authentication; retrying once.');
+          continue;
+        }
         if (response.statusCode != 200) {
           throw HttpException('TURN Worker HTTP ${response.statusCode}: ${response.body}');
         }
@@ -5727,11 +5741,11 @@ class _CallScreenState extends State<CallScreen> {
         lastError = e;
         debugPrint('TURN credential attempt ${attempt + 1} failed: $e');
         if (attempt == 0) {
-          await Future<void>.delayed(const Duration(milliseconds: 700));
+          await Future<void>.delayed(const Duration(milliseconds: 300));
         }
       }
     }
-    debugPrint('TURN credentials unavailable after retry: $lastError');
+    debugPrint('TURN credentials unavailable after bounded retry: $lastError');
     _turnDiagnostic = 'TURN unavailable: ${lastError.toString()} — trying direct connection';
     _callStatus = _turnDiagnostic!;
     return _directIceServers();
