@@ -5,7 +5,7 @@ const {
   assertSucceeds,
   assertFails,
 } = require('@firebase/rules-unit-testing');
-const { collection, doc, getDoc, getDocs, or, query, setDoc, updateDoc, where } = require('firebase/firestore');
+const { Timestamp, collection, doc, getDoc, getDocs, or, query, setDoc, updateDoc, where } = require('firebase/firestore');
 
 const projectId = 'demo-hamza-jani';
 const rules = fs.readFileSync(path.resolve(__dirname, '../../firestore.rules'), 'utf8');
