@@ -6187,6 +6187,9 @@ class _CallScreenState extends State<CallScreen> {
           await _pc!.setRemoteDescription(RTCSessionDescription(d['offer']['sdp'], d['offer']['type']));
           _lastRemoteOfferSdp = remoteOfferSdp;
           _remoteIceGeneration = (d['iceGeneration'] as num?)?.toInt() ?? 0;
+          // Keep the callee's newly gathered candidates tagged with the
+          // same ICE generation as the caller's restarted offer.
+          _localIceGeneration = _remoteIceGeneration;
           _remoteDescriptionReady = true;
           await _flushPendingCandidates();
           final answer = await _pc!.createAnswer();
