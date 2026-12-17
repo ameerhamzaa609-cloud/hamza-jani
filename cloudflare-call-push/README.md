@@ -56,3 +56,16 @@ which is protected by Firestore rules requiring a verified signed-in email.
 ## Chat message notifications
 
 The app posts `/new-message` with the chat and message IDs. The Worker verifies the signed-in sender against the saved message, reads its recipient UID and the recipient's FCM token, then sends a high-priority data-only FCM message. It does not change call notification delivery or require Firebase Functions/billing.
+
+## Deploying from GitHub Actions without Firebase billing
+
+The repository includes a manual workflow named **Deploy Hamza Jani Cloudflare Worker**.
+Before running it, add these two repository Actions secrets in GitHub:
+
+- `CLOUDFLARE_API_TOKEN`: a Cloudflare API token with Workers Scripts: Edit permission for the account.
+- `CLOUDFLARE_ACCOUNT_ID`: the Cloudflare account ID that owns `hamza-jani-call-push`.
+
+Then open **Actions → Deploy Hamza Jani Cloudflare Worker → Run workflow**.
+The workflow deploys the Worker from this directory using Wrangler and `--keep-vars`, which preserves the existing dashboard-configured Worker variables and secrets. It does not deploy Firebase Functions, change Firebase billing, or create paid services. The workflow is manual only; it will not deploy automatically on every push.
+
+Never put the service-account JSON or its private key in GitHub. Keep `FIREBASE_SERVICE_ACCOUNT_JSON` configured as a Cloudflare Worker secret.
