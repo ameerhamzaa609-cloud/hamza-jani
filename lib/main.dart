@@ -4341,11 +4341,20 @@ class _ChatScreenState extends State<ChatScreen> {
     try {
       final me = FirebaseAuth.instance.currentUser;
       if (me == null) throw StateError('Please sign in again.');
-      final settingsRef = FirebaseFirestore.instance.collection('users').doc(widget.myName);
-      final settings = await settingsRef.get();
+      // Resolve the legacy user-settings record by authenticated UID rather
+      // than the chat header name. Phone-auth accounts may use a public
+      // username that differs from the legacy users/{documentId} key.
+      final userSettingsQuery = await FirebaseFirestore.instance
+          .collection('users')
+          .where('uid', isEqualTo: me.uid)
+          .limit(1)
+          .get();
+      final userSettingsDoc = userSettingsQuery.docs.isEmpty
+          ? null
+          : userSettingsQuery.docs.first;
       final privateSettingsRef = FirebaseFirestore.instance.collection('privateUsers').doc(me.uid);
       final privateSettings = await privateSettingsRef.get();
-      final savedLanguage = (settings.data()?['preferredLanguage'] ??
+      final savedLanguage = (userSettingsDoc?.data()['preferredLanguage'] ??
           privateSettings.data()?['preferredLanguage'] ?? 'English').toString();
       final chosenLanguage = await _chooseTranslationLanguage(savedLanguage);
       if (chosenLanguage == null || !mounted) return;
@@ -4357,8 +4366,11 @@ class _ChatScreenState extends State<ChatScreen> {
 
       // Remember the preferred language without sending message text to a server.
       try {
-        if (settings.exists) {
-          await settingsRef.set({'preferredLanguage': displayLanguage}, SetOptions(merge: true));
+        if (userSettingsDoc != null) {
+          await userSettingsDoc.reference.set(
+            {'preferredLanguage': displayLanguage},
+            SetOptions(merge: true),
+          );
         } else {
           await privateSettingsRef.set({'preferredLanguage': displayLanguage}, SetOptions(merge: true));
         }

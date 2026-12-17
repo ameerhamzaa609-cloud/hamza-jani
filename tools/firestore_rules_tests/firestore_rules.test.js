@@ -99,6 +99,15 @@ async function main() {
     // Private account records: owner-only; verified legacy claim is one-time.
     await assertSucceeds(getDoc(doc(alice, 'users/alice')));
     await assertFails(getDoc(doc(bob, 'users/alice')));
+    const aliceOwnUserQuery = await assertSucceeds(getDocs(query(
+      collection(alice, 'users'), where('uid', '==', 'alice')
+    )));
+    if (aliceOwnUserQuery.size !== 1) {
+      throw new Error('UID-scoped user settings query did not return the signed-in user record.');
+    }
+    await assertFails(getDocs(query(
+      collection(bob, 'users'), where('uid', '==', 'alice')
+    )));
     await assertSucceeds(updateDoc(doc(phoneUser, 'users/legacy-phone'), { uid: 'phone-user' }));
     await assertFails(getDoc(doc(outsider, 'users/legacy-phone')));
 
