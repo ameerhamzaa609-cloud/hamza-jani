@@ -37,6 +37,22 @@ If this value is empty, the app continues its existing call flow and simply skip
 GitHub checks can validate JavaScript syntax and compile the APK. Actual Cloudflare execution, credential permissions, FCM acceptance, and locked-screen behavior can only be confirmed after the Worker is configured and deployed and a real device test is performed. No deployment is performed by this repository change.
 
 
+
+## Free-plan phone contact matching
+
+The same Worker also exposes `POST /find-contacts`. The Android app sends at most
+300 normalized phone numbers with its Firebase ID token. The Worker verifies the
+token, queries only those exact `users.phoneSearch` values, and returns minimal
+public-profile fields for discoverable matches. It never lists or returns the
+full user directory. This replaces the Firebase callable function for contact
+matching, so contact sync does not require deploying Firebase Functions or
+enabling Blaze billing.
+
+The Worker service account needs Firestore read access to `users` and
+`publicProfiles`, in addition to its existing call/message push permissions.
+Email search uses the existing exact-document `emailDirectory/{email}` lookup,
+which is protected by Firestore rules requiring a verified signed-in email.
+
 ## Chat message notifications
 
 The app posts `/new-message` with the chat and message IDs. The Worker verifies the signed-in sender against the saved message, reads its recipient UID and the recipient's FCM token, then sends a high-priority data-only FCM message. It does not change call notification delivery or require Firebase Functions/billing.
