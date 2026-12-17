@@ -183,6 +183,12 @@ async function main() {
       participantUid1: 'alice',
       participantUid2: 'bob',
     }));
+    // Normal chat metadata updates must remain allowed for participants.
+    await assertSucceeds(updateDoc(doc(alice, 'chats/alice-bob'), {
+      lastMessage: 'Hello Bob',
+      lastSenderUid: 'alice',
+      updatedAt: new Date(),
+    }));
     await assertSucceeds(updateDoc(doc(alice, 'calls/legacy-call'), {
       participantUid1: 'alice',
       participantUid2: 'bob',
