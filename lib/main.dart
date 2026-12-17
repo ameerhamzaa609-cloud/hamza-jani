@@ -4,7 +4,7 @@ import 'dart:async';
 import 'dart:ui' show DartPluginRegistrant;
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' show cos, pi, sin;
+import 'dart:math' show cos, pi, sin, Random;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
@@ -787,6 +787,151 @@ Future<void> _signOutAndReturnToLogin(BuildContext context) async {
   }
 }
 
+// ===== SINGLE ACTIVE DEVICE SESSION =====
+// A stable ID is stored per app installation. A newer login on another
+// installation replaces this value; the older installation observes the
+// change and signs itself out. This uses the existing privateUsers document
+// and does not alter chat, call, contact, or profile data.
+Future<String> _getInstallationSessionId() async {
+  final prefs = await SharedPreferences.getInstance();
+  const key = 'hamza_jani_installation_session_id';
+  final existing = prefs.getString(key);
+  if (existing != null && existing.isNotEmpty) return existing;
+
+  final random = Random.secure();
+  final id = List<String>.generate(
+    4,
+    (_) => List<int>.generate(4, (_) => random.nextInt(256))
+        .map((value) => value.toRadixString(16).padLeft(2, '0'))
+        .join(),
+  ).join();
+  await prefs.setString(key, id);
+  return id;
+}
+
+class SingleDeviceSessionGate extends StatefulWidget {
+  final User user;
+  const SingleDeviceSessionGate({super.key, required this.user});
+
+  @override
+  State<SingleDeviceSessionGate> createState() => _SingleDeviceSessionGateState();
+}
+
+class _SingleDeviceSessionGateState extends State<SingleDeviceSessionGate> {
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _sessionSub;
+  bool _ready = false;
+  bool _busy = false;
+  String? _error;
+  String? _sessionId;
+  bool _signingOut = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_activateThisInstallation());
+  }
+
+  Future<void> _activateThisInstallation() async {
+    if (_busy || _signingOut) return;
+    setState(() { _busy = true; _error = null; });
+    try {
+      final sessionId = await _getInstallationSessionId();
+      final sessionRef = FirebaseFirestore.instance
+          .collection('privateUsers').doc(widget.user.uid);
+
+      // Register this installation as the one active device. Merge preserves
+      // existing private data such as the FCM token and email metadata.
+      await sessionRef.set({
+        'activeSessionId': sessionId,
+        'activeSessionUpdatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+
+      await _sessionSub?.cancel();
+      _sessionId = sessionId;
+      _sessionSub = sessionRef.snapshots().listen((snapshot) {
+        final activeId = snapshot.data()?['activeSessionId'];
+        if (activeId is String && activeId.isNotEmpty &&
+            activeId != _sessionId) {
+          unawaited(_signOutBecauseAnotherDeviceLoggedIn());
+        }
+      }, onError: (Object error) {
+        debugPrint('Single-device session listener failed: $error');
+      });
+
+      if (mounted) setState(() { _ready = true; _busy = false; });
+    } catch (e) {
+      debugPrint('Single-device session registration failed: $e');
+      if (mounted) setState(() {
+        _busy = false;
+        _error = 'Could not verify this device session. Check your internet connection and try again.';
+      });
+    }
+  }
+
+  Future<void> _signOutBecauseAnotherDeviceLoggedIn() async {
+    if (_signingOut) return;
+    _signingOut = true;
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Your account was opened on another phone. Please log in again.'),
+          duration: Duration(seconds: 5),
+        ),
+      );
+    }
+    try {
+      await FirebaseAuth.instance.signOut();
+    } catch (e) {
+      debugPrint('Sign-out after session replacement failed: $e');
+    }
+  }
+
+  @override
+  void dispose() {
+    _sessionSub?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_ready) return const HomeScreen();
+    return Scaffold(
+      backgroundColor: const Color(0xFF000000),
+      body: Center(
+        child: _busy
+            ? const CircularProgressIndicator(color: Color(0xFFD4AF37))
+            : Padding(
+                padding: const EdgeInsets.all(28),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text(
+                      'DEVICE SESSION CHECK',
+                      style: TextStyle(color: Color(0xFFD4AF37), fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      _error ?? 'Preparing your secure device session…',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.white),
+                    ),
+                    const SizedBox(height: 16),
+                    ElevatedButton(
+                      onPressed: _busy ? null : _activateThisInstallation,
+                      child: const Text('RETRY'),
+                    ),
+                    TextButton(
+                      onPressed: () => FirebaseAuth.instance.signOut(),
+                      child: const Text('LOG OUT'),
+                    ),
+                  ],
+                ),
+              ),
+      ),
+    );
+  }
+}
+
 class AuthGate extends StatelessWidget {
   const AuthGate({super.key});
   @override
@@ -805,7 +950,7 @@ class AuthGate extends StatelessWidget {
         if (user.email != null && !isLegacyAccount && !user.emailVerified) {
           return EmailVerificationScreen(user: user);
         }
-        return const HomeScreen();
+        return SingleDeviceSessionGate(key: ValueKey(user.uid), user: user);
       },
     );
   }
@@ -4800,7 +4945,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     TextField(controller: _msgCtrl, enabled: _chatReady && !_isRecordingVoice && !_sendingText, style: const TextStyle(color: Colors.white), decoration: InputDecoration(hintText: _isRecordingVoice ? 'Recording voice message...' : 'Message...', border: OutlineInputBorder(borderRadius: BorderRadius.circular(30)))),
                   ])),
                   const SizedBox(width: 6),
-                  CircleAvatar(backgroundColor: const Color(0xFFD4AF37), child: IconButton(icon: Icon(_sendingText ? Icons.hourglass_top : Icons.send, color: Colors.black), onPressed: (_chatReady && !_sendingText) ? _sendText : null)),
+                  CircleAvatar(backgroundColor: const Color(0xFFD4AF37), child: IconButton(icon: Icon(_uploading ? Icons.hourglass_top : Icons.send, color: Colors.black), onPressed: (_chatReady && !_sendingText && !_uploading) ? (_isRecordingVoice ? _stopAndSendVoice : _sendText) : null)),
                 ],
               ),
             ),
