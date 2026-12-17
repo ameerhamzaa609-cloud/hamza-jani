@@ -216,6 +216,11 @@ async function main() {
       status: 'accepted',
       answer: { sdp: 'test-answer', type: 'answer' },
     }));
+    await assertSucceeds(updateDoc(doc(alice, 'calls/call-1'), {
+      offer: { sdp: 'test-restart-offer', type: 'offer' },
+      iceGeneration: 1,
+      status: 'accepted',
+    }));
     await assertFails(updateDoc(doc(bob, 'calls/call-1'), {
       isVideo: true,
     }));
