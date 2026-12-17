@@ -4284,7 +4284,7 @@ class ProfileHubScreen extends StatelessWidget {
                       child: Text(about, style: const TextStyle(color: Colors.white60, fontSize: 14)),
                     )),
                     const SizedBox(height: 22),
-                  ]
+                  ],
                   Row(children: [
                     CircleAvatar(
                       radius: 49, backgroundColor: const Color(0xFF292929),
