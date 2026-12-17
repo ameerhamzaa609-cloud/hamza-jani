@@ -194,7 +194,7 @@ service cloud.firestore {
         // metadata remain immutable after the call is created.
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'offer', 'answer', 'status', 'connectedAt', 'endedAt',
-          'participantUid1', 'participantUid2'
+          'participantUid1', 'participantUid2', 'iceGeneration'
         ]);
       allow delete: if false;
 
