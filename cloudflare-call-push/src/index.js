@@ -109,6 +109,112 @@ async function sendCallPush(projectId, token, callId, caller, callerUid, isVideo
   });
 }
 
+
+function jsonResponse(value, status = 200) {
+  return new Response(JSON.stringify(value), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+  });
+}
+
+function firestoreString(fields, key) {
+  return typeof fields?.[key]?.stringValue === "string" ? fields[key].stringValue : "";
+}
+
+function firestoreBool(fields, key) {
+  return fields?.[key]?.booleanValue === true;
+}
+
+/**
+ * Match only the caller's submitted phone numbers. The service account is
+ * used server-side so the app never receives a public directory listing.
+ */
+async function handleFindContacts(request, env) {
+  if (!env.FIREBASE_PROJECT_ID || !env.FIREBASE_WEB_API_KEY || !env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+    return jsonResponse({ error: "Worker configuration is incomplete." }, 503);
+  }
+  const authorization = request.headers.get("authorization") || "";
+  const idToken = authorization.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
+  if (!idToken) return jsonResponse({ error: "Sign-in required." }, 401);
+
+  let body;
+  try { body = await request.json(); } catch { return jsonResponse({ error: "Invalid JSON body." }, 400); }
+  if (!Array.isArray(body.phoneNumbers) || body.phoneNumbers.length > 300) {
+    return jsonResponse({ error: "Send up to 300 phone numbers per sync." }, 400);
+  }
+  const phoneNumbers = [...new Set(body.phoneNumbers
+    .filter((value) => typeof value === "string")
+    .map((value) => value.replace(/[^0-9]/g, ""))
+    .filter((value) => value.length >= 7 && value.length <= 15))];
+  if (phoneNumbers.length === 0) return jsonResponse({ matches: [] });
+
+  try {
+    const callerUid = await verifyFirebaseUser(idToken, env.FIREBASE_WEB_API_KEY);
+    const serviceAccount = JSON.parse(env.FIREBASE_SERVICE_ACCOUNT_JSON);
+    if (!serviceAccount.client_email || !serviceAccount.private_key) {
+      throw new Error("Service account credentials are incomplete.");
+    }
+    const accessToken = await createGoogleAccessToken(serviceAccount);
+    const projectId = env.FIREBASE_PROJECT_ID;
+    const databaseRoot = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents`;
+    const matches = [];
+
+    for (let offset = 0; offset < phoneNumbers.length; offset += 30) {
+      const batchNumbers = phoneNumbers.slice(offset, offset + 30);
+      const queryUrl = `${databaseRoot}:runQuery`;
+      const queryResult = await googleRequest(queryUrl, accessToken, {
+        method: "POST",
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: "users" }],
+            where: {
+              fieldFilter: {
+                field: { fieldPath: "phoneSearch" },
+                op: "IN",
+                value: { arrayValue: { values: batchNumbers.map((number) => ({ stringValue: number })) } },
+              },
+            },
+          },
+        }),
+      });
+
+      for (const row of queryResult || []) {
+        const fields = row.document?.fields;
+        if (!fields) continue;
+        const uid = firestoreString(fields, "uid");
+        const matchedPhone = firestoreString(fields, "phoneSearch");
+        if (!uid || uid === callerUid || fields.discoverableByPhone?.booleanValue === false) continue;
+
+        try {
+          const profile = await googleRequest(
+            `${databaseRoot}/publicProfiles/${encodeURIComponent(uid)}`,
+            accessToken,
+          );
+          const profileFields = profile.fields || {};
+          if (profileFields.discoverableByPhone?.booleanValue === false) continue;
+          matches.push({
+            uid,
+            matchedPhone,
+            username: firestoreString(profileFields, "username"),
+            displayName: firestoreString(profileFields, "displayName"),
+            photoUrl: firestoreString(profileFields, "photoUrl"),
+            online: firestoreBool(profileFields, "online"),
+          });
+        } catch (profileError) {
+          // Profiles that are absent or inaccessible are not exposed as matches.
+          if (!String(profileError.message).includes("(404)")) {
+            console.warn("Contact profile lookup skipped:", profileError.message);
+          }
+        }
+      }
+    }
+    return jsonResponse({ matches });
+  } catch (error) {
+    console.error("Contact matching failed:", error.message);
+    return jsonResponse({ error: "Secure contact matching is temporarily unavailable." }, 502);
+  }
+}
+
 async function handleNewMessage(request, env) {
   if (!env.FIREBASE_PROJECT_ID || !env.FIREBASE_WEB_API_KEY || !env.FIREBASE_SERVICE_ACCOUNT_JSON) {
     return new Response("Worker configuration is incomplete.", { status: 503 });
@@ -256,6 +362,7 @@ export default {
     const url = new URL(request.url);
     if (request.method !== "POST") return new Response("Method not allowed.", { status: 405 });
     if (url.pathname === "/incoming-call") return handleIncomingCall(request, env);
+    if (url.pathname === "/find-contacts") return handleFindContacts(request, env);
     if (url.pathname === "/new-message") return handleNewMessage(request, env);
     return new Response("Not found.", { status: 404 });
   },

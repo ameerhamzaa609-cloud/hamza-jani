@@ -65,6 +65,37 @@ Future<void> _notifyIncomingCallWorker(String callId, User caller) async {
   }
 }
 
+
+Future<Map<String, dynamic>> _findContactsWithWorker(List<String> phoneNumbers) async {
+  final configuredUrl = _callPushWorkerUrl.trim();
+  if (configuredUrl.isEmpty) {
+    throw StateError('Contact matching service is not configured.');
+  }
+  final user = FirebaseAuth.instance.currentUser;
+  if (user == null) throw StateError('Please sign in again.');
+  final idToken = await user.getIdToken();
+  if (idToken == null || idToken.isEmpty) {
+    throw StateError('Could not verify your sign-in. Please sign in again.');
+  }
+  final baseUrl = configuredUrl.replaceFirst(RegExp(r'/+$'), '');
+  final response = await http.post(
+    Uri.parse('$baseUrl/find-contacts'),
+    headers: {
+      'Authorization': 'Bearer $idToken',
+      'Content-Type': 'application/json',
+    },
+    body: jsonEncode({'phoneNumbers': phoneNumbers}),
+  ).timeout(const Duration(seconds: 25));
+  if (response.statusCode != 200) {
+    throw StateError('Contact matching failed (${response.statusCode}). Please try again.');
+  }
+  final decoded = jsonDecode(response.body);
+  if (decoded is! Map<String, dynamic>) {
+    throw StateError('Contact matching returned an invalid response.');
+  }
+  return decoded;
+}
+
 const String cloudName = 'ajritqmx';
 const String uploadPreset = 'hamza_jani';
 
@@ -3023,7 +3054,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (signedInUid == null) throw StateError('Please sign in again.');
 
       // Keep the user's phonebook private in their own account. Contact
-      // discovery is performed by an authenticated callable function; this
+      // discovery is performed by the authenticated Cloudflare Worker; this
       // device never downloads the complete publicProfiles collection.
       final savedContacts = FirebaseFirestore.instance
           .collection('savedContacts').doc(signedInUid).collection('contacts');
@@ -3070,16 +3101,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         await batch.commit();
       }
 
-      final callable = FirebaseFunctions.instanceFor(region: 'us-central1')
-          .httpsCallable('findContactsOnHamzaJani');
       final matches = <Map<String, dynamic>>[];
       final names = <String, String>{};
       final phoneNumbers = desired.keys.toList(growable: false);
       for (var start = 0; start < phoneNumbers.length; start += 300) {
-        final response = await callable.call({
-          'phoneNumbers': phoneNumbers.skip(start).take(300).toList(),
-        });
-        final returned = (response.data['matches'] as List<dynamic>? ?? []);
+        final payload = await _findContactsWithWorker(
+          phoneNumbers.skip(start).take(300).toList(growable: false),
+        );
+        final returned = payload['matches'] as List<dynamic>? ?? [];
         for (final item in returned) {
           if (item is! Map) continue;
           final profile = Map<String, dynamic>.from(item);
@@ -3148,30 +3177,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         throw StateError('Verify your email before searching for users.');
       }
       await user.getIdToken(true);
-      // Resolve the exact address against Firebase Authentication on the
-      // trusted server. This also repairs older verified accounts whose
-      // emailDirectory document was never created by a previous app build.
-      Map<String, dynamic>? profile;
-      try {
-        final lookup = FirebaseFunctions.instanceFor(region: 'us-central1')
-            .httpsCallable('findUserByEmail');
-        final response = await lookup.call({'email': query.trim().toLowerCase()});
-        final payload = response.data;
-        final rawProfile = payload is Map ? payload['profile'] : null;
-        if (rawProfile is Map) {
-          profile = Map<String, dynamic>.from(rawProfile);
-        }
-      } on FirebaseFunctionsException catch (e) {
-        // Until the trusted Auth lookup function is deployed, fall back to an
-        // exact, rules-protected GET for accounts already in emailDirectory.
-        debugPrint('Trusted email lookup unavailable; trying emailDirectory: ${e.code}');
-      }
-      if (profile == null) {
-        final emailDoc = await FirebaseFirestore.instance
-            .collection('emailDirectory').doc(query).get();
-        if (emailDoc.exists) profile = emailDoc.data();
-      }
-      if (profile == null) return [];
+      // Exact-email discovery uses the verified, rules-protected directory.
+      // This avoids a Firebase Functions dependency on the free Spark plan.
+      final emailDoc = await FirebaseFirestore.instance
+          .collection('emailDirectory').doc(query).get();
+      if (!emailDoc.exists) return [];
+      final profile = emailDoc.data() ?? <String, dynamic>{};
       final uid = (profile['uid'] ?? '').toString();
       final username = (profile['username'] ?? '').toString().trim().toLowerCase();
       if (uid.isEmpty || uid == user.uid || username.isEmpty) return [];
