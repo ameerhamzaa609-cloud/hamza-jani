@@ -149,7 +149,14 @@ service cloud.firestore {
         && request.resource.data.participantUids == resource.data.participantUids
         && request.resource.data.participants == resource.data.participants
         && hasValidParticipantPair(request.resource.data)
-        && participantPairUnchangedOrBackfilled(resource.data, request.resource.data);
+        && participantPairUnchangedOrBackfilled(resource.data, request.resource.data)
+        // Participants may update call signaling/lifecycle fields only.
+        // Caller/callee identity, participant names/UIDs, media mode, and
+        // creation metadata remain immutable after the call is created.
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'offer', 'answer', 'status', 'connectedAt', 'endedAt',
+          'participantUid1', 'participantUid2'
+        ]);
       allow delete: if isUidParticipant(resource.data);
 
       match /messages/{messageId} {
