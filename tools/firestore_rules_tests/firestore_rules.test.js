@@ -204,6 +204,22 @@ async function main() {
       status: 'ended',
     }));
 
+    // Call participants may update signaling and lifecycle state, but cannot
+    // rewrite the caller/callee identity, participant names, or media mode.
+    await assertSucceeds(updateDoc(doc(bob, 'calls/call-1'), {
+      status: 'accepted',
+      answer: { sdp: 'test-answer', type: 'answer' },
+    }));
+    await assertFails(updateDoc(doc(bob, 'calls/call-1'), {
+      isVideo: true,
+    }));
+    await assertFails(updateDoc(doc(bob, 'calls/call-1'), {
+      callerUid: 'outsider',
+    }));
+    await assertFails(updateDoc(doc(alice, 'calls/call-1'), {
+      participants: ['alice', 'outsider'],
+    }));
+
     // Exercise the exact scalar-field OR queries used by Flutter. Each query
     // branch is constrained to one immutable participant UID field.
     const aliceChats = await assertSucceeds(getDocs(query(
