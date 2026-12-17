@@ -5510,6 +5510,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
       final userData = results[0].data() ?? <String, dynamic>{};
       final publicData = results[1].data() ?? <String, dynamic>{};
       final data = <String, dynamic>{...publicData, ...userData};
+      // Older accounts may have a coverPhotoUrl only on their private
+      // username-keyed users document. The owner can read that document;
+      // copy the existing URL into the owner's public profile so contacts
+      // can display it without weakening the private users/{username} rule.
+      final legacyCover = (userData['coverPhotoUrl'] ?? '').toString().trim();
+      final publicCover = (publicData['coverPhotoUrl'] ?? '').toString().trim();
+      if (legacyCover.startsWith('https://') && publicCover.isEmpty) {
+        await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid)
+            .set({'uid': user.uid, 'coverPhotoUrl': legacyCover}, SetOptions(merge: true));
+      }
       _name.text = (data['displayName'] ?? data['username'] ?? user.displayName ?? widget.myName).toString();
       _photo = (data['photoUrl'] ?? user.photoURL)?.toString();
       _coverPhoto = data['coverPhotoUrl']?.toString();
