@@ -3177,30 +3177,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         throw StateError('Verify your email before searching for users.');
       }
       await user.getIdToken(true);
-      // Resolve the exact address against Firebase Authentication on the
-      // trusted server. This also repairs older verified accounts whose
-      // emailDirectory document was never created by a previous app build.
-      Map<String, dynamic>? profile;
-      try {
-        final lookup = FirebaseFunctions.instanceFor(region: 'us-central1')
-            .httpsCallable('findUserByEmail');
-        final response = await lookup.call({'email': query.trim().toLowerCase()});
-        final payload = response.data;
-        final rawProfile = payload is Map ? payload['profile'] : null;
-        if (rawProfile is Map) {
-          profile = Map<String, dynamic>.from(rawProfile);
-        }
-      } on FirebaseFunctionsException catch (e) {
-        // Until the trusted Auth lookup function is deployed, fall back to an
-        // exact, rules-protected GET for accounts already in emailDirectory.
-        debugPrint('Trusted email lookup unavailable; trying emailDirectory: ${e.code}');
-      }
-      if (profile == null) {
-        final emailDoc = await FirebaseFirestore.instance
-            .collection('emailDirectory').doc(query).get();
-        if (emailDoc.exists) profile = emailDoc.data();
-      }
-      if (profile == null) return [];
+      // Exact-email discovery uses the verified, rules-protected directory.
+      // This avoids a Firebase Functions dependency on the free Spark plan.
+      final emailDoc = await FirebaseFirestore.instance
+          .collection('emailDirectory').doc(query).get();
+      if (!emailDoc.exists) return [];
+      final profile = emailDoc.data() ?? <String, dynamic>{};
       final uid = (profile['uid'] ?? '').toString();
       final username = (profile['username'] ?? '').toString().trim().toLowerCase();
       if (uid.isEmpty || uid == user.uid || username.isEmpty) return [];
