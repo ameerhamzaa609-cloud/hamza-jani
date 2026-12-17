@@ -6063,6 +6063,7 @@ class _CallScreenState extends State<CallScreen> {
   final _local = RTCVideoRenderer();
   final _remote = RTCVideoRenderer();
   MediaStream? _localStream;
+  MediaStream? _remoteStreamFallback;
   bool _muted = false; bool _speaker = false; bool _connected = false; bool _front = true;
   bool _localVideoExpanded = false;
   String _callStatus = 'Starting call...';
@@ -6145,13 +6146,37 @@ class _CallScreenState extends State<CallScreen> {
       'iceTransportPolicy': 'all',
       'iceCandidatePoolSize': 10,
     });
-    _pc!.onTrack = (e) {
+    _pc!.onTrack = (e) async {
       debugPrint('WebRTC remote track received: ${e.track.kind}, streams=${e.streams.length}');
       _remoteMediaReceived = true;
       _mediaTimeout?.cancel();
-      if (e.streams.isNotEmpty && mounted) {
+
+      // Some Android WebRTC implementations deliver a valid remote track
+      // without including its MediaStream in the track event. Build a local
+      // receiver-side stream from those tracks so RTCVideoRenderer can display
+      // the caller's camera instead of leaving the remote view blank.
+      MediaStream? remoteStream;
+      if (e.streams.isNotEmpty) {
+        remoteStream = e.streams.first;
+      } else {
+        try {
+          _remoteStreamFallback ??=
+              await createLocalMediaStream('remote-${widget.callId}');
+          remoteStream = _remoteStreamFallback;
+          final alreadyAdded = remoteStream!.getTracks().any(
+            (track) => track.id == e.track.id,
+          );
+          if (!alreadyAdded) {
+            await remoteStream.addTrack(e.track);
+          }
+        } catch (error) {
+          debugPrint('Could not attach remote track to fallback stream: $error');
+        }
+      }
+
+      if (remoteStream != null && mounted) {
         setState(() {
-          _remote.srcObject = e.streams[0];
+          _remote.srcObject = remoteStream;
           _callStatus = 'Connected';
         });
       }
@@ -6754,6 +6779,8 @@ class _CallScreenState extends State<CallScreen> {
     catch (e) { debugPrint('Peer connection cleanup failed: $e'); }
     try { await _localStream?.dispose().timeout(const Duration(seconds: 3)); }
     catch (e) { debugPrint('Local media cleanup failed: $e'); }
+    try { await _remoteStreamFallback?.dispose().timeout(const Duration(seconds: 3)); }
+    catch (e) { debugPrint('Remote fallback stream cleanup failed: $e'); }
     try { await _local.dispose().timeout(const Duration(seconds: 2)); }
     catch (e) { debugPrint('Local renderer cleanup failed: $e'); }
     try { await _remote.dispose().timeout(const Duration(seconds: 2)); }
