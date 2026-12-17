@@ -4274,14 +4274,17 @@ class ProfileHubScreen extends StatelessWidget {
                 final data = snapshot.data?.data() ?? <String, dynamic>{};
                 final displayName = (data['displayName'] ?? user?.displayName ?? myName).toString();
                 final photo = (data['photoUrl'] ?? user?.photoURL)?.toString();
-                final about = (data['about'] ?? 'Hey there! I am using Hamza Jani.').toString();
+                final about = (data['about'] ?? '').toString().trim();
+                final showAbout = about.isNotEmpty && about != 'Hey there! I am using Hamza Jani.';
                 return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Align(alignment: Alignment.centerLeft, child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
-                    decoration: BoxDecoration(color: cardColor, borderRadius: BorderRadius.circular(28)),
-                    child: Text(about, style: const TextStyle(color: Colors.white60, fontSize: 14)),
-                  )),
-                  const SizedBox(height: 22),
+                  if (showAbout) ...[
+                    Align(alignment: Alignment.centerLeft, child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+                      decoration: BoxDecoration(color: cardColor, borderRadius: BorderRadius.circular(28)),
+                      child: Text(about, style: const TextStyle(color: Colors.white60, fontSize: 14)),
+                    )),
+                    const SizedBox(height: 22),
+                  ]
                   Row(children: [
                     CircleAvatar(
                       radius: 49, backgroundColor: const Color(0xFF292929),
