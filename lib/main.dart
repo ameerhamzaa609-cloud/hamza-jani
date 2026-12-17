@@ -6029,7 +6029,14 @@ class _CallScreenState extends State<CallScreen> {
   bool _handlingOffer = false;
   bool _handlingAnswer = false;
   bool _ending = false;
-  final List<RTCIceCandidate> _pendingCandidates = [];
+  Timer? _iceRestartTimer;
+  bool _iceRestartInProgress = false;
+  int _iceRestartAttempts = 0;
+  String? _lastRemoteOfferSdp;
+  String? _lastRemoteAnswerSdp;
+  int _localIceGeneration = 0;
+  int _remoteIceGeneration = 0;
+  final List<Map<String, dynamic>> _pendingCandidates = [];
   final TextEditingController _inCallMsgController = TextEditingController();
   bool _showInCallChat = false;
   bool _inCallChatLoading = false;
@@ -6107,10 +6114,17 @@ class _CallScreenState extends State<CallScreen> {
       if (!mounted) return;
       final label = state.toString().split('.').last;
       if (label.toLowerCase().contains('failed')) {
-        setState(() => _callStatus = 'Network path failed. ${_turnDiagnostic ?? "This network may require a working TURN relay."}');
+        setState(() => _callStatus = 'Network path failed. Attempting recovery...');
+        _scheduleIceRestart(const Duration(seconds: 1));
+      } else if (label.toLowerCase().contains('disconnected')) {
+        setState(() => _callStatus = 'Network interrupted. Reconnecting...');
+        _scheduleIceRestart(const Duration(seconds: 4));
       } else if (label.toLowerCase().contains('checking')) {
         setState(() => _callStatus = 'Checking network path...${_turnDiagnostic == null ? "" : "\\n$_turnDiagnostic"}');
       } else if (label.toLowerCase().contains('connected') || label.toLowerCase().contains('completed')) {
+        _iceRestartTimer?.cancel();
+        _iceRestartAttempts = 0;
+        _iceRestartInProgress = false;
         setState(() => _callStatus = 'Network path established; waiting for media...');
       }
     };
@@ -6121,6 +6135,7 @@ class _CallScreenState extends State<CallScreen> {
           'from': widget.myName,
           'fromUid': FirebaseAuth.instance.currentUser?.uid,
           'candidate': c.candidate, 'sdpMid': c.sdpMid, 'sdpMLineIndex': c.sdpMLineIndex,
+          'iceGeneration': _localIceGeneration,
         });
       } catch (e) { debugPrint('Saving ICE candidate failed: $e'); }
     };
@@ -6163,17 +6178,30 @@ class _CallScreenState extends State<CallScreen> {
     if (widget.isCaller) {
       var offer = await _pc!.createOffer();
       await _pc!.setLocalDescription(offer);
-      await FirebaseFirestore.instance.collection('calls').doc(widget.callId).set({'offer': offer.toMap()}, SetOptions(merge: true));
+      await FirebaseFirestore.instance.collection('calls').doc(widget.callId).set({
+        'offer': offer.toMap(),
+        'iceGeneration': _localIceGeneration,
+      }, SetOptions(merge: true));
     }
     _callSub = FirebaseFirestore.instance.collection('calls').doc(widget.callId).snapshots().listen((doc) async {
       if (!doc.exists) return;
       var d = doc.data()!;
       if (widget.isCaller && ['accepted','connected','ended','missed','rejected'].contains(d['status'])) unawaited(stopRingtone());
       if (d['status'] == 'ended' || d['status'] == 'missed' || d['status'] == 'rejected') { _endLocal(); return; }
-      if (!widget.isCaller && d['offer'] != null && !_handlingOffer && !_remoteDescriptionReady) {
+      final remoteOfferSdp = d['offer']?['sdp']?.toString();
+      if (!widget.isCaller &&
+          remoteOfferSdp != null &&
+          remoteOfferSdp != _lastRemoteOfferSdp &&
+          !_handlingOffer) {
         _handlingOffer = true;
+        _remoteDescriptionReady = false;
         try {
           await _pc!.setRemoteDescription(RTCSessionDescription(d['offer']['sdp'], d['offer']['type']));
+          _lastRemoteOfferSdp = remoteOfferSdp;
+          _remoteIceGeneration = (d['iceGeneration'] as num?)?.toInt() ?? 0;
+          // Keep the callee's newly gathered candidates tagged with the
+          // same ICE generation as the caller's restarted offer.
+          _localIceGeneration = _remoteIceGeneration;
           _remoteDescriptionReady = true;
           await _flushPendingCandidates();
           final answer = await _pc!.createAnswer();
@@ -6184,12 +6212,21 @@ class _CallScreenState extends State<CallScreen> {
           _handlingOffer = false;
         }
       }
-      if (widget.isCaller && d['answer'] != null && !_handlingAnswer && !_remoteDescriptionReady) {
+      final remoteAnswerSdp = d['answer']?['sdp']?.toString();
+      if (widget.isCaller &&
+          remoteAnswerSdp != null &&
+          remoteAnswerSdp != _lastRemoteAnswerSdp &&
+          !_handlingAnswer) {
         _handlingAnswer = true;
+        _remoteDescriptionReady = false;
         try {
           await _pc!.setRemoteDescription(RTCSessionDescription(d['answer']['sdp'], d['answer']['type']));
+          _lastRemoteAnswerSdp = remoteAnswerSdp;
+          _remoteIceGeneration = (d['iceGeneration'] as num?)?.toInt() ?? 0;
           _remoteDescriptionReady = true;
           await _flushPendingCandidates();
+          _iceRestartInProgress = false;
+          _iceRestartTimer?.cancel();
         } finally {
           _handlingAnswer = false;
         }
@@ -6209,10 +6246,14 @@ class _CallScreenState extends State<CallScreen> {
               cd['sdpMid'] as String?,
               (cd['sdpMLineIndex'] as num?)?.toInt(),
             );
-            if (_remoteDescriptionReady) {
+            final generation = (cd['iceGeneration'] as num?)?.toInt() ?? 0;
+            if (_remoteDescriptionReady && generation == _remoteIceGeneration) {
               _pc!.addCandidate(candidate).catchError((e) => debugPrint('Adding ICE candidate failed: $e'));
-            } else {
-              _pendingCandidates.add(candidate);
+            } else if (generation >= _remoteIceGeneration) {
+              _pendingCandidates.add({
+                'candidate': candidate,
+                'generation': generation,
+              });
             }
           }
         }
@@ -6314,11 +6355,74 @@ class _CallScreenState extends State<CallScreen> {
   }
 
   Future<void> _flushPendingCandidates() async {
-    final pending = List<RTCIceCandidate>.from(_pendingCandidates);
+    final pending = List<Map<String, dynamic>>.from(_pendingCandidates);
     _pendingCandidates.clear();
-    for (final candidate in pending) {
-      try { await _pc?.addCandidate(candidate); }
-      catch (e) { debugPrint('Queued ICE candidate failed: $e'); }
+    for (final entry in pending) {
+      final generation = (entry['generation'] as num?)?.toInt() ?? 0;
+      if (generation != _remoteIceGeneration) continue;
+      try {
+        await _pc?.addCandidate(entry['candidate'] as RTCIceCandidate);
+      } catch (e) {
+        debugPrint('Queued ICE candidate failed: $e');
+      }
+    }
+  }
+
+  void _scheduleIceRestart(Duration delay) {
+    if (!widget.isCaller || _ending || _iceRestartInProgress ||
+        _iceRestartAttempts >= 2 || _pc == null) return;
+    _iceRestartTimer?.cancel();
+    _iceRestartTimer = Timer(delay, () {
+      if (!_ending && mounted) unawaited(_restartIceConnection());
+    });
+  }
+
+  Future<void> _restartIceConnection() async {
+    final pc = _pc;
+    if (pc == null || _ending || _iceRestartInProgress ||
+        _iceRestartAttempts >= 2) return;
+    _iceRestartInProgress = true;
+    _iceRestartAttempts++;
+    _localIceGeneration++;
+    _remoteDescriptionReady = false;
+    if (mounted) {
+      setState(() => _callStatus =
+          'Restoring the call connection (attempt $_iceRestartAttempts of 2)...');
+    }
+    try {
+      // flutter_webrtc exposes restartIce() directly; the next offer
+      // carries fresh ICE credentials for this existing peer connection.
+      await pc.restartIce();
+      final offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      await FirebaseFirestore.instance.collection('calls').doc(widget.callId).set(
+        {
+          'offer': offer.toMap(),
+          'status': 'accepted',
+          'iceGeneration': _localIceGeneration,
+        },
+        SetOptions(merge: true),
+      ).timeout(const Duration(seconds: 8));
+      _iceRestartTimer = Timer(const Duration(seconds: 12), () {
+        if (_iceRestartInProgress && !_ending && mounted) {
+          _iceRestartInProgress = false;
+          if (_iceRestartAttempts < 2) {
+            _scheduleIceRestart(const Duration(seconds: 2));
+          } else {
+            setState(() => _callStatus =
+                'Could not restore the network connection. Please try calling again.');
+          }
+        }
+      });
+    } catch (e) {
+      debugPrint('ICE restart attempt $_iceRestartAttempts failed: $e');
+      _iceRestartInProgress = false;
+      if (_iceRestartAttempts < 2) {
+        _scheduleIceRestart(const Duration(seconds: 2));
+      } else if (mounted) {
+        setState(() => _callStatus =
+            'Call reconnection failed. Please try calling again.');
+      }
     }
   }
 
@@ -6613,6 +6717,7 @@ class _CallScreenState extends State<CallScreen> {
     _disableCallScreenWakeLock();
     _callTimeout?.cancel();
     _mediaTimeout?.cancel();
+    _iceRestartTimer?.cancel();
     _callSub?.cancel(); _candSub?.cancel();
     _pc?.close(); _localStream?.dispose(); _local.dispose(); _remote.dispose();
     _inCallMsgController.dispose();
