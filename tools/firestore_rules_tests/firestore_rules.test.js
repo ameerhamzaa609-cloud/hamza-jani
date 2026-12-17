@@ -183,6 +183,12 @@ async function main() {
       participantUid1: 'alice',
       participantUid2: 'bob',
     }));
+    // Normal chat metadata updates must remain allowed for participants.
+    await assertSucceeds(updateDoc(doc(alice, 'chats/alice-bob'), {
+      lastMessage: 'Hello Bob',
+      lastSenderUid: 'alice',
+      updatedAt: new Date(),
+    }));
     await assertSucceeds(updateDoc(doc(alice, 'calls/legacy-call'), {
       participantUid1: 'alice',
       participantUid2: 'bob',
@@ -202,6 +208,27 @@ async function main() {
       participantUid1: 'alice',
       participantUid2: 'alice',
       status: 'ended',
+    }));
+
+    // Call participants may update signaling and lifecycle state, but cannot
+    // rewrite the caller/callee identity, participant names, or media mode.
+    await assertSucceeds(updateDoc(doc(bob, 'calls/call-1'), {
+      status: 'accepted',
+      answer: { sdp: 'test-answer', type: 'answer' },
+    }));
+    await assertSucceeds(updateDoc(doc(alice, 'calls/call-1'), {
+      offer: { sdp: 'test-restart-offer', type: 'offer' },
+      iceGeneration: 1,
+      status: 'accepted',
+    }));
+    await assertFails(updateDoc(doc(bob, 'calls/call-1'), {
+      isVideo: true,
+    }));
+    await assertFails(updateDoc(doc(bob, 'calls/call-1'), {
+      callerUid: 'outsider',
+    }));
+    await assertFails(updateDoc(doc(alice, 'calls/call-1'), {
+      participants: ['alice', 'outsider'],
     }));
 
     // Exercise the exact scalar-field OR queries used by Flutter. Each query
