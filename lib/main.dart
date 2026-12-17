@@ -66,6 +66,27 @@ Future<void> _notifyIncomingCallWorker(String callId, User caller) async {
 }
 
 
+Future<void> _notifyCallCancellationWorker(String callId) async {
+  final configuredUrl = _callPushWorkerUrl.trim();
+  final user = FirebaseAuth.instance.currentUser;
+  if (configuredUrl.isEmpty || user == null || callId.isEmpty) return;
+  try {
+    final idToken = await user.getIdToken();
+    if (idToken == null || idToken.isEmpty) return;
+    final baseUrl = configuredUrl.replaceFirst(RegExp(r'/+$'), '');
+    final response = await http.post(
+      Uri.parse('$baseUrl/cancel-call'),
+      headers: {'Authorization': 'Bearer $idToken', 'Content-Type': 'application/json'},
+      body: jsonEncode({'callId': callId}),
+    ).timeout(const Duration(seconds: 8));
+    if (response.statusCode != 200) {
+      debugPrint('Call cancellation push returned ${response.statusCode}: ${response.body}');
+    }
+  } catch (e) {
+    debugPrint('Call cancellation push failed: $e');
+  }
+}
+
 Future<Map<String, dynamic>> _findContactsWithWorker(List<String> phoneNumbers) async {
   final configuredUrl = _callPushWorkerUrl.trim();
   if (configuredUrl.isEmpty) {
@@ -316,6 +337,15 @@ Future<void> _firebaseBgHandler(RemoteMessage msg) async {
   // Data-only call pushes are rendered locally for full-screen alerts.
   final data = msg.data;
   final type = (data['type'] ?? '').toString();
+  if (type == 'call_cancel') {
+    final callId = (data['callId'] ?? '').toString();
+    await localNotif.initialize(
+      const InitializationSettings(android: AndroidInitializationSettings('@mipmap/ic_launcher')),
+    );
+    if (callId.isNotEmpty) await localNotif.cancel(_callNotificationId(callId));
+    await stopRingtone();
+    return;
+  }
   final isMessage = type == 'message' || data.containsKey('messageId');
   final isCall = type == 'call' || data.containsKey('callId');
   if (!isMessage && !isCall) return;
@@ -2339,7 +2369,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       });
 
       FirebaseMessaging.onMessage.listen((msg) {
-        if (msg.data['type'] == 'call') {
+        if (msg.data['type'] == 'call_cancel') {
+          final callId = (msg.data['callId'] ?? '').toString();
+          if (callId.isNotEmpty) unawaited(localNotif.cancel(_callNotificationId(callId)));
+          unawaited(stopRingtone());
+        } else if (msg.data['type'] == 'call') {
           _showIncoming(msg.data['callId'] ?? '', msg.data['caller'] ?? 'Unknown', msg.data['isVideo'] == 'true');
         } else if (msg.data['type'] == 'message' || msg.data.containsKey('messageId')) {
           // Play the app's short two-note message tone while the app is open.
@@ -3865,6 +3899,7 @@ class IncomingCallDialog extends StatelessWidget {
                 FloatingActionButton.large(backgroundColor: Colors.red, onPressed: () async {
                   onRejected();
                   await FirebaseFirestore.instance.collection('calls').doc(callId).set({'status': 'rejected', 'endedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true));
+                  unawaited(_notifyCallCancellationWorker(callId));
                   Navigator.pop(context);
                 }, child: const Icon(Icons.call_end, color: Colors.white)),
                 FloatingActionButton.large(backgroundColor: const Color(0xFFD4AF37), onPressed: () async {
@@ -6673,6 +6708,7 @@ class _CallScreenState extends State<CallScreen> {
       await FirebaseFirestore.instance.collection('calls').doc(widget.callId)
           .set({'status': 'ended', 'endedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true))
           .timeout(const Duration(seconds: 3));
+      unawaited(_notifyCallCancellationWorker(widget.callId));
     } catch (e) {
       // Always leave the call screen locally, even if Firestore is offline.
       debugPrint('Saving call end status failed; closing locally: $e');
@@ -6687,6 +6723,7 @@ class _CallScreenState extends State<CallScreen> {
       await FirebaseFirestore.instance.collection('calls').doc(widget.callId)
           .set({'status': 'missed', 'endedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true))
           .timeout(const Duration(seconds: 3));
+      unawaited(_notifyCallCancellationWorker(widget.callId));
     } catch (e) {
       debugPrint('Saving failed-media call status failed: $e');
     } finally {
