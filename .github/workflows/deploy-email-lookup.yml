@@ -1,4 +1,5 @@
 name: Deploy Hamza Jani Firebase functions
+# Trigger deployment after adding the contact-matching callable to the deploy list.
 
 on:
   workflow_dispatch:
