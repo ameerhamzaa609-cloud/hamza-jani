@@ -6022,7 +6022,9 @@ class _CallScreenState extends State<CallScreen> {
   int _iceRestartAttempts = 0;
   String? _lastRemoteOfferSdp;
   String? _lastRemoteAnswerSdp;
-  final List<RTCIceCandidate> _pendingCandidates = [];
+  int _localIceGeneration = 0;
+  int _remoteIceGeneration = 0;
+  final List<Map<String, dynamic>> _pendingCandidates = [];
   final TextEditingController _inCallMsgController = TextEditingController();
   bool _showInCallChat = false;
   bool _inCallChatLoading = false;
@@ -6121,6 +6123,7 @@ class _CallScreenState extends State<CallScreen> {
           'from': widget.myName,
           'fromUid': FirebaseAuth.instance.currentUser?.uid,
           'candidate': c.candidate, 'sdpMid': c.sdpMid, 'sdpMLineIndex': c.sdpMLineIndex,
+          'iceGeneration': _localIceGeneration,
         });
       } catch (e) { debugPrint('Saving ICE candidate failed: $e'); }
     };
@@ -6163,7 +6166,10 @@ class _CallScreenState extends State<CallScreen> {
     if (widget.isCaller) {
       var offer = await _pc!.createOffer();
       await _pc!.setLocalDescription(offer);
-      await FirebaseFirestore.instance.collection('calls').doc(widget.callId).set({'offer': offer.toMap()}, SetOptions(merge: true));
+      await FirebaseFirestore.instance.collection('calls').doc(widget.callId).set({
+        'offer': offer.toMap(),
+        'iceGeneration': _localIceGeneration,
+      }, SetOptions(merge: true));
     }
     _callSub = FirebaseFirestore.instance.collection('calls').doc(widget.callId).snapshots().listen((doc) async {
       if (!doc.exists) return;
@@ -6180,6 +6186,7 @@ class _CallScreenState extends State<CallScreen> {
         try {
           await _pc!.setRemoteDescription(RTCSessionDescription(d['offer']['sdp'], d['offer']['type']));
           _lastRemoteOfferSdp = remoteOfferSdp;
+          _remoteIceGeneration = (d['iceGeneration'] as num?)?.toInt() ?? 0;
           _remoteDescriptionReady = true;
           await _flushPendingCandidates();
           final answer = await _pc!.createAnswer();
@@ -6200,6 +6207,7 @@ class _CallScreenState extends State<CallScreen> {
         try {
           await _pc!.setRemoteDescription(RTCSessionDescription(d['answer']['sdp'], d['answer']['type']));
           _lastRemoteAnswerSdp = remoteAnswerSdp;
+          _remoteIceGeneration = (d['iceGeneration'] as num?)?.toInt() ?? 0;
           _remoteDescriptionReady = true;
           await _flushPendingCandidates();
           _iceRestartInProgress = false;
@@ -6223,10 +6231,14 @@ class _CallScreenState extends State<CallScreen> {
               cd['sdpMid'] as String?,
               (cd['sdpMLineIndex'] as num?)?.toInt(),
             );
-            if (_remoteDescriptionReady) {
+            final generation = (cd['iceGeneration'] as num?)?.toInt() ?? 0;
+            if (_remoteDescriptionReady && generation == _remoteIceGeneration) {
               _pc!.addCandidate(candidate).catchError((e) => debugPrint('Adding ICE candidate failed: $e'));
-            } else {
-              _pendingCandidates.add(candidate);
+            } else if (generation >= _remoteIceGeneration) {
+              _pendingCandidates.add({
+                'candidate': candidate,
+                'generation': generation,
+              });
             }
           }
         }
@@ -6328,11 +6340,16 @@ class _CallScreenState extends State<CallScreen> {
   }
 
   Future<void> _flushPendingCandidates() async {
-    final pending = List<RTCIceCandidate>.from(_pendingCandidates);
+    final pending = List<Map<String, dynamic>>.from(_pendingCandidates);
     _pendingCandidates.clear();
-    for (final candidate in pending) {
-      try { await _pc?.addCandidate(candidate); }
-      catch (e) { debugPrint('Queued ICE candidate failed: $e'); }
+    for (final entry in pending) {
+      final generation = (entry['generation'] as num?)?.toInt() ?? 0;
+      if (generation != _remoteIceGeneration) continue;
+      try {
+        await _pc?.addCandidate(entry['candidate'] as RTCIceCandidate);
+      } catch (e) {
+        debugPrint('Queued ICE candidate failed: $e');
+      }
     }
   }
 
@@ -6351,6 +6368,7 @@ class _CallScreenState extends State<CallScreen> {
         _iceRestartAttempts >= 2) return;
     _iceRestartInProgress = true;
     _iceRestartAttempts++;
+    _localIceGeneration++;
     _remoteDescriptionReady = false;
     if (mounted) {
       setState(() => _callStatus =
@@ -6360,7 +6378,11 @@ class _CallScreenState extends State<CallScreen> {
       final offer = await pc.createOffer({'iceRestart': true});
       await pc.setLocalDescription(offer);
       await FirebaseFirestore.instance.collection('calls').doc(widget.callId).set(
-        {'offer': offer.toMap(), 'status': 'accepted'},
+        {
+          'offer': offer.toMap(),
+          'status': 'accepted',
+          'iceGeneration': _localIceGeneration,
+        },
         SetOptions(merge: true),
       ).timeout(const Duration(seconds: 8));
       _iceRestartTimer = Timer(const Duration(seconds: 12), () {
