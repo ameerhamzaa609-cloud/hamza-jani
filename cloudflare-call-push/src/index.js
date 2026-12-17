@@ -357,11 +357,69 @@ async function handleIncomingCall(request, env) {
   }
 }
 
+async function handleCancelCall(request, env) {
+  if (!env.FIREBASE_PROJECT_ID || !env.FIREBASE_WEB_API_KEY || !env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+    return jsonResponse({ error: "Worker configuration is incomplete." }, 503);
+  }
+  const authorization = request.headers.get("authorization") || "";
+  const idToken = authorization.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
+  if (!idToken) return jsonResponse({ error: "Sign-in required." }, 401);
+  let body;
+  try { body = await request.json(); } catch {
+    return jsonResponse({ error: "Invalid JSON body." }, 400);
+  }
+  const callId = typeof body.callId === "string" ? body.callId.trim() : "";
+  if (!callId || callId.length > 180 || callId.includes("/")) {
+    return jsonResponse({ error: "Invalid call ID." }, 400);
+  }
+  try {
+    const uid = await verifyFirebaseUser(idToken, env.FIREBASE_WEB_API_KEY);
+    const serviceAccount = JSON.parse(env.FIREBASE_SERVICE_ACCOUNT_JSON);
+    if (!serviceAccount.client_email || !serviceAccount.private_key) {
+      throw new Error("Service account credentials are incomplete.");
+    }
+    const accessToken = await createGoogleAccessToken(serviceAccount);
+    const projectId = env.FIREBASE_PROJECT_ID;
+    const databaseRoot = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents`;
+    const call = await googleRequest(`${databaseRoot}/calls/${encodeURIComponent(callId)}`, accessToken);
+    const fields = call.fields || {};
+    const callerUid = fields.callerUid?.stringValue;
+    const calleeUid = fields.calleeUid?.stringValue;
+    if (!callerUid || !calleeUid || (uid !== callerUid && uid !== calleeUid)) {
+      return jsonResponse({ error: "You are not a participant in this call." }, 403);
+    }
+    if (!["ended", "missed", "rejected"].includes(fields.status?.stringValue)) {
+      return jsonResponse({ error: "Call is not in a finished state." }, 409);
+    }
+    const recipientUid = uid === callerUid ? calleeUid : callerUid;
+    const privateUser = await googleRequest(
+      `${databaseRoot}/privateUsers/${encodeURIComponent(recipientUid)}`, accessToken,
+    );
+    const fcmToken = privateUser.fields?.fcmToken?.stringValue;
+    if (!fcmToken) return jsonResponse({ delivered: false, reason: "No registered recipient token." });
+    await googleRequest(`https://fcm.googleapis.com/v1/projects/${projectId}/messages:send`, accessToken, {
+      method: "POST",
+      body: JSON.stringify({
+        message: {
+          token: fcmToken,
+          data: { type: "call_cancel", callId },
+          android: { priority: "HIGH", ttl: FCM_TTL },
+        },
+      }),
+    });
+    return jsonResponse({ delivered: true });
+  } catch (error) {
+    console.error("Call cancellation push failed:", error.message);
+    return jsonResponse({ error: "Call cancellation push could not be sent." }, 502);
+  }
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method !== "POST") return new Response("Method not allowed.", { status: 405 });
     if (url.pathname === "/incoming-call") return handleIncomingCall(request, env);
+    if (url.pathname === "/cancel-call") return handleCancelCall(request, env);
     if (url.pathname === "/find-contacts") return handleFindContacts(request, env);
     if (url.pathname === "/new-message") return handleNewMessage(request, env);
     return new Response("Not found.", { status: 404 });
