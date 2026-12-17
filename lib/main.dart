@@ -6378,7 +6378,10 @@ class _CallScreenState extends State<CallScreen> {
           'Restoring the call connection (attempt $_iceRestartAttempts of 2)...');
     }
     try {
-      final offer = await pc.createOffer({'iceRestart': true});
+      // flutter_webrtc exposes restartIce() directly; the next offer
+      // carries fresh ICE credentials for this existing peer connection.
+      await pc.restartIce();
+      final offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
       await FirebaseFirestore.instance.collection('calls').doc(widget.callId).set(
         {
