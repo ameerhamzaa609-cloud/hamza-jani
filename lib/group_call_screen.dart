@@ -115,7 +115,6 @@ class _GroupPeer {
 class _GroupCallScreenState extends State<GroupCallScreen> {
   final _db = FirebaseFirestore.instance;
   final Map<String, _GroupPeer> _peers = {};
-  final Map<String, String> _names = {};
   StreamSubscription? _groupSub;
   StreamSubscription? _membersSub;
   MediaStream? _localStream;
@@ -212,9 +211,6 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
             joined[doc.id] = (doc.data()['displayName'] ?? 'Participant').toString();
           }
         }
-        _names
-          ..clear()
-          ..addAll(joined);
         for (final uid in joined.keys) {
           if (uid != _uid && !_peers.containsKey(uid)) {
             unawaited(_connectPeer(uid, joined[uid] ?? 'Participant'));
