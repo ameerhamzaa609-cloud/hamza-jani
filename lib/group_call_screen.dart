@@ -179,7 +179,7 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
       if (!_participantUids.contains(_uid)) throw StateError('You are not invited to this call.');
       final memberRef = _group.collection('members').doc(_uid);
       final member = await memberRef.get();
-      if (!member.exists || member.data()?['status'] == 'left') {
+      if (!member.exists || !['invited', 'joined'].contains(member.data()?['status'])) {
         throw StateError('This invitation is no longer active.');
       }
       if (member.data()?['status'] == 'invited') {
@@ -398,14 +398,20 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
     }
     final contacts = await _db.collection('savedContacts').doc(_uid)
         .collection('contacts').get();
-    final available = contacts.docs.where((doc) {
-      final uid = (doc.data()['uid'] ?? doc.id).toString();
-      return uid.isNotEmpty && uid != _uid && !uids.contains(uid);
-    }).map((doc) {
-      final d = doc.data();
-      return {'uid': (d['uid'] ?? doc.id).toString(),
-        'name': (d['name'] ?? d['username'] ?? 'Hamza Jani user').toString()};
-    }).toList();
+    final available = <Map<String, String>>[];
+    for (final contact in contacts.docs) {
+      final contactData = contact.data();
+      final contactUid = (contactData['uid'] ?? contact.id).toString();
+      if (contactUid.isEmpty || contactUid == _uid) continue;
+      if (uids.contains(contactUid)) {
+        final existingMember = await _group.collection('members').doc(contactUid).get();
+        if (existingMember.data()?['status'] != 'invited') continue;
+      }
+      available.add({
+        'uid': contactUid,
+        'name': (contactData['name'] ?? contactData['username'] ?? 'Hamza Jani user').toString(),
+      });
+    }
     if (!mounted) return;
     if (available.isEmpty) {
       _toast('No saved contacts available to add.');
@@ -436,18 +442,25 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
       final latestData = latest.data();
       if (latestData == null) throw StateError('Group call has ended.');
       final latestUids = List<String>.from(latestData['participantUids'] ?? const []);
-      if (latestUids.length >= 6) throw StateError('Maximum 6 participants reached.');
-      if (latestUids.contains(selected['uid'])) throw StateError('This person is already invited.');
-      final latestNames = List<String>.from(latestData['participantNames'] ?? const []);
-      await _group.update({
-        'participantUids': [...latestUids, selected['uid']],
-        'participantNames': [...latestNames, selected['name']],
-      });
-      await _group.collection('members').doc(selected['uid']).set({
-        'uid': selected['uid'],
-        'displayName': selected['name'],
-        'status': 'invited',
-      });
+      final selectedUid = selected['uid']!;
+      if (latestUids.contains(selectedUid)) {
+        final existingMember = await _group.collection('members').doc(selectedUid).get();
+        if (existingMember.data()?['status'] != 'invited') {
+          throw StateError('This person has already joined or left the call.');
+        }
+      } else {
+        if (latestUids.length >= 6) throw StateError('Maximum 6 participants reached.');
+        final latestNames = List<String>.from(latestData['participantNames'] ?? const []);
+        await _group.update({
+          'participantUids': [...latestUids, selectedUid],
+          'participantNames': [...latestNames, selected['name']],
+        });
+        await _group.collection('members').doc(selectedUid).set({
+          'uid': selectedUid,
+          'displayName': selected['name'],
+          'status': 'invited',
+        });
+      }
       await _sendGroupInvite(widget.groupCallId, selected['uid']!, FirebaseAuth.instance.currentUser!);
       _toast('Invitation sent to ${selected['name']}.');
     } catch (e) {
