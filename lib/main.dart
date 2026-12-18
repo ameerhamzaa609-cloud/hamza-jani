@@ -2609,6 +2609,73 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     });
   }
 
+  Future<void> _showIncomingGroupCall(String groupCallId, String caller) async {
+    final me = FirebaseAuth.instance.currentUser;
+    if (!mounted || me == null || groupCallId.isEmpty) return;
+    try {
+      final groupRef = FirebaseFirestore.instance.collection('groupCalls').doc(groupCallId);
+      final snapshot = await groupRef.get().timeout(const Duration(seconds: 8));
+      final data = snapshot.data();
+      if (!snapshot.exists || data == null ||
+          !['ringing', 'active'].contains(data['status'])) return;
+      final participants = List<String>.from(data['participantUids'] ?? const []);
+      if (!participants.contains(me.uid)) return;
+      final memberRef = groupRef.collection('members').doc(me.uid);
+      final member = await memberRef.get().timeout(const Duration(seconds: 8));
+      if (!member.exists || member.data()?['status'] != 'invited') return;
+
+      final hostUid = (data['hostUid'] ?? '').toString();
+      if (hostUid.isNotEmpty) {
+        try {
+          final profile = await FirebaseFirestore.instance.collection('publicProfiles').doc(hostUid).get();
+          final profileData = profile.data() ?? <String, dynamic>{};
+          final display = (profileData['displayName'] ?? profileData['name'] ?? profileData['username'] ?? '').toString().trim();
+          if (display.isNotEmpty) caller = display;
+        } catch (e) {
+          debugPrint('Group-call inviter profile lookup failed: $e');
+        }
+      }
+      if (!mounted) return;
+      final accepted = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => AlertDialog(
+          backgroundColor: const Color(0xFF171717),
+          title: const Text('Group call invitation', style: TextStyle(color: Color(0xFFD4AF37))),
+          content: Text('$caller invited you to a ${data['isVideo'] == true ? 'video' : 'voice'} group call.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('DECLINE', style: TextStyle(color: Colors.redAccent)),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('JOIN'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted) return;
+      if (accepted == true) {
+        await Navigator.push(context, MaterialPageRoute(
+          builder: (_) => GroupCallScreen(groupCallId: groupCallId, myName: myName),
+        ));
+      } else if (accepted == false) {
+        await memberRef.update({
+          'status': 'left',
+          'leftAt': FieldValue.serverTimestamp(),
+        });
+      }
+    } catch (e) {
+      debugPrint('Incoming group-call invitation handling failed: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not open group-call invitation: $e')),
+        );
+      }
+    }
+  }
+
   Future<void> _showIncoming(String callId, String caller, bool isVideo) async {
     if (!mounted || callId.isEmpty || _shownCalls.contains(callId)) return;
     if (_activeIncomingCallId != null && _activeIncomingCallId != callId) return;
@@ -6146,6 +6213,7 @@ class _CallScreenState extends State<CallScreen> {
   final List<Map<String, dynamic>> _pendingCandidates = [];
   final TextEditingController _inCallMsgController = TextEditingController();
   bool _showInCallChat = false;
+  bool _upgradingToGroup = false;
   bool _inCallChatLoading = false;
   bool _sendingInCallMessage = false;
   String? _inCallChatId;
@@ -6802,6 +6870,54 @@ class _CallScreenState extends State<CallScreen> {
     }
   }
 
+  Future<void> _upgradeToGroupCall() async {
+    if (_ending || _upgradingToGroup) return;
+    setState(() => _upgradingToGroup = true);
+    try {
+      final me = FirebaseAuth.instance.currentUser;
+      if (me == null) throw StateError('Please sign in again.');
+      final call = await FirebaseFirestore.instance.collection('calls').doc(widget.callId)
+          .get().timeout(const Duration(seconds: 8));
+      final data = call.data();
+      if (!call.exists || data == null) throw StateError('Call details are unavailable.');
+      final callerUid = (data['callerUid'] ?? '').toString();
+      final calleeUid = (data['calleeUid'] ?? '').toString();
+      if (me.uid != callerUid && me.uid != calleeUid) {
+        throw StateError('You are not a participant in this call.');
+      }
+      final otherUid = me.uid == callerUid ? calleeUid : callerUid;
+      if (otherUid.isEmpty || otherUid == me.uid) {
+        throw StateError('The other participant could not be identified.');
+      }
+      final groupId = await GroupCallScreen.createFromOneToOne(
+        callId: widget.callId,
+        myName: widget.myName,
+        otherUid: otherUid,
+        otherName: widget.otherName,
+        isVideo: widget.isVideo,
+      );
+      if (!mounted) return;
+      // Prevent the one-to-one listener from racing the route transition.
+      _ending = true;
+      await FirebaseFirestore.instance.collection('calls').doc(widget.callId).set({
+        'status': 'ended',
+        'endedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true)).timeout(const Duration(seconds: 8));
+      await stopRingtone();
+      if (!mounted) return;
+      await Navigator.pushReplacement(context, MaterialPageRoute(
+        builder: (_) => GroupCallScreen(groupCallId: groupId, myName: widget.myName),
+      ));
+    } catch (e) {
+      if (mounted) {
+        setState(() => _upgradingToGroup = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not start group call: $e')),
+        );
+      }
+    }
+  }
+
   Future<void> _markCallMissedAndEnd() async {
     if (_ending) return;
     try {
@@ -6929,6 +7045,14 @@ class _CallScreenState extends State<CallScreen> {
                 child: _buildInCallChatPanel(),
               ),
             Positioned(bottom: 30, left: 0, right: 0, child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+              FloatingActionButton(
+                heroTag: 'in_call_group_${widget.callId}',
+                backgroundColor: Colors.grey.shade800,
+                onPressed: _upgradingToGroup ? null : _upgradeToGroupCall,
+                child: _upgradingToGroup
+                    ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                    : const Icon(Icons.group_add, color: Colors.white),
+              ),
               FloatingActionButton(
                 heroTag: 'in_call_chat_${widget.callId}',
                 backgroundColor: _showInCallChat ? const Color(0xFFD4AF37) : Colors.grey.shade800,
