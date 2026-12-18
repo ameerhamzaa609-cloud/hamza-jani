@@ -376,21 +376,23 @@ Future<void> _firebaseBgHandler(RemoteMessage msg) async {
     final groupCallId = (data['groupCallId'] ?? '').toString();
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (groupCallId.isEmpty) return;
-    try {
-      final group = await FirebaseFirestore.instance.collection('groupCalls').doc(groupCallId).get();
-      final groupData = group.data();
-      final participants = List<String>.from(groupData?['participantUids'] ?? const []);
-      if (!group.exists || groupData == null ||
-          !['ringing', 'active'].contains(groupData['status'])) return;
-      if (uid != null) {
-        if (!participants.contains(uid)) return;
+    // Some Android background isolates have not restored FirebaseAuth yet.
+    // In that case show the alert and verify membership when the user taps it.
+    if (uid != null) {
+      try {
+        final group = await FirebaseFirestore.instance.collection('groupCalls').doc(groupCallId).get();
+        final groupData = group.data();
+        final participants = List<String>.from(groupData?['participantUids'] ?? const []);
+        if (!group.exists || groupData == null ||
+            !['ringing', 'active'].contains(groupData['status']) ||
+            !participants.contains(uid)) return;
         final member = await FirebaseFirestore.instance.collection('groupCalls')
             .doc(groupCallId).collection('members').doc(uid).get();
         if (!member.exists || member.data()?['status'] != 'invited') return;
+      } catch (e) {
+        debugPrint('Skipping unverified group-call notification: $e');
+        return;
       }
-    } catch (e) {
-      debugPrint('Skipping unverified group-call notification: $e');
-      return;
     }
   }
 
