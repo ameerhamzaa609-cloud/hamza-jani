@@ -6890,7 +6890,6 @@ class _CallScreenState extends State<CallScreen> {
         throw StateError('The other participant could not be identified.');
       }
       final groupId = await GroupCallScreen.createFromOneToOne(
-        callId: widget.callId,
         myName: widget.myName,
         otherUid: otherUid,
         otherName: widget.otherName,
@@ -7048,7 +7047,7 @@ class _CallScreenState extends State<CallScreen> {
               FloatingActionButton(
                 heroTag: 'in_call_group_${widget.callId}',
                 backgroundColor: Colors.grey.shade800,
-                onPressed: _upgradingToGroup ? null : _upgradeToGroupCall,
+                onPressed: (!_connected || _upgradingToGroup) ? null : _upgradeToGroupCall,
                 child: _upgradingToGroup
                     ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                     : const Icon(Icons.group_add, color: Colors.white),
