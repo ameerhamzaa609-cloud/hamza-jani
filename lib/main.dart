@@ -2678,6 +2678,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         }
       }
       if (!mounted) return;
+      unawaited(playHamzaRingtone().catchError((Object e) {
+        debugPrint('Group-call ringtone failed: $e');
+      }));
       final accepted = await showDialog<bool>(
         context: context,
         barrierDismissible: false,
@@ -2697,6 +2700,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           ],
         ),
       );
+      await stopRingtone();
       if (!mounted) return;
       if (accepted == true) {
         await Navigator.push(context, MaterialPageRoute(
