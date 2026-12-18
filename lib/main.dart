@@ -375,17 +375,19 @@ Future<void> _firebaseBgHandler(RemoteMessage msg) async {
   if (isGroupCall) {
     final groupCallId = (data['groupCallId'] ?? '').toString();
     final uid = FirebaseAuth.instance.currentUser?.uid;
-    if (groupCallId.isEmpty || uid == null) return;
+    if (groupCallId.isEmpty) return;
     try {
       final group = await FirebaseFirestore.instance.collection('groupCalls').doc(groupCallId).get();
       final groupData = group.data();
       final participants = List<String>.from(groupData?['participantUids'] ?? const []);
       if (!group.exists || groupData == null ||
-          !['ringing', 'active'].contains(groupData['status']) ||
-          !participants.contains(uid)) return;
-      final member = await FirebaseFirestore.instance.collection('groupCalls')
-          .doc(groupCallId).collection('members').doc(uid).get();
-      if (!member.exists || member.data()?['status'] != 'invited') return;
+          !['ringing', 'active'].contains(groupData['status'])) return;
+      if (uid != null) {
+        if (!participants.contains(uid)) return;
+        final member = await FirebaseFirestore.instance.collection('groupCalls')
+            .doc(groupCallId).collection('members').doc(uid).get();
+        if (!member.exists || member.data()?['status'] != 'invited') return;
+      }
     } catch (e) {
       debugPrint('Skipping unverified group-call notification: $e');
       return;
@@ -6912,6 +6914,7 @@ class _CallScreenState extends State<CallScreen> {
 
   Future<void> _upgradeToGroupCall() async {
     if (_ending || _upgradingToGroup) return;
+    var oldCallEnded = false;
     setState(() => _upgradingToGroup = true);
     try {
       final me = FirebaseAuth.instance.currentUser;
@@ -6942,6 +6945,7 @@ class _CallScreenState extends State<CallScreen> {
         'status': 'ended',
         'endedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true)).timeout(const Duration(seconds: 8));
+      oldCallEnded = true;
       await stopRingtone();
       if (!mounted) return;
       await Navigator.pushReplacement(context, MaterialPageRoute(
@@ -6949,10 +6953,15 @@ class _CallScreenState extends State<CallScreen> {
       ));
     } catch (e) {
       if (mounted) {
-        setState(() => _upgradingToGroup = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not start group call: $e')),
-        );
+        if (oldCallEnded) {
+          _endLocal();
+        } else {
+          _ending = false;
+          setState(() => _upgradingToGroup = false);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Could not start group call: $e')),
+          );
+        }
       }
     }
   }
