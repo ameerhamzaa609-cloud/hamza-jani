@@ -468,10 +468,9 @@ async function handleIncomingGroupCall(request, env) {
         }
       })
     });
-    await googleRequest(`${memberUrl}?updateMask.fieldPaths=pushSentAt`, accessToken, {
-      method: "PATCH",
-      body: JSON.stringify({ fields: { pushSentAt: { timestampValue: new Date().toISOString() } } })
-    });
+    // Do not patch pushSentAt here: group-call member rules intentionally
+    // allow only displayName/status/joinedAt/leftAt updates by the member.
+    // FCM acceptance is returned directly; invitation state remains unchanged.
     return jsonResponse({ delivered: true });
   } catch (error) {
     console.error("Incoming group-call push failed:", error.message);
