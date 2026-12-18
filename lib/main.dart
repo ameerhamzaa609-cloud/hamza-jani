@@ -7021,20 +7021,6 @@ class _CallScreenState extends State<CallScreen> {
     return hours > 0 ? '${hours.toString().padLeft(2, '0')}:$minutes:$seconds' : '$minutes:$seconds';
   }
 
-  Future<void> _markCallMissedAndEnd() async {
-    if (_ending) return;
-    try {
-      await FirebaseFirestore.instance.collection('calls').doc(widget.callId)
-          .set({'status': 'missed', 'endedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true))
-          .timeout(const Duration(seconds: 3));
-      unawaited(_notifyCallCancellationWorker(widget.callId));
-    } catch (e) {
-      debugPrint('Saving failed-media call status failed: $e');
-    } finally {
-      _endLocal();
-    }
-  }
-
   void _endLocal() {
     if (_ending) return;
     _ending = true;
