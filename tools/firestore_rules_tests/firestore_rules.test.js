@@ -371,6 +371,34 @@ async function main() {
     await assertFails(updateDoc(doc(bob, 'groupCalls/group-1'), {
       status: 'ended',
     }));
+    // Only the host may append one new member to a live call; existing
+    // participants and their names remain present, and the six-person cap holds.
+    await assertSucceeds(updateDoc(doc(alice, 'groupCalls/group-1'), {
+      participantUids: ['alice', 'bob', 'carol', 'dave'],
+      participantNames: ['Alice', 'Bob', 'Carol', 'Dave'],
+    }));
+    await assertFails(updateDoc(doc(bob, 'groupCalls/group-1'), {
+      participantUids: ['alice', 'bob', 'carol', 'dave', 'erin'],
+      participantNames: ['Alice', 'Bob', 'Carol', 'Dave', 'Erin'],
+    }));
+    await assertSucceeds(setDoc(doc(alice, 'groupCalls/group-1/members/dave'), {
+      uid: 'dave', displayName: 'Dave', status: 'invited',
+    }));
+    await assertSucceeds(updateDoc(doc(alice, 'groupCalls/group-1'), {
+      participantUids: ['alice', 'bob', 'carol', 'dave', 'erin'],
+      participantNames: ['Alice', 'Bob', 'Carol', 'Dave', 'Erin'],
+    }));
+    await assertSucceeds(setDoc(doc(alice, 'groupCalls/group-1/members/erin'), {
+      uid: 'erin', displayName: 'Erin', status: 'invited',
+    }));
+    await assertSucceeds(updateDoc(doc(alice, 'groupCalls/group-1'), {
+      participantUids: ['alice', 'bob', 'carol', 'dave', 'erin', 'frank'],
+      participantNames: ['Alice', 'Bob', 'Carol', 'Dave', 'Erin', 'Frank'],
+    }));
+    await assertFails(updateDoc(doc(alice, 'groupCalls/group-1'), {
+      participantUids: ['alice', 'bob', 'carol', 'dave', 'erin', 'frank', 'grace'],
+      participantNames: ['Alice', 'Bob', 'Carol', 'Dave', 'Erin', 'Frank', 'Grace'],
+    }));
     await assertSucceeds(setDoc(doc(alice, 'groupCalls/group-1/members/carol'), {
       uid: 'carol', displayName: 'Carol', status: 'invited',
     }));

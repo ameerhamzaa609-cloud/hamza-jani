@@ -414,11 +414,105 @@ async function handleCancelCall(request, env) {
   }
 }
 
+
+async function handleIncomingGroupCall(request, env) {
+  if (!env.FIREBASE_PROJECT_ID || !env.FIREBASE_WEB_API_KEY || !env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+    return jsonResponse({ error: "Worker configuration is incomplete." }, 503);
+  }
+  const authorization = request.headers.get("authorization") || "";
+  const idToken = authorization.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
+  if (!idToken) return jsonResponse({ error: "Sign-in required." }, 401);
+
+  let body;
+  try { body = await request.json(); } catch {
+    return jsonResponse({ error: "Invalid JSON body." }, 400);
+  }
+  const groupCallId = typeof body.groupCallId === "string" ? body.groupCallId.trim() : "";
+  const inviteeUid = typeof body.inviteeUid === "string" ? body.inviteeUid.trim() : "";
+  if (!groupCallId || !inviteeUid || groupCallId.includes("/") || inviteeUid.includes("/") ||
+      groupCallId.length > 180 || inviteeUid.length > 180) {
+    return jsonResponse({ error: "Invalid group call or invitee." }, 400);
+  }
+
+  try {
+    const callerUid = await verifyFirebaseUser(idToken, env.FIREBASE_WEB_API_KEY);
+    const serviceAccount = JSON.parse(env.FIREBASE_SERVICE_ACCOUNT_JSON);
+    if (!serviceAccount.client_email || !serviceAccount.private_key) {
+      throw new Error("Service account credentials are incomplete.");
+    }
+    const accessToken = await createGoogleAccessToken(serviceAccount);
+    const projectId = env.FIREBASE_PROJECT_ID;
+    const root = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents`;
+    const groupUrl = `${root}/groupCalls/${encodeURIComponent(groupCallId)}`;
+    const group = await googleRequest(groupUrl, accessToken);
+    const fields = group.fields || {};
+    const participantValues = fields.participantUids?.arrayValue?.values || [];
+    const participantUids = participantValues.map((value) => value.stringValue).filter(Boolean);
+
+    if (fields.hostUid?.stringValue !== callerUid || !participantUids.includes(callerUid)) {
+      return jsonResponse({ error: "Only the group-call host can invite participants." }, 403);
+    }
+    if (!participantUids.includes(inviteeUid) || inviteeUid === callerUid || participantUids.length > 6) {
+      return jsonResponse({ error: "Invitee is not part of this group call." }, 403);
+    }
+    if (!["ringing", "active"].includes(fields.status?.stringValue)) {
+      return jsonResponse({ error: "Group call is no longer active." }, 409);
+    }
+
+    const memberUrl = `${groupUrl}/members/${encodeURIComponent(inviteeUid)}`;
+    const member = await googleRequest(memberUrl, accessToken);
+    if (member.fields?.uid?.stringValue !== inviteeUid ||
+        member.fields?.status?.stringValue !== "invited") {
+      return jsonResponse({ error: "This participant is not awaiting an invitation." }, 409);
+    }
+
+    const privateUser = await googleRequest(
+      `${root}/privateUsers/${encodeURIComponent(inviteeUid)}`, accessToken,
+    );
+    const fcmToken = privateUser.fields?.fcmToken?.stringValue;
+    if (!fcmToken) return jsonResponse({ error: "Recipient has no registered push token." }, 404);
+
+    const profile = await googleRequest(
+      `${root}/publicProfiles/${encodeURIComponent(callerUid)}`, accessToken,
+    ).catch(() => null);
+    const profileFields = profile?.fields || {};
+    let callerName = profileFields.displayName?.stringValue ||
+      profileFields.username?.stringValue || "Hamza Jani user";
+    if (callerName.startsWith("user_") || callerName.length > 28) callerName = "Hamza Jani user";
+
+    await googleRequest(
+      `https://fcm.googleapis.com/v1/projects/${projectId}/messages:send`,
+      accessToken,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          message: {
+            token: fcmToken,
+            data: {
+              type: "group_call",
+              groupCallId,
+              caller: callerName,
+              callerUid,
+              isVideo: String(fields.isVideo?.booleanValue === true),
+            },
+            android: { priority: "HIGH", ttl: FCM_TTL },
+          },
+        }),
+      },
+    );
+    return jsonResponse({ delivered: true });
+  } catch (error) {
+    console.error("Incoming group-call push failed:", error.message);
+    return jsonResponse({ error: "Group-call invitation could not be sent." }, 502);
+  }
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method !== "POST") return new Response("Method not allowed.", { status: 405 });
     if (url.pathname === "/incoming-call") return handleIncomingCall(request, env);
+    if (url.pathname === "/incoming-group-call") return handleIncomingGroupCall(request, env);
     if (url.pathname === "/cancel-call") return handleCancelCall(request, env);
     if (url.pathname === "/find-contacts") return handleFindContacts(request, env);
     if (url.pathname === "/new-message") return handleNewMessage(request, env);
