@@ -348,7 +348,8 @@ Future<void> _firebaseBgHandler(RemoteMessage msg) async {
   }
   final isMessage = type == 'message' || data.containsKey('messageId');
   final isCall = type == 'call' || data.containsKey('callId');
-  if (!isMessage && !isCall) return;
+  final isGroupCall = type == 'group_call' || data.containsKey('groupCallId');
+  if (!isMessage && !isCall && !isGroupCall) return;
 
   // FCM can deliver a call push after the recipient has been offline.
   // Re-check the live Firestore call before showing any ringing notification.
@@ -397,11 +398,15 @@ Future<void> _firebaseBgHandler(RemoteMessage msg) async {
 
   final title = isCall
       ? 'Hamza Jani - Incoming Call'
-      : (data['senderName'] ?? data['title'] ?? 'New message').toString();
+      : isGroupCall
+          ? 'Hamza Jani - Group Call Invitation'
+          : (data['senderName'] ?? data['title'] ?? 'New message').toString();
   final body = isCall
       ? '${data['caller'] ?? data['senderName'] ?? 'Someone'} is calling you'
-      : (data['body'] ?? data['text'] ?? 'You received a message').toString();
-  final idSource = (data['messageId'] ?? data['callId'] ?? DateTime.now().millisecondsSinceEpoch).toString();
+      : isGroupCall
+          ? '${data['caller'] ?? 'Someone'} invited you to a group call'
+          : (data['body'] ?? data['text'] ?? 'You received a message').toString();
+  final idSource = (data['messageId'] ?? data['callId'] ?? data['groupCallId'] ?? DateTime.now().millisecondsSinceEpoch).toString();
   final notificationId = isCall && data['callId'] != null ? _callNotificationId(data['callId'].toString()) : idSource.hashCode & 0x7fffffff;
   await localNotif.show(
     notificationId,
@@ -409,16 +414,16 @@ Future<void> _firebaseBgHandler(RemoteMessage msg) async {
     body,
     NotificationDetails(
       android: AndroidNotificationDetails(
-        isCall ? 'hamza_calls_fullscreen_v2' : 'hamza_messages_v2',
-        isCall ? 'Hamza Jani Calls' : 'Hamza Jani Messages',
-        importance: isCall ? Importance.max : Importance.high,
-        priority: isCall ? Priority.max : Priority.high,
+        (isCall || isGroupCall) ? 'hamza_calls_fullscreen_v2' : 'hamza_messages_v2',
+        (isCall || isGroupCall) ? 'Hamza Jani Calls' : 'Hamza Jani Messages',
+        importance: (isCall || isGroupCall) ? Importance.max : Importance.high,
+        priority: (isCall || isGroupCall) ? Priority.max : Priority.high,
         playSound: true,
         fullScreenIntent: isCall,
-        category: isCall ? AndroidNotificationCategory.call : AndroidNotificationCategory.message,
+        category: (isCall || isGroupCall) ? AndroidNotificationCategory.call : AndroidNotificationCategory.message,
         ongoing: isCall,
         autoCancel: !isCall,
-        visibility: isCall ? NotificationVisibility.public : NotificationVisibility.private,
+        visibility: (isCall || isGroupCall) ? NotificationVisibility.public : NotificationVisibility.private,
       ),
     ),
     payload: jsonEncode(data),
@@ -2375,6 +2380,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           unawaited(stopRingtone());
         } else if (msg.data['type'] == 'call') {
           _showIncoming(msg.data['callId'] ?? '', msg.data['caller'] ?? 'Unknown', msg.data['isVideo'] == 'true');
+        } else if (msg.data['type'] == 'group_call') {
+          unawaited(_showIncomingGroupCall(msg.data['groupCallId'] ?? '', msg.data['caller'] ?? 'Unknown'));
         } else if (msg.data['type'] == 'message' || msg.data.containsKey('messageId')) {
           // Play the app's short two-note message tone while the app is open.
           unawaited(playMessageTone());
@@ -2417,6 +2424,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       FirebaseMessaging.onMessageOpenedApp.listen((msg) {
         if (msg.data['type'] == 'call') {
           _showIncoming(msg.data['callId'] ?? '', msg.data['caller'] ?? 'Unknown', msg.data['isVideo'] == 'true');
+        } else if (msg.data['type'] == 'group_call') {
+          unawaited(_showIncomingGroupCall(msg.data['groupCallId'] ?? '', msg.data['caller'] ?? 'Unknown'));
         } else if (msg.data['type'] == 'message' || msg.data.containsKey('messageId')) {
           unawaited(_openMessageChatFromNotification(msg.data));
         }
@@ -2432,6 +2441,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             initialMessage.data['caller'] ?? 'Unknown',
             initialMessage.data['isVideo'] == 'true',
           );
+        } else if (initialMessage.data['type'] == 'group_call') {
+          unawaited(_showIncomingGroupCall(initialMessage.data['groupCallId'] ?? '', initialMessage.data['caller'] ?? 'Unknown'));
         } else if (initialMessage.data['type'] == 'message' ||
             initialMessage.data.containsKey('messageId')) {
           unawaited(_openMessageChatFromNotification(initialMessage.data));
@@ -2447,6 +2458,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (data['type'] == 'message' || data.containsKey('messageId')) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) unawaited(_openMessageChatFromNotification(data));
+        });
+        return;
+      }
+      if (data['type'] == 'group_call') {
+        final groupCallId = (data['groupCallId'] ?? '').toString();
+        if (groupCallId.isEmpty) return;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) unawaited(_showIncomingGroupCall(groupCallId, (data['caller'] ?? 'Unknown').toString()));
         });
         return;
       }
