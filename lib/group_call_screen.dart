@@ -26,7 +26,6 @@ class GroupCallScreen extends StatefulWidget {
   /// Converts an active one-to-one call into a two-member group session.
   /// The other caller must accept the group invitation before media switches.
   static Future<String> createFromOneToOne({
-    required String callId,
     required String myName,
     required String otherUid,
     required String otherName,
