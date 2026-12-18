@@ -6336,7 +6336,7 @@ class _CallScreenState extends State<CallScreen> {
     _pc!.onTrack = (e) async {
       debugPrint('WebRTC remote track received: ${e.track.kind}, streams=${e.streams.length}');
       _remoteMediaReceived = true;
-      if (e.track.kind.toLowerCase() == 'video') _remoteVideoReceived = true;
+      if ((e.track.kind ?? '').toLowerCase() == 'video') _remoteVideoReceived = true;
       if (!widget.isVideo || _remoteVideoReceived) _mediaTimeout?.cancel();
 
       // Some Android WebRTC implementations deliver a valid remote track
