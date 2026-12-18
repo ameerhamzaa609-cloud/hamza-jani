@@ -5239,6 +5239,45 @@ class PublicUserProfileScreen extends StatelessWidget {
                   ],
                 ),
               ),
+              FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                future: FirebaseAuth.instance.currentUser == null
+                    ? null
+                    : FirebaseFirestore.instance
+                        .collection('savedContacts')
+                        .doc(FirebaseAuth.instance.currentUser!.uid)
+                        .collection('contacts')
+                        .doc(uid)
+                        .get(),
+                builder: (context, contactSnapshot) {
+                  final savedEmail = (contactSnapshot.data?.data()?['email'] ?? '')
+                      .toString().trim();
+                  if (savedEmail.isEmpty || !savedEmail.contains('@')) {
+                    return const SizedBox.shrink();
+                  }
+                  return Padding(
+                    padding: const EdgeInsets.only(top: 14),
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1B1B1B),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: Colors.white12),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('Gmail', style: TextStyle(
+                            color: Color(0xFFD4AF37), fontWeight: FontWeight.w600)),
+                          const SizedBox(height: 8),
+                          SelectableText(savedEmail,
+                            style: const TextStyle(color: Colors.white70)),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
             ],
           );
         },
@@ -5510,6 +5549,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
       final userData = results[0].data() ?? <String, dynamic>{};
       final publicData = results[1].data() ?? <String, dynamic>{};
       final data = <String, dynamic>{...publicData, ...userData};
+      // Older accounts may have a coverPhotoUrl only on their private
+      // username-keyed users document. The owner can read that document;
+      // copy the existing URL into the owner's public profile so contacts
+      // can display it without weakening the private users/{username} rule.
+      final legacyCover = (userData['coverPhotoUrl'] ?? '').toString().trim();
+      final publicCover = (publicData['coverPhotoUrl'] ?? '').toString().trim();
+      if (legacyCover.startsWith('https://') && publicCover.isEmpty) {
+        await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid)
+            .set({'uid': user.uid, 'coverPhotoUrl': legacyCover}, SetOptions(merge: true));
+      }
       _name.text = (data['displayName'] ?? data['username'] ?? user.displayName ?? widget.myName).toString();
       _photo = (data['photoUrl'] ?? user.photoURL)?.toString();
       _coverPhoto = data['coverPhotoUrl']?.toString();
