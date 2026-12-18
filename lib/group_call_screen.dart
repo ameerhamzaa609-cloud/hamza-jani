@@ -196,7 +196,10 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
         final value = snapshot.data();
         if (value == null) return;
         if (value['status'] == 'ended') {
-          if (mounted) Navigator.of(context).maybePop();
+          if (mounted && !_ending) {
+            _ending = true;
+            Navigator.of(context).maybePop();
+          }
           return;
         }
         final latest = List<String>.from(value['participantUids'] ?? const []);
