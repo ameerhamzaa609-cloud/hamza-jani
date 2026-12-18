@@ -313,7 +313,7 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
         try {
           if (amOfferer) {
             final answer = data['answer'];
-            if (answer is Map && pc.remoteDescription == null) {
+            if (answer is Map && !peer.remoteDescriptionReady) {
               await pc.setRemoteDescription(RTCSessionDescription(
                 answer['sdp'] as String, answer['type'] as String,
               ));
