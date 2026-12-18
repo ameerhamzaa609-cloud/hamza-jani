@@ -7104,12 +7104,13 @@ class _CallScreenState extends State<CallScreen> {
                 child: _buildInCallChatPanel(),
               ),
             Positioned(bottom: 30, left: 0, right: 0, child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-              FloatingActionButton(
+              FloatingActionButton.small(
                 heroTag: 'in_call_group_${widget.callId}',
+                tooltip: 'Add people to this call',
                 backgroundColor: Colors.grey.shade800,
                 onPressed: (!_connected || _upgradingToGroup) ? null : _upgradeToGroupCall,
                 child: _upgradingToGroup
-                    ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                    ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                     : const Icon(Icons.group_add, color: Colors.white),
               ),
               FloatingActionButton(
