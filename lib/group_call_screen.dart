@@ -128,7 +128,6 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
   bool _isVideo = false;
   String _status = 'Preparing group call...';
   List<String> _participantUids = [];
-  List<Map<String, dynamic>> _contacts = [];
 
   String get _uid => FirebaseAuth.instance.currentUser!.uid;
   DocumentReference<Map<String, dynamic>> get _group =>
