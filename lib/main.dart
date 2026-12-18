@@ -2106,6 +2106,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   String _search = '';
   StreamSubscription? _incomingSub;
   Set<String> _shownCalls = {};
+  final Set<String> _shownGroupCallInvites = {};
   String? _activeIncomingCallId;
   bool _contactsLoading = false;
   bool _contactsPermissionDenied = false;
@@ -2655,7 +2656,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Future<void> _showIncomingGroupCall(String groupCallId, String caller) async {
     final me = FirebaseAuth.instance.currentUser;
-    if (!mounted || me == null || groupCallId.isEmpty) return;
+    if (!mounted || me == null || groupCallId.isEmpty ||
+        _shownGroupCallInvites.contains(groupCallId)) return;
+    _shownGroupCallInvites.add(groupCallId);
     try {
       final groupRef = FirebaseFirestore.instance.collection('groupCalls').doc(groupCallId);
       final snapshot = await groupRef.get().timeout(const Duration(seconds: 8));
@@ -2708,7 +2711,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         await Navigator.push(context, MaterialPageRoute(
           builder: (_) => GroupCallScreen(groupCallId: groupCallId, myName: myName),
         ));
-      } else if (accepted == false) {
+      } else {
         await memberRef.update({
           'status': 'left',
           'leftAt': FieldValue.serverTimestamp(),
@@ -2721,6 +2724,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           SnackBar(content: Text('Could not open group-call invitation: $e')),
         );
       }
+    } finally {
+      _shownGroupCallInvites.remove(groupCallId);
     }
   }
 
