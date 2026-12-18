@@ -6965,7 +6965,7 @@ class _CallScreenState extends State<CallScreen> {
     } catch (e) {
       if (mounted) {
         if (oldCallEnded) {
-          _endLocal();
+          await _cleanupCallScreen();
         } else {
           _ending = false;
           setState(() => _upgradingToGroup = false);
