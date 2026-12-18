@@ -77,12 +77,6 @@ class GroupCallScreen extends StatefulWidget {
       throw StateError('Could not invite the other participant: $e');
     }
 
-    // End the old signaling document only after the group invite is accepted
-    // by the push service. The existing CallScreen listener then cleans up.
-    await db.collection('calls').doc(callId).set({
-      'status': 'ended',
-      'endedAt': FieldValue.serverTimestamp(),
-    }, SetOptions(merge: true)).timeout(const Duration(seconds: 8));
     return groupRef.id;
   }
 
