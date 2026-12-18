@@ -5542,26 +5542,32 @@ class _ProfileScreenState extends State<ProfileScreen> {
     try {
       final user = _user;
       if (user == null) throw StateError('Please sign in again.');
-      final results = await Future.wait([
-        _userRef.get(),
-        FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid).get(),
-      ]);
-      final userData = results[0].data() ?? <String, dynamic>{};
-      final publicData = results[1].data() ?? <String, dynamic>{};
-      final data = <String, dynamic>{...publicData, ...userData};
-      // Older accounts may have a coverPhotoUrl only on their private
-      // username-keyed users document. The owner can read that document;
-      // copy the existing URL into the owner's public profile so contacts
-      // can display it without weakening the private users/{username} rule.
-      final legacyCover = (userData['coverPhotoUrl'] ?? '').toString().trim();
+
+      // The public profile is the source other users read. Load it first so a
+      // legacy private-user read failure cannot hide an otherwise valid cover.
+      final publicSnapshot = await FirebaseFirestore.instance
+          .collection('publicProfiles').doc(user.uid).get();
+      final publicData = publicSnapshot.data() ?? <String, dynamic>{};
+      Map<String, dynamic> userData = {};
+      try {
+        final privateSnapshot = await _userRef.get();
+        userData = privateSnapshot.data() ?? <String, dynamic>{};
+      } catch (e) {
+        debugPrint('Legacy private profile read skipped: $e');
+      }
+
       final publicCover = (publicData['coverPhotoUrl'] ?? '').toString().trim();
-      if (legacyCover.startsWith('https://') && publicCover.isEmpty) {
+      final legacyCover = (userData['coverPhotoUrl'] ?? '').toString().trim();
+      if (publicCover.isEmpty && legacyCover.startsWith('https://')) {
         await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid)
             .set({'uid': user.uid, 'coverPhotoUrl': legacyCover}, SetOptions(merge: true));
       }
+
+      final data = <String, dynamic>{...userData, ...publicData};
       _name.text = (data['displayName'] ?? data['username'] ?? user.displayName ?? widget.myName).toString();
       _photo = (data['photoUrl'] ?? user.photoURL)?.toString();
-      _coverPhoto = data['coverPhotoUrl']?.toString();
+      _coverPhoto = publicCover.startsWith('https://') ? publicCover
+          : (legacyCover.startsWith('https://') ? legacyCover : null);
       _phone = (data['phoneNumber'] ?? user.phoneNumber)?.toString();
       _phoneController.text = _phone ?? '';
       _discoverable = data['discoverableByPhone'] != false;
@@ -5747,10 +5753,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
       final user = _user;
       if (user == null) throw StateError('Please sign in again.');
 
-      // Store cover artwork separately from the profile avatar.
-      await _userRef.set({'uid': user.uid, 'coverPhotoUrl': url}, SetOptions(merge: true));
+      // Publish the cover to the profile other users can read first.
+      // The legacy username-keyed write is best-effort and must not block it.
       await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid)
           .set({'uid': user.uid, 'coverPhotoUrl': url}, SetOptions(merge: true));
+      try {
+        await _userRef.set({'uid': user.uid, 'coverPhotoUrl': url}, SetOptions(merge: true));
+      } catch (e) {
+        debugPrint('Legacy cover photo sync skipped: $e');
+      }
 
       if (mounted) {
         setState(() {
