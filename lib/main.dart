@@ -6251,6 +6251,9 @@ class _CallScreenState extends State<CallScreen> {
   StreamSubscription? _callSub; StreamSubscription? _candSub;
   Timer? _callTimeout;
   Timer? _mediaTimeout;
+  Timer? _callDurationTimer;
+  DateTime? _connectedAtLocal;
+  Duration _callElapsed = Duration.zero;
   bool _remoteMediaReceived = false;
   bool _remoteDescriptionReady = false;
   bool _handlingOffer = false;
@@ -6278,7 +6281,9 @@ class _CallScreenState extends State<CallScreen> {
     super.initState();
     // Keep the display awake while the in-call screen is visible.
     _enableCallScreenWakeLock();
-    _callTimeout = Timer(const Duration(seconds: 45), () async {
+    // Allow extra time for ICE/TURN negotiation on slower mobile networks.
+    // Incoming unanswered-call freshness remains separately limited to 45 seconds.
+    _callTimeout = Timer(const Duration(seconds: 120), () async {
       if (!_connected && mounted) {
         try {
           await FirebaseFirestore.instance.collection('calls').doc(widget.callId)
@@ -6401,12 +6406,17 @@ class _CallScreenState extends State<CallScreen> {
         if (!_remoteMediaReceived) {
           _mediaTimeout = Timer(const Duration(seconds: 25), () {
             if (!_remoteMediaReceived && mounted && !_ending) {
-              setState(() => _callStatus = 'The network connected, but remote audio/video did not arrive. Ending this failed call.');
-              unawaited(_markCallMissedAndEnd());
+              setState(() => _callStatus = 'Still waiting for the other phone’s audio/video. Reconnecting...');
+              _scheduleIceRestart(const Duration(seconds: 1));
             }
           });
         }
         unawaited(stopRingtone());
+        _connectedAtLocal ??= DateTime.now();
+        _callDurationTimer ??= Timer.periodic(const Duration(seconds: 1), (_) {
+          if (!mounted || _connectedAtLocal == null) return;
+          setState(() => _callElapsed = DateTime.now().difference(_connectedAtLocal!));
+        });
         setState(() {
           _connected = true;
           _callStatus = _remoteMediaReceived ? 'Connected' : 'Network connected; waiting for media...';
@@ -6995,6 +7005,13 @@ class _CallScreenState extends State<CallScreen> {
     }
   }
 
+  String get _formattedCallDuration {
+    final hours = _callElapsed.inHours;
+    final minutes = _callElapsed.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final seconds = _callElapsed.inSeconds.remainder(60).toString().padLeft(2, '0');
+    return hours > 0 ? '${hours.toString().padLeft(2, '0')}:$minutes:$seconds' : '$minutes:$seconds';
+  }
+
   Future<void> _markCallMissedAndEnd() async {
     if (_ending) return;
     try {
@@ -7018,6 +7035,7 @@ class _CallScreenState extends State<CallScreen> {
   Future<void> _cleanupCallScreen() async {
     _callTimeout?.cancel();
     _mediaTimeout?.cancel();
+    _callDurationTimer?.cancel();
     try { await stopRingtone().timeout(const Duration(seconds: 2)); }
     catch (e) { debugPrint('Ringtone cleanup failed: $e'); }
     final callSub = _callSub;
@@ -7046,6 +7064,7 @@ class _CallScreenState extends State<CallScreen> {
     _disableCallScreenWakeLock();
     _callTimeout?.cancel();
     _mediaTimeout?.cancel();
+    _callDurationTimer?.cancel();
     _iceRestartTimer?.cancel();
     _callSub?.cancel(); _candSub?.cancel();
     _pc?.close(); _localStream?.dispose(); _local.dispose(); _remote.dispose();
@@ -7075,6 +7094,7 @@ class _CallScreenState extends State<CallScreen> {
                   CircleAvatar(radius: 60, child: Text(widget.otherName[0].toUpperCase(), style: const TextStyle(fontSize: 40))),
                   const SizedBox(height: 16),
                   Text(widget.otherName, style: const TextStyle(color: Colors.white, fontSize: 24)),
+                  if (_connectedAtLocal != null) Text(_formattedCallDuration, style: const TextStyle(color: Color(0xFFD4AF37), fontSize: 20, fontWeight: FontWeight.w600)),
                   Text(_callStatus, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70)),
                 ])),
               ),
@@ -7113,7 +7133,13 @@ class _CallScreenState extends State<CallScreen> {
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                 decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(8)),
-                child: Text(_callStatus, style: const TextStyle(color: Colors.white, fontSize: 12)),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Expanded(child: Text(_callStatus, style: const TextStyle(color: Colors.white, fontSize: 12), maxLines: 2, overflow: TextOverflow.ellipsis)),
+                  if (_connectedAtLocal != null) ...[
+                    const SizedBox(width: 8),
+                    Text(_formattedCallDuration, style: const TextStyle(color: Color(0xFFD4AF37), fontSize: 13, fontWeight: FontWeight.w600)),
+                  ],
+                ]),
               ),
             ),
             if (_showInCallChat)
