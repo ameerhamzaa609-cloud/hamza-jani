@@ -476,8 +476,13 @@ Future<String?> uploadToCloudinary(File file, String type) async {
   }
 }
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Initialize Firebase and register the FCM background handler before the
+  // widget tree starts, so Android can process data-only incoming-call pushes
+  // when the app is backgrounded or its process has been recreated.
+  await Firebase.initializeApp();
+  FirebaseMessaging.onBackgroundMessage(_firebaseBgHandler);
   runApp(const HamzaJaniApp());
 }
 
@@ -507,8 +512,7 @@ class _HamzaJaniAppState extends State<HamzaJaniApp> {
     });
 
     try {
-      await Firebase.initializeApp();
-      FirebaseMessaging.onBackgroundMessage(_firebaseBgHandler);
+      // Firebase and the background FCM handler are initialized in main().
 
       // Notifications are useful but must never prevent the app from opening.
       try {
