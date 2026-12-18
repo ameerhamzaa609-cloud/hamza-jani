@@ -281,6 +281,11 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
           debugPrint('Group ICE candidate write failed: $e');
         }
       };
+      final ordered = <String>[_uid, peerUid]..sort();
+      // Both sides create the pair document so the answerer can safely
+      // subscribe before the offer arrives. The deterministic lower UID
+      // remains the only side that creates an offer.
+      await _session(peerUid).set({'participantUids': ordered}, SetOptions(merge: true));
       peer.candidateSub = _session(peerUid).collection('candidates').snapshots().listen((snapshot) async {
         for (final change in snapshot.docChanges) {
           if (change.type != DocumentChangeType.added) continue;
@@ -337,10 +342,8 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
         }
       });
 
-      final ordered = <String>[_uid, peerUid]..sort();
       if (ordered.first == _uid) {
         final sessionRef = _session(peerUid);
-        await sessionRef.set({'participantUids': ordered}, SetOptions(merge: true));
         final offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
         await sessionRef.set({
@@ -537,7 +540,7 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
           Positioned(
             left: 8, bottom: 8,
             child: DecoratedBox(
-              decoration: BoxDecoration(color: Colors.black.withValues(alpha: .65), borderRadius: BorderRadius.circular(8)),
+              decoration: BoxDecoration(color: Colors.black.withOpacity(.65), borderRadius: BorderRadius.circular(8)),
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 child: Text(name, style: const TextStyle(color: Colors.white, fontSize: 12)),
