@@ -6255,6 +6255,7 @@ class _CallScreenState extends State<CallScreen> {
   DateTime? _connectedAtLocal;
   Duration _callElapsed = Duration.zero;
   bool _remoteMediaReceived = false;
+  bool _remoteVideoReceived = false;
   bool _remoteDescriptionReady = false;
   bool _handlingOffer = false;
   bool _handlingAnswer = false;
@@ -6335,7 +6336,8 @@ class _CallScreenState extends State<CallScreen> {
     _pc!.onTrack = (e) async {
       debugPrint('WebRTC remote track received: ${e.track.kind}, streams=${e.streams.length}');
       _remoteMediaReceived = true;
-      _mediaTimeout?.cancel();
+      if (e.track.kind.toLowerCase() == 'video') _remoteVideoReceived = true;
+      if (!widget.isVideo || _remoteVideoReceived) _mediaTimeout?.cancel();
 
       // Some Android WebRTC implementations deliver a valid remote track
       // without including its MediaStream in the track event. Build a local
@@ -6363,7 +6365,9 @@ class _CallScreenState extends State<CallScreen> {
       if (remoteStream != null && mounted) {
         setState(() {
           _remote.srcObject = remoteStream;
-          _callStatus = 'Connected';
+          _callStatus = widget.isVideo && !_remoteVideoReceived
+              ? 'Audio connected; waiting for remote video...'
+              : 'Connected';
         });
       }
     };
@@ -6403,10 +6407,13 @@ class _CallScreenState extends State<CallScreen> {
       if (state == RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
         _callTimeout?.cancel();
         _mediaTimeout?.cancel();
-        if (!_remoteMediaReceived) {
+        bool remoteMediaReady() => widget.isVideo ? _remoteVideoReceived : _remoteMediaReceived;
+        if (!remoteMediaReady()) {
           _mediaTimeout = Timer(const Duration(seconds: 25), () {
-            if (!_remoteMediaReceived && mounted && !_ending) {
-              setState(() => _callStatus = 'Still waiting for the other phone’s audio/video. Reconnecting...');
+            if (!remoteMediaReady() && mounted && !_ending) {
+              setState(() => _callStatus = widget.isVideo
+                  ? 'Still waiting for the other phone’s video. Reconnecting...'
+                  : 'Still waiting for the other phone’s audio. Reconnecting...');
               _scheduleIceRestart(const Duration(seconds: 1));
             }
           });
@@ -6419,7 +6426,9 @@ class _CallScreenState extends State<CallScreen> {
         });
         setState(() {
           _connected = true;
-          _callStatus = _remoteMediaReceived ? 'Connected' : 'Network connected; waiting for media...';
+          _callStatus = remoteMediaReady()
+              ? 'Connected'
+              : (widget.isVideo ? 'Network connected; waiting for remote video...' : 'Network connected; waiting for media...');
         });
         unawaited(FirebaseFirestore.instance.collection('calls').doc(widget.callId)
             .set({'status': 'connected', 'connectedAt': FieldValue.serverTimestamp()},
