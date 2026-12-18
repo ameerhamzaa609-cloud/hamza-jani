@@ -100,7 +100,6 @@ Future<void> _sendGroupInvite(String groupCallId, String inviteeUid, User caller
 }
 
 class _GroupPeer {
-  final String uid;
   final String name;
   final RTCVideoRenderer renderer = RTCVideoRenderer();
   RTCPeerConnection? connection;
@@ -109,7 +108,7 @@ class _GroupPeer {
   bool remoteDescriptionReady = false;
   final List<RTCIceCandidate> pendingCandidates = [];
 
-  _GroupPeer(this.uid, this.name);
+  _GroupPeer(this.name);
 }
 
 class _GroupCallScreenState extends State<GroupCallScreen> {
@@ -237,7 +236,7 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
 
   Future<void> _connectPeer(String peerUid, String peerName) async {
     if (_peers.containsKey(peerUid) || _localStream == null || _ending) return;
-    final peer = _GroupPeer(peerUid, peerName);
+    final peer = _GroupPeer(peerName);
     _peers[peerUid] = peer;
     try {
       await peer.renderer.initialize();
