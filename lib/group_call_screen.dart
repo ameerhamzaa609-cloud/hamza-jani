@@ -180,17 +180,16 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
       if (!member.exists || !['invited', 'joined'].contains(member.data()?['status'])) {
         throw StateError('This invitation is no longer active.');
       }
+      _localStream = await navigator.mediaDevices.getUserMedia({
+        'audio': true,
+        'video': _isVideo ? {'facingMode': 'user'} : false,
+      });
       if (member.data()?['status'] == 'invited') {
         await memberRef.update({
           'status': 'joined',
           'joinedAt': FieldValue.serverTimestamp(),
         });
       }
-
-      _localStream = await navigator.mediaDevices.getUserMedia({
-        'audio': true,
-        'video': _isVideo ? {'facingMode': 'user'} : false,
-      });
       _localRenderer.srcObject = _localStream;
       await Helper.setSpeakerphoneOn(true);
       _groupSub = _group.snapshots().listen((snapshot) {
