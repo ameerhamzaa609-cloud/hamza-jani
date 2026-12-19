@@ -322,6 +322,13 @@ async function main() {
     // Calls and ICE candidates are limited to call participants and true sender.
     await assertSucceeds(getDoc(doc(bob, 'calls/call-1')));
     await assertFails(getDoc(doc(outsider, 'calls/call-1')));
+    // Existing call participants may attach a group session during upgrade.
+    await assertSucceeds(updateDoc(doc(alice, 'calls/call-1'), {
+      groupCallId: 'group-upgrade-1',
+    }));
+    await assertFails(updateDoc(doc(outsider, 'calls/call-1'), {
+      groupCallId: 'spoofed-group',
+    }));
     await assertSucceeds(setDoc(doc(alice, 'calls/call-1/candidates/ice-1'), {
       fromUid: 'alice',
       candidate: 'candidate',
