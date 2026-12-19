@@ -617,9 +617,11 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
       _videoTile(_localRenderer, 'You', mirror: true),
       ...remotePeers.map((peer) => _videoTile(peer.renderer, peer.name)),
     ];
-    return Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(
+    return PopScope(
+      canPop: _ending,
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        appBar: AppBar(
         title: Text('Group call (${_participantUids.length}/6)'),
         actions: [
           IconButton(
@@ -668,6 +670,7 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
             ),
           ],
         ),
+      ),
       ),
     );
   }
