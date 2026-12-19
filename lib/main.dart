@@ -621,6 +621,7 @@ class StartupScreen extends StatelessWidget {
             SizedBox(height: 12),
             Text('Starting app...', style: TextStyle(color: Colors.white70)),
           ],
+          ),
         ),
       ),
     );
@@ -6292,6 +6293,40 @@ class _CallScreenState extends State<CallScreen> {
     _init();
   }
 
+  Future<void> _startCallKeepAlive() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await const MethodChannel('hamza_jani/active_call').invokeMethod<void>(
+        'start',
+        {'video': widget.isVideo},
+      );
+    } catch (e) {
+      // The call must still work if the optional Android keep-alive cannot start.
+      debugPrint('Could not start Android call keep-alive: $e');
+    }
+  }
+
+  Future<void> _stopCallKeepAlive() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await const MethodChannel('hamza_jani/active_call').invokeMethod<void>('stop');
+    } catch (e) {
+      debugPrint('Could not stop Android call keep-alive: $e');
+    }
+  }
+
+  Future<void> _setCallPictureInPicture(bool enabled) async {
+    if (!Platform.isAndroid || !widget.isVideo) return;
+    try {
+      await const MethodChannel('hamza_jani/active_call').invokeMethod<void>(
+        'setPipEnabled',
+        {'enabled': enabled},
+      );
+    } catch (e) {
+      debugPrint('Could not update video-call picture-in-picture: $e');
+    }
+  }
+
   Future<void> _enableCallScreenWakeLock() async {
     try {
       await WakelockPlus.enable();
@@ -6319,6 +6354,7 @@ class _CallScreenState extends State<CallScreen> {
       'audio': true,
       'video': widget.isVideo ? {'facingMode': 'user'} : false,
     });
+    await _startCallKeepAlive();
     _local.srcObject = _localStream;
     final iceServers = await _loadIceServers();
     _pc = await createPeerConnection({
@@ -6407,6 +6443,7 @@ class _CallScreenState extends State<CallScreen> {
           });
         }
         unawaited(stopRingtone());
+        if (widget.isVideo) unawaited(_setCallPictureInPicture(true));
         setState(() {
           _connected = true;
           _callStatus = _remoteMediaReceived ? 'Connected' : 'Network connected; waiting for media...';
@@ -7034,11 +7071,14 @@ class _CallScreenState extends State<CallScreen> {
     try { await _remote.dispose().timeout(const Duration(seconds: 2)); }
     catch (e) { debugPrint('Remote renderer cleanup failed: $e'); }
     await _disableCallScreenWakeLock();
+    await _setCallPictureInPicture(false);
+    await _stopCallKeepAlive();
     if (mounted && Navigator.of(context).canPop()) Navigator.pop(context);
   }
   @override
   void dispose() {
     _disableCallScreenWakeLock();
+    unawaited(_stopCallKeepAlive());
     _callTimeout?.cancel();
     _mediaTimeout?.cancel();
     _iceRestartTimer?.cancel();
@@ -7049,10 +7089,12 @@ class _CallScreenState extends State<CallScreen> {
   }
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.black,
-      body: SafeArea(
-        child: Stack(
+    return PopScope(
+      canPop: _ending,
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: SafeArea(
+          child: Stack(
           children: [
             if (widget.isVideo)
               Positioned.fill(

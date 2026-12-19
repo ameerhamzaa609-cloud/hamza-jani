@@ -1,5 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -193,6 +196,7 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
         'audio': true,
         'video': _isVideo ? {'facingMode': 'user'} : false,
       });
+      await _startCallKeepAlive();
       if (member.data()?['status'] == 'invited') {
         await memberRef.update({
           'status': 'joined',
@@ -270,6 +274,7 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
           await stream.addTrack(event.track);
         }
         peer.renderer.srcObject = stream;
+        if (_isVideo) unawaited(_setGroupPictureInPicture(true));
         if (mounted) setState(() => _status = 'Group call connected');
       };
       pc.onIceCandidate = (candidate) async {
@@ -540,7 +545,42 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
     _localRenderer.srcObject = null;
     unawaited(_localRenderer.dispose());
     unawaited(WakelockPlus.disable());
+    unawaited(_setGroupPictureInPicture(false));
+    unawaited(_stopCallKeepAlive());
     super.dispose();
+  }
+
+  Future<void> _startCallKeepAlive() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await const MethodChannel('hamza_jani/active_call').invokeMethod<void>(
+        'start',
+        {'video': _isVideo},
+      );
+    } catch (e) {
+      debugPrint('Could not start Android group-call keep-alive: $e');
+    }
+  }
+
+  Future<void> _stopCallKeepAlive() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await const MethodChannel('hamza_jani/active_call').invokeMethod<void>('stop');
+    } catch (e) {
+      debugPrint('Could not stop Android group-call keep-alive: $e');
+    }
+  }
+
+  Future<void> _setGroupPictureInPicture(bool enabled) async {
+    if (!Platform.isAndroid || !_isVideo) return;
+    try {
+      await const MethodChannel('hamza_jani/active_call').invokeMethod<void>(
+        'setPipEnabled',
+        {'enabled': enabled},
+      );
+    } catch (e) {
+      debugPrint('Could not update group video-call picture-in-picture: $e');
+    }
   }
 
   Widget _videoTile(RTCVideoRenderer renderer, String name, {bool mirror = false}) {
@@ -577,9 +617,11 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
       _videoTile(_localRenderer, 'You', mirror: true),
       ...remotePeers.map((peer) => _videoTile(peer.renderer, peer.name)),
     ];
-    return Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(
+    return PopScope(
+      canPop: _ending,
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        appBar: AppBar(
         title: Text('Group call (${_participantUids.length}/6)'),
         actions: [
           IconButton(
@@ -628,6 +670,7 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
             ),
           ],
         ),
+      ),
       ),
     );
   }
