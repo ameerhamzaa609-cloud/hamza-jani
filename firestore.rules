@@ -194,8 +194,12 @@ service cloud.firestore {
         // metadata remain immutable after the call is created.
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'offer', 'answer', 'status', 'connectedAt', 'endedAt',
-          'participantUid1', 'participantUid2', 'iceGeneration'
-        ]);
+          'participantUid1', 'participantUid2', 'iceGeneration', 'groupCallId'
+        ])
+        && (!('groupCallId' in request.resource.data)
+          || request.resource.data.groupCallId is string)
+        && (!('groupCallId' in resource.data)
+          || request.resource.data.groupCallId == resource.data.groupCallId);
       allow delete: if false;
 
       match /candidates/{candidateId} {
