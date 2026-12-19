@@ -329,6 +329,9 @@ async function main() {
     await assertFails(updateDoc(doc(outsider, 'calls/call-1'), {
       groupCallId: 'spoofed-group',
     }));
+    await assertFails(updateDoc(doc(alice, 'calls/call-1'), {
+      groupCallId: 'replacement-group',
+    }));
     await assertSucceeds(setDoc(doc(alice, 'calls/call-1/candidates/ice-1'), {
       fromUid: 'alice',
       candidate: 'candidate',
