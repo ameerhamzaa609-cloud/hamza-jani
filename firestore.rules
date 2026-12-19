@@ -101,6 +101,20 @@ service cloud.firestore {
         && request.auth.uid == resource.data.uid;
     }
 
+    // Username directory writes are part of verified account publishing.
+    // Permit only exact lookups and writes by the verified account owner.
+    // Listing remains disabled so the directory cannot be bulk-enumerated.
+    match /usernameDirectory/{usernameKey} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create, update: if signedIn()
+        && request.auth.token.email_verified == true
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.username == usernameKey;
+      allow delete: if signedIn()
+        && request.auth.uid == resource.data.uid;
+    }
+
     function validSavedContact(data) {
       return data.keys().hasOnly([
           'name', 'phoneNumber', 'phoneSearch', 'createdAt',
