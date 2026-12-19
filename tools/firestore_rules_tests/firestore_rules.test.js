@@ -96,6 +96,21 @@ async function main() {
       uid: 'bob', email: 'bob@example.com', username: 'bob',
     }));
 
+    // Username directory supports exact lookup and verified owner publishing,
+    // but never allows clients to enumerate all usernames.
+    await assertSucceeds(setDoc(doc(verifiedAlice, 'usernameDirectory/alice'), {
+      uid: 'alice', username: 'alice', displayName: 'Alice',
+    }));
+    await assertSucceeds(getDoc(doc(verifiedAlice, 'usernameDirectory/alice')));
+    await assertSucceeds(getDoc(doc(bob, 'usernameDirectory/alice')));
+    await assertFails(getDocs(collection(verifiedAlice, 'usernameDirectory')));
+    await assertFails(setDoc(doc(verifiedAlice, 'usernameDirectory/bob'), {
+      uid: 'bob', username: 'bob',
+    }));
+    await assertFails(setDoc(doc(unverified, 'usernameDirectory/unverified'), {
+      uid: 'unverified', username: 'unverified',
+    }));
+
     // Private account records: owner-only; verified legacy claim is one-time.
     await assertSucceeds(getDoc(doc(alice, 'users/alice')));
     await assertFails(getDoc(doc(bob, 'users/alice')));
