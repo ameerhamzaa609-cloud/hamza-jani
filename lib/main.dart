@@ -6314,6 +6314,18 @@ class _CallScreenState extends State<CallScreen> {
     }
   }
 
+  Future<void> _setCallPictureInPicture(bool enabled) async {
+    if (!Platform.isAndroid || !widget.isVideo) return;
+    try {
+      await const MethodChannel('hamza_jani/active_call').invokeMethod<void>(
+        'setPipEnabled',
+        {'enabled': enabled},
+      );
+    } catch (e) {
+      debugPrint('Could not update video-call picture-in-picture: $e');
+    }
+  }
+
   Future<void> _enableCallScreenWakeLock() async {
     try {
       await WakelockPlus.enable();
@@ -6430,6 +6442,7 @@ class _CallScreenState extends State<CallScreen> {
           });
         }
         unawaited(stopRingtone());
+        if (widget.isVideo) unawaited(_setCallPictureInPicture(true));
         setState(() {
           _connected = true;
           _callStatus = _remoteMediaReceived ? 'Connected' : 'Network connected; waiting for media...';
@@ -7057,6 +7070,7 @@ class _CallScreenState extends State<CallScreen> {
     try { await _remote.dispose().timeout(const Duration(seconds: 2)); }
     catch (e) { debugPrint('Remote renderer cleanup failed: $e'); }
     await _disableCallScreenWakeLock();
+    await _setCallPictureInPicture(false);
     await _stopCallKeepAlive();
     if (mounted && Navigator.of(context).canPop()) Navigator.pop(context);
   }
