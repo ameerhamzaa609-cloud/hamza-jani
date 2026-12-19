@@ -6292,6 +6292,28 @@ class _CallScreenState extends State<CallScreen> {
     _init();
   }
 
+  Future<void> _startCallKeepAlive() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await const MethodChannel('hamza_jani/active_call').invokeMethod<void>(
+        'start',
+        {'video': widget.isVideo},
+      );
+    } catch (e) {
+      // The call must still work if the optional Android keep-alive cannot start.
+      debugPrint('Could not start Android call keep-alive: $e');
+    }
+  }
+
+  Future<void> _stopCallKeepAlive() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await const MethodChannel('hamza_jani/active_call').invokeMethod<void>('stop');
+    } catch (e) {
+      debugPrint('Could not stop Android call keep-alive: $e');
+    }
+  }
+
   Future<void> _enableCallScreenWakeLock() async {
     try {
       await WakelockPlus.enable();
@@ -6319,6 +6341,7 @@ class _CallScreenState extends State<CallScreen> {
       'audio': true,
       'video': widget.isVideo ? {'facingMode': 'user'} : false,
     });
+    await _startCallKeepAlive();
     _local.srcObject = _localStream;
     final iceServers = await _loadIceServers();
     _pc = await createPeerConnection({
@@ -7034,11 +7057,13 @@ class _CallScreenState extends State<CallScreen> {
     try { await _remote.dispose().timeout(const Duration(seconds: 2)); }
     catch (e) { debugPrint('Remote renderer cleanup failed: $e'); }
     await _disableCallScreenWakeLock();
+    await _stopCallKeepAlive();
     if (mounted && Navigator.of(context).canPop()) Navigator.pop(context);
   }
   @override
   void dispose() {
     _disableCallScreenWakeLock();
+    unawaited(_stopCallKeepAlive());
     _callTimeout?.cancel();
     _mediaTimeout?.cancel();
     _iceRestartTimer?.cancel();
