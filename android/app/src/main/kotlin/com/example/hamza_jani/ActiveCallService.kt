@@ -34,7 +34,13 @@ class ActiveCallService : Service() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
         }
-        val notification = Notification.Builder(this, CHANNEL_ID)
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, CHANNEL_ID)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+        val notification = builder
             .setSmallIcon(android.R.drawable.sym_call_incoming)
             .setContentTitle("Hamza Jani call in progress")
             .setContentText(if (video) "Video call is active" else "Voice call is active")
@@ -70,7 +76,7 @@ class ActiveCallService : Service() {
     }
 
     override fun onDestroy() {
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopForeground(true)
         super.onDestroy()
     }
 }
