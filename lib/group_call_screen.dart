@@ -274,6 +274,7 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
           await stream.addTrack(event.track);
         }
         peer.renderer.srcObject = stream;
+        if (_isVideo) unawaited(_setGroupPictureInPicture(true));
         if (mounted) setState(() => _status = 'Group call connected');
       };
       pc.onIceCandidate = (candidate) async {
@@ -544,6 +545,7 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
     _localRenderer.srcObject = null;
     unawaited(_localRenderer.dispose());
     unawaited(WakelockPlus.disable());
+    unawaited(_setGroupPictureInPicture(false));
     unawaited(_stopCallKeepAlive());
     super.dispose();
   }
@@ -566,6 +568,18 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
       await const MethodChannel('hamza_jani/active_call').invokeMethod<void>('stop');
     } catch (e) {
       debugPrint('Could not stop Android group-call keep-alive: $e');
+    }
+  }
+
+  Future<void> _setGroupPictureInPicture(bool enabled) async {
+    if (!Platform.isAndroid || !_isVideo) return;
+    try {
+      await const MethodChannel('hamza_jani/active_call').invokeMethod<void>(
+        'setPipEnabled',
+        {'enabled': enabled},
+      );
+    } catch (e) {
+      debugPrint('Could not update group video-call picture-in-picture: $e');
     }
   }
 
