@@ -621,6 +621,7 @@ class StartupScreen extends StatelessWidget {
             SizedBox(height: 12),
             Text('Starting app...', style: TextStyle(color: Colors.white70)),
           ],
+          ),
         ),
       ),
     );
@@ -7088,10 +7089,12 @@ class _CallScreenState extends State<CallScreen> {
   }
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.black,
-      body: SafeArea(
-        child: Stack(
+    return PopScope(
+      canPop: _ending,
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: SafeArea(
+          child: Stack(
           children: [
             if (widget.isVideo)
               Positioned.fill(
