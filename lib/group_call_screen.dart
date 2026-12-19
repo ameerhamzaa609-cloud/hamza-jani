@@ -48,7 +48,7 @@ class GroupCallScreen extends StatefulWidget {
       'participantUids': uids,
       'participantNames': names,
       'isVideo': isVideo,
-      'status': 'active',
+      'status': 'ringing',
       'createdAt': FieldValue.serverTimestamp(),
       'invitesReadyAt': FieldValue.serverTimestamp(),
     }).timeout(const Duration(seconds: 12));
@@ -82,6 +82,13 @@ class GroupCallScreen extends StatefulWidget {
       });
       throw StateError('Could not switch the active call to group mode: $e');
     }
+
+    // Firestore permits a new group document only in the ringing state.
+    // Promote it to active after the existing one-to-one call is linked.
+    await groupRef.update({
+      'status': 'active',
+      'startedAt': FieldValue.serverTimestamp(),
+    }).timeout(const Duration(seconds: 8));
 
     return groupRef.id;
   }
