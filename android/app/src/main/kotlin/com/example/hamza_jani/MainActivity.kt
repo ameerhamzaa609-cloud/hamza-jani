@@ -1,15 +1,33 @@
 package com.example.hamza_jani
 
 import android.app.NotificationManager
+import android.app.PictureInPictureParams
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.util.Rational
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterFragmentActivity() {
+    private var videoCallConnected = false
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (videoCallConnected && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                val params = PictureInPictureParams.Builder()
+                    .setAspectRatio(Rational(16, 9))
+                    .build()
+                enterPictureInPictureMode(params)
+            } catch (error: Exception) {
+                android.util.Log.w("HamzaJani", "Could not enter call picture-in-picture", error)
+            }
+        }
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
@@ -34,7 +52,12 @@ class MainActivity : FlutterFragmentActivity() {
                     }
                 }
                 "stop" -> {
+                    videoCallConnected = false
                     stopService(Intent(this, ActiveCallService::class.java))
+                    result.success(true)
+                }
+                "setPipEnabled" -> {
+                    videoCallConnected = call.argument<Boolean>("enabled") == true
                     result.success(true)
                 }
                 else -> result.notImplemented()
