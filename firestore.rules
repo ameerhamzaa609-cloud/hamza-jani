@@ -198,6 +198,9 @@ service cloud.firestore {
         ])
         && (!('groupCallId' in request.resource.data)
           || request.resource.data.groupCallId is string);
+        // The group-session link can be attached once and cannot be replaced or removed.
+        && (!('groupCallId' in resource.data)
+          || request.resource.data.groupCallId == resource.data.groupCallId);
       allow delete: if false;
 
       match /candidates/{candidateId} {
