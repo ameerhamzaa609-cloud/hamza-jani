@@ -6440,6 +6440,18 @@ class _CallScreenState extends State<CallScreen> {
       if (!doc.exists) return;
       var d = doc.data()!;
       if (widget.isCaller && ['accepted','connected','ended','missed','rejected'].contains(d['status'])) unawaited(stopRingtone());
+      final upgradedGroupId = d['groupCallId']?.toString();
+      if (upgradedGroupId != null && upgradedGroupId.isNotEmpty &&
+          !_upgradingToGroup && !_ending) {
+        _ending = true;
+        _callTimeout?.cancel();
+        await stopRingtone();
+        if (!mounted) return;
+        await Navigator.pushReplacement(context, MaterialPageRoute(
+          builder: (_) => GroupCallScreen(groupCallId: upgradedGroupId, myName: widget.myName),
+        ));
+        return;
+      }
       if (d['status'] == 'ended' || d['status'] == 'missed' || d['status'] == 'rejected') { _endLocal(); return; }
       final remoteOfferSdp = d['offer']?['sdp']?.toString();
       if (!widget.isCaller &&
@@ -6944,6 +6956,7 @@ class _CallScreenState extends State<CallScreen> {
         throw StateError('The other participant could not be identified.');
       }
       final groupId = await GroupCallScreen.createFromOneToOne(
+        callId: widget.callId,
         myName: widget.myName,
         otherUid: otherUid,
         otherName: widget.otherName,
