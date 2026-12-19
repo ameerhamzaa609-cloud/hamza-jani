@@ -322,6 +322,16 @@ async function main() {
     // Calls and ICE candidates are limited to call participants and true sender.
     await assertSucceeds(getDoc(doc(bob, 'calls/call-1')));
     await assertFails(getDoc(doc(outsider, 'calls/call-1')));
+    // Existing call participants may attach a group session during upgrade.
+    await assertSucceeds(updateDoc(doc(alice, 'calls/call-1'), {
+      groupCallId: 'group-upgrade-1',
+    }));
+    await assertFails(updateDoc(doc(outsider, 'calls/call-1'), {
+      groupCallId: 'spoofed-group',
+    }));
+    await assertFails(updateDoc(doc(alice, 'calls/call-1'), {
+      groupCallId: 'replacement-group',
+    }));
     await assertSucceeds(setDoc(doc(alice, 'calls/call-1/candidates/ice-1'), {
       fromUid: 'alice',
       candidate: 'candidate',
@@ -364,6 +374,24 @@ async function main() {
       participantNames: ['Alice', 'Bob'],
       isVideo: false,
       status: 'ringing',
+    }));
+    // A new group must begin as ringing; activation is a separate host update.
+    await assertFails(setDoc(doc(alice, 'groupCalls/group-4'), {
+      hostUid: 'alice',
+      participantUids: ['alice', 'bob'],
+      participantNames: ['Alice', 'Bob'],
+      isVideo: false,
+      status: 'active',
+    }));
+    await assertSucceeds(setDoc(doc(alice, 'groupCalls/group-5'), {
+      hostUid: 'alice',
+      participantUids: ['alice', 'bob'],
+      participantNames: ['Alice', 'Bob'],
+      isVideo: false,
+      status: 'ringing',
+    }));
+    await assertSucceeds(updateDoc(doc(alice, 'groupCalls/group-5'), {
+      status: 'active',
     }));
     await assertSucceeds(updateDoc(doc(alice, 'groupCalls/group-1'), {
       status: 'active',

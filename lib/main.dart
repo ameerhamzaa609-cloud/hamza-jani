@@ -476,8 +476,13 @@ Future<String?> uploadToCloudinary(File file, String type) async {
   }
 }
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Initialize Firebase and register the FCM background handler before the
+  // widget tree starts, so Android can process data-only incoming-call pushes
+  // when the app is backgrounded or its process has been recreated.
+  await Firebase.initializeApp();
+  FirebaseMessaging.onBackgroundMessage(_firebaseBgHandler);
   runApp(const HamzaJaniApp());
 }
 
@@ -507,8 +512,7 @@ class _HamzaJaniAppState extends State<HamzaJaniApp> {
     });
 
     try {
-      await Firebase.initializeApp();
-      FirebaseMessaging.onBackgroundMessage(_firebaseBgHandler);
+      // Firebase and the background FCM handler are initialized in main().
 
       // Notifications are useful but must never prevent the app from opening.
       try {
@@ -6251,7 +6255,11 @@ class _CallScreenState extends State<CallScreen> {
   StreamSubscription? _callSub; StreamSubscription? _candSub;
   Timer? _callTimeout;
   Timer? _mediaTimeout;
+  Timer? _callDurationTimer;
+  DateTime? _connectedAtLocal;
+  Duration _callElapsed = Duration.zero;
   bool _remoteMediaReceived = false;
+  bool _remoteVideoReceived = false;
   bool _remoteDescriptionReady = false;
   bool _handlingOffer = false;
   bool _handlingAnswer = false;
@@ -6278,7 +6286,9 @@ class _CallScreenState extends State<CallScreen> {
     super.initState();
     // Keep the display awake while the in-call screen is visible.
     _enableCallScreenWakeLock();
-    _callTimeout = Timer(const Duration(seconds: 45), () async {
+    // Allow extra time for ICE/TURN negotiation on slower mobile networks.
+    // Incoming unanswered-call freshness remains separately limited to 45 seconds.
+    _callTimeout = Timer(const Duration(seconds: 120), () async {
       if (!_connected && mounted) {
         try {
           await FirebaseFirestore.instance.collection('calls').doc(widget.callId)
@@ -6330,7 +6340,8 @@ class _CallScreenState extends State<CallScreen> {
     _pc!.onTrack = (e) async {
       debugPrint('WebRTC remote track received: ${e.track.kind}, streams=${e.streams.length}');
       _remoteMediaReceived = true;
-      _mediaTimeout?.cancel();
+      if ((e.track.kind ?? '').toLowerCase() == 'video') _remoteVideoReceived = true;
+      if (!widget.isVideo || _remoteVideoReceived) _mediaTimeout?.cancel();
 
       // Some Android WebRTC implementations deliver a valid remote track
       // without including its MediaStream in the track event. Build a local
@@ -6358,7 +6369,9 @@ class _CallScreenState extends State<CallScreen> {
       if (remoteStream != null && mounted) {
         setState(() {
           _remote.srcObject = remoteStream;
-          _callStatus = 'Connected';
+          _callStatus = widget.isVideo && !_remoteVideoReceived
+              ? 'Audio connected; waiting for remote video...'
+              : 'Connected';
         });
       }
     };
@@ -6398,18 +6411,28 @@ class _CallScreenState extends State<CallScreen> {
       if (state == RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
         _callTimeout?.cancel();
         _mediaTimeout?.cancel();
-        if (!_remoteMediaReceived) {
+        bool remoteMediaReady() => widget.isVideo ? _remoteVideoReceived : _remoteMediaReceived;
+        if (!remoteMediaReady()) {
           _mediaTimeout = Timer(const Duration(seconds: 25), () {
-            if (!_remoteMediaReceived && mounted && !_ending) {
-              setState(() => _callStatus = 'The network connected, but remote audio/video did not arrive. Ending this failed call.');
-              unawaited(_markCallMissedAndEnd());
+            if (!remoteMediaReady() && mounted && !_ending) {
+              setState(() => _callStatus = widget.isVideo
+                  ? 'Still waiting for the other phone’s video. Reconnecting...'
+                  : 'Still waiting for the other phone’s audio. Reconnecting...');
+              _scheduleIceRestart(const Duration(seconds: 1));
             }
           });
         }
         unawaited(stopRingtone());
+        _connectedAtLocal ??= DateTime.now();
+        _callDurationTimer ??= Timer.periodic(const Duration(seconds: 1), (_) {
+          if (!mounted || _connectedAtLocal == null) return;
+          setState(() => _callElapsed = DateTime.now().difference(_connectedAtLocal!));
+        });
         setState(() {
           _connected = true;
-          _callStatus = _remoteMediaReceived ? 'Connected' : 'Network connected; waiting for media...';
+          _callStatus = remoteMediaReady()
+              ? 'Connected'
+              : (widget.isVideo ? 'Network connected; waiting for remote video...' : 'Network connected; waiting for media...');
         });
         unawaited(FirebaseFirestore.instance.collection('calls').doc(widget.callId)
             .set({'status': 'connected', 'connectedAt': FieldValue.serverTimestamp()},
@@ -6440,6 +6463,23 @@ class _CallScreenState extends State<CallScreen> {
       if (!doc.exists) return;
       var d = doc.data()!;
       if (widget.isCaller && ['accepted','connected','ended','missed','rejected'].contains(d['status'])) unawaited(stopRingtone());
+      final upgradedGroupId = d['groupCallId']?.toString();
+      if (upgradedGroupId != null && upgradedGroupId.isNotEmpty &&
+          !_upgradingToGroup && !_ending) {
+        // The other phone is already in this call, so it joins through the
+        // existing Firestore signaling session without requiring an FCM push.
+        _ending = true;
+        _callTimeout?.cancel();
+        await stopRingtone();
+        if (!mounted) return;
+        await Navigator.pushReplacement(context, MaterialPageRoute(
+          builder: (_) => GroupCallScreen(
+            groupCallId: upgradedGroupId,
+            myName: widget.myName,
+          ),
+        ));
+        return;
+      }
       if (d['status'] == 'ended' || d['status'] == 'missed' || d['status'] == 'rejected') { _endLocal(); return; }
       final remoteOfferSdp = d['offer']?['sdp']?.toString();
       if (!widget.isCaller &&
@@ -6944,6 +6984,7 @@ class _CallScreenState extends State<CallScreen> {
         throw StateError('The other participant could not be identified.');
       }
       final groupId = await GroupCallScreen.createFromOneToOne(
+        callId: widget.callId,
         myName: widget.myName,
         otherUid: otherUid,
         otherName: widget.otherName,
@@ -6977,18 +7018,11 @@ class _CallScreenState extends State<CallScreen> {
     }
   }
 
-  Future<void> _markCallMissedAndEnd() async {
-    if (_ending) return;
-    try {
-      await FirebaseFirestore.instance.collection('calls').doc(widget.callId)
-          .set({'status': 'missed', 'endedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true))
-          .timeout(const Duration(seconds: 3));
-      unawaited(_notifyCallCancellationWorker(widget.callId));
-    } catch (e) {
-      debugPrint('Saving failed-media call status failed: $e');
-    } finally {
-      _endLocal();
-    }
+  String get _formattedCallDuration {
+    final hours = _callElapsed.inHours;
+    final minutes = _callElapsed.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final seconds = _callElapsed.inSeconds.remainder(60).toString().padLeft(2, '0');
+    return hours > 0 ? '${hours.toString().padLeft(2, '0')}:$minutes:$seconds' : '$minutes:$seconds';
   }
 
   void _endLocal() {
@@ -7000,6 +7034,7 @@ class _CallScreenState extends State<CallScreen> {
   Future<void> _cleanupCallScreen() async {
     _callTimeout?.cancel();
     _mediaTimeout?.cancel();
+    _callDurationTimer?.cancel();
     try { await stopRingtone().timeout(const Duration(seconds: 2)); }
     catch (e) { debugPrint('Ringtone cleanup failed: $e'); }
     final callSub = _callSub;
@@ -7028,6 +7063,7 @@ class _CallScreenState extends State<CallScreen> {
     _disableCallScreenWakeLock();
     _callTimeout?.cancel();
     _mediaTimeout?.cancel();
+    _callDurationTimer?.cancel();
     _iceRestartTimer?.cancel();
     _callSub?.cancel(); _candSub?.cancel();
     _pc?.close(); _localStream?.dispose(); _local.dispose(); _remote.dispose();
@@ -7057,6 +7093,7 @@ class _CallScreenState extends State<CallScreen> {
                   CircleAvatar(radius: 60, child: Text(widget.otherName[0].toUpperCase(), style: const TextStyle(fontSize: 40))),
                   const SizedBox(height: 16),
                   Text(widget.otherName, style: const TextStyle(color: Colors.white, fontSize: 24)),
+                  if (_connectedAtLocal != null) Text(_formattedCallDuration, style: const TextStyle(color: Color(0xFFD4AF37), fontSize: 20, fontWeight: FontWeight.w600)),
                   Text(_callStatus, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70)),
                 ])),
               ),
@@ -7095,7 +7132,13 @@ class _CallScreenState extends State<CallScreen> {
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                 decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(8)),
-                child: Text(_callStatus, style: const TextStyle(color: Colors.white, fontSize: 12)),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Expanded(child: Text(_callStatus, style: const TextStyle(color: Colors.white, fontSize: 12), maxLines: 2, overflow: TextOverflow.ellipsis)),
+                  if (_connectedAtLocal != null) ...[
+                    const SizedBox(width: 8),
+                    Text(_formattedCallDuration, style: const TextStyle(color: Color(0xFFD4AF37), fontSize: 13, fontWeight: FontWeight.w600)),
+                  ],
+                ]),
               ),
             ),
             if (_showInCallChat)

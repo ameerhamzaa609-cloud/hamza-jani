@@ -26,6 +26,7 @@ class GroupCallScreen extends StatefulWidget {
   /// Converts an active one-to-one call into a two-member group session.
   /// The other caller must accept the group invitation before media switches.
   static Future<String> createFromOneToOne({
+    required String callId,
     required String myName,
     required String otherUid,
     required String otherName,
@@ -62,19 +63,32 @@ class GroupCallScreen extends StatefulWidget {
       tx.set(groupRef.collection('members').doc(otherUid), {
         'uid': otherUid,
         'displayName': otherName,
-        'status': 'invited',
+        'status': 'joined',
+        'joinedAt': FieldValue.serverTimestamp(),
       });
     }).timeout(const Duration(seconds: 12));
 
     try {
-      await _sendGroupInvite(groupRef.id, otherUid, me);
+      // The other person is already in the active one-to-one call. Signal
+      // the group upgrade over that existing Firestore session instead of
+      // sending a new FCM invitation (which fails when their push token is absent).
+      await db.collection('calls').doc(callId).set({
+        'groupCallId': groupRef.id,
+      }, SetOptions(merge: true)).timeout(const Duration(seconds: 8));
     } catch (e) {
       await groupRef.update({
         'status': 'ended',
         'endedAt': FieldValue.serverTimestamp(),
       });
-      throw StateError('Could not invite the other participant: $e');
+      throw StateError('Could not switch the active call to group mode: $e');
     }
+
+    // Firestore permits a new group document only in the ringing state.
+    // Promote it to active after the existing one-to-one call is linked.
+    await groupRef.update({
+      'status': 'active',
+      'startedAt': FieldValue.serverTimestamp(),
+    }).timeout(const Duration(seconds: 8));
 
     return groupRef.id;
   }
