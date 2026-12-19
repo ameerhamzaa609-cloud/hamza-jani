@@ -15,6 +15,34 @@ class MainActivity : FlutterFragmentActivity() {
 
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
+            "hamza_jani/active_call"
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "start" -> {
+                    val video = call.argument<Boolean>("video") ?: false
+                    val intent = Intent(this, ActiveCallService::class.java)
+                        .putExtra(ActiveCallService.EXTRA_VIDEO, video)
+                    try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            startForegroundService(intent)
+                        } else {
+                            startService(intent)
+                        }
+                        result.success(true)
+                    } catch (error: Exception) {
+                        result.error("call_service_start_failed", error.message, null)
+                    }
+                }
+                "stop" -> {
+                    stopService(Intent(this, ActiveCallService::class.java))
+                    result.success(true)
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
             "hamza_jani/call_alerts"
         ).setMethodCallHandler { call, result ->
             when (call.method) {
