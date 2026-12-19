@@ -26,6 +26,7 @@ class GroupCallScreen extends StatefulWidget {
   /// Converts an active one-to-one call into a two-member group session.
   /// The other caller must accept the group invitation before media switches.
   static Future<String> createFromOneToOne({
+    required String callId,
     required String myName,
     required String otherUid,
     required String otherName,
@@ -62,18 +63,26 @@ class GroupCallScreen extends StatefulWidget {
       tx.set(groupRef.collection('members').doc(otherUid), {
         'uid': otherUid,
         'displayName': otherName,
-        'status': 'invited',
+        'status': 'joined',
+        'joinedAt': FieldValue.serverTimestamp(),
       });
     }).timeout(const Duration(seconds: 12));
 
     try {
-      await _sendGroupInvite(groupRef.id, otherUid, me);
+      // The other participant is already in the active one-to-one call.
+      await db.collection('calls').doc(callId).set({
+        'groupCallId': groupRef.id,
+      }, SetOptions(merge: true)).timeout(const Duration(seconds: 8));
+      await groupRef.update({
+        'status': 'active',
+        'startedAt': FieldValue.serverTimestamp(),
+      });
     } catch (e) {
       await groupRef.update({
         'status': 'ended',
         'endedAt': FieldValue.serverTimestamp(),
       });
-      throw StateError('Could not invite the other participant: $e');
+      throw StateError('Could not switch the active call to group mode: $e');
     }
 
     return groupRef.id;
