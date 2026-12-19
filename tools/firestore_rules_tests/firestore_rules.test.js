@@ -365,6 +365,24 @@ async function main() {
       isVideo: false,
       status: 'ringing',
     }));
+    // A new group must begin as ringing; activation is a separate host update.
+    await assertFails(setDoc(doc(alice, 'groupCalls/group-4'), {
+      hostUid: 'alice',
+      participantUids: ['alice', 'bob'],
+      participantNames: ['Alice', 'Bob'],
+      isVideo: false,
+      status: 'active',
+    }));
+    await assertSucceeds(setDoc(doc(alice, 'groupCalls/group-5'), {
+      hostUid: 'alice',
+      participantUids: ['alice', 'bob'],
+      participantNames: ['Alice', 'Bob'],
+      isVideo: false,
+      status: 'ringing',
+    }));
+    await assertSucceeds(updateDoc(doc(alice, 'groupCalls/group-5'), {
+      status: 'active',
+    }));
     await assertSucceeds(updateDoc(doc(alice, 'groupCalls/group-1'), {
       status: 'active',
     }));
