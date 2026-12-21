@@ -432,9 +432,9 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
     }
 
     await collect(_db.collection('publicProfiles')
-        .orderBy('username').startAt([query]).endAt(['$query\\uf8ff']));
+        .orderBy('username').startAt([query]).endAt(['$query\uf8ff']));
     await collect(_db.collection('publicProfiles')
-        .orderBy('displayNameLower').startAt([query]).endAt(['$query\\uf8ff']));
+        .orderBy('displayNameLower').startAt([query]).endAt(['$query\uf8ff']));
 
     return found.values.toList()
       ..sort((a, b) => a['name']!.toLowerCase().compareTo(b['name']!.toLowerCase()));
