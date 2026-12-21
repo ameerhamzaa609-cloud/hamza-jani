@@ -6980,7 +6980,7 @@ class _CallScreenState extends State<CallScreen> {
     void removePreview() {
       if (overlayRemoved) return;
       overlayRemoved = true;
-      entry.remove();
+      try { entry.remove(); } catch (_) {}
       _miniCallOverlayEntry = null;
     }
     entry = OverlayEntry(builder: (_) => Positioned(
