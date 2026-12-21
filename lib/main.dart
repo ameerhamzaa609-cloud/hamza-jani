@@ -26,6 +26,7 @@ import 'package:google_mlkit_language_id/google_mlkit_language_id.dart';
 import 'package:google_mlkit_translation/google_mlkit_translation.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:video_player/video_player.dart';
 
 
 // ===== HAMZA JANI - CLOUDINARY =====
@@ -4037,6 +4038,149 @@ class IncomingCallDialog extends StatelessWidget {
 }
 
 // ===== CHAT =====
+class _ChatMediaViewer extends StatefulWidget {
+  final String url;
+  final String fileName;
+  final bool isVideo;
+
+  const _ChatMediaViewer({
+    required this.url,
+    required this.fileName,
+    required this.isVideo,
+  });
+
+  @override
+  State<_ChatMediaViewer> createState() => _ChatMediaViewerState();
+}
+
+class _ChatMediaViewerState extends State<_ChatMediaViewer> {
+  static const MethodChannel _mediaChannel = MethodChannel('hamza_jani/media');
+  VideoPlayerController? _videoController;
+  Future<void>? _videoInitialization;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.isVideo) {
+      final controller = VideoPlayerController.networkUrl(Uri.parse(widget.url));
+      _videoController = controller;
+      _videoInitialization = controller.initialize().then((_) {
+        if (mounted) {
+          setState(() {});
+          controller.play();
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _videoController?.dispose();
+    super.dispose();
+  }
+
+  Future<void> _downloadMedia() async {
+    final mimeType = widget.isVideo ? 'video/mp4' : 'image/jpeg';
+    try {
+      await _mediaChannel.invokeMethod<int>('downloadMedia', {
+        'url': widget.url,
+        'fileName': widget.fileName,
+        'mimeType': mimeType,
+      });
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Download started. Check your Downloads folder.')),
+      );
+    } on PlatformException catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(error.message ?? 'Could not download this media.')),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not download this media.')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = _videoController;
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
+        title: Text(widget.fileName, maxLines: 1, overflow: TextOverflow.ellipsis),
+        actions: [
+          IconButton(
+            tooltip: 'Download',
+            onPressed: _downloadMedia,
+            icon: const Icon(Icons.download, color: Color(0xFFD4AF37)),
+          ),
+        ],
+      ),
+      body: Center(
+        child: widget.isVideo
+            ? FutureBuilder<void>(
+                future: _videoInitialization,
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState != ConnectionState.done) {
+                    return const CircularProgressIndicator(color: Color(0xFFD4AF37));
+                  }
+                  if (snapshot.hasError || controller == null || !controller.value.isInitialized) {
+                    return const Text('Video could not be loaded.',
+                      style: TextStyle(color: Colors.white70));
+                  }
+                  return GestureDetector(
+                    onTap: () {
+                      if (controller.value.isPlaying) {
+                        controller.pause();
+                      } else {
+                        controller.play();
+                      }
+                      setState(() {});
+                    },
+                    child: AspectRatio(
+                      aspectRatio: controller.value.aspectRatio > 0
+                          ? controller.value.aspectRatio : 16 / 9,
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          VideoPlayer(controller),
+                          if (!controller.value.isPlaying)
+                            const Icon(Icons.play_circle_fill,
+                              color: Colors.white, size: 72),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              )
+            : InteractiveViewer(
+                minScale: 1,
+                maxScale: 4,
+                child: Hero(
+                  tag: 'chat-media-viewer-${widget.fileName}',
+                  child: Image.network(
+                    widget.url,
+                    fit: BoxFit.contain,
+                    loadingBuilder: (context, child, progress) => progress == null
+                        ? child
+                        : const CircularProgressIndicator(color: Color(0xFFD4AF37)),
+                    errorBuilder: (_, __, ___) => const Text(
+                      'Image could not be loaded.',
+                      style: TextStyle(color: Colors.white70),
+                    ),
+                  ),
+                ),
+              ),
+      ),
+    );
+  }
+}
+
 class ChatScreen extends StatefulWidget {
   final String myName; final String otherName; final String? otherUid;
   const ChatScreen({super.key, required this.myName, required this.otherName, this.otherUid});
@@ -4995,11 +5139,51 @@ class _ChatScreenState extends State<ChatScreen> {
                           borderRadius: BorderRadius.circular(10),
                           child: url.isEmpty
                               ? const Text('Image unavailable', style: TextStyle(color: Colors.white70))
-                              : Image.network(url, width: 200, errorBuilder: (_, __, ___) =>
-                                  const Text('Image could not be loaded', style: TextStyle(color: Colors.white70))),
+                              : GestureDetector(
+                                  onTap: () => Navigator.push(context, MaterialPageRoute(
+                                    builder: (_) => _ChatMediaViewer(
+                                      url: url,
+                                      fileName: fileName.isEmpty ? 'photo.jpg' : fileName,
+                                      isVideo: false,
+                                    ),
+                                  )),
+                                  child: Hero(
+                                    tag: 'chat-media-${message.id}',
+                                    child: Image.network(url, width: 200, fit: BoxFit.cover,
+                                      errorBuilder: (_, __, ___) =>
+                                        const Text('Image could not be loaded', style: TextStyle(color: Colors.white70))),
+                                  ),
+                                ),
                         ));
                       } else if (type == 'video') {
-                        children.add(Text('🎥 Video: $fileName\n$url', style: const TextStyle(fontSize: 12, color: Colors.white)));
+                        children.add(
+                          InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: url.isEmpty ? null : () => Navigator.push(context, MaterialPageRoute(
+                              builder: (_) => _ChatMediaViewer(
+                                url: url,
+                                fileName: fileName.isEmpty ? 'video.mp4' : fileName,
+                                isVideo: true,
+                              ),
+                            )),
+                            child: Container(
+                              width: 200,
+                              padding: const EdgeInsets.all(14),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF242424),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: const Color(0xFF5A4A20)),
+                              ),
+                              child: Row(children: [
+                                const Icon(Icons.play_circle_fill, color: Color(0xFFD4AF37), size: 38),
+                                const SizedBox(width: 10),
+                                Expanded(child: Text(fileName.isEmpty ? 'Video' : fileName,
+                                  maxLines: 2, overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(color: Colors.white))),
+                              ]),
+                            ),
+                          ),
+                        );
                       } else if (type == 'voice') {
                         children.add(Row(
                           mainAxisSize: MainAxisSize.min,
