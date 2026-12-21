@@ -2088,7 +2088,8 @@ class PrivacySettingsScreen extends StatelessWidget {
 
 // ===== HOME + INCOMING CALL LISTENER =====
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+  final bool callOverlayMode;
+  const HomeScreen({super.key, this.callOverlayMode = false});
   @override
   State<HomeScreen> createState() => _HomeScreenState();
 }
@@ -2133,21 +2134,23 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    unawaited(_updatePresence(true));
-    _presenceHeartbeat = Timer.periodic(
-      const Duration(seconds: 45),
-      (_) => unawaited(_updatePresence(true)),
-    );
-    _setupPush();
-    _authStatePushSub = FirebaseAuth.instance.authStateChanges().listen((user) {
-      if (user != null) unawaited(_saveFcmTokenForCurrentUser());
-    });
-    _listenIncoming();
-    unawaited(_loadBiometricLock());
+    // This temporary app route sits above the mounted CallScreen. Avoid
+    // starting duplicate presence, push, and incoming-call listeners.
+    if (!widget.callOverlayMode) {
+      WidgetsBinding.instance.addObserver(this);
+      unawaited(_updatePresence(true));
+      _presenceHeartbeat = Timer.periodic(
+        const Duration(seconds: 45),
+        (_) => unawaited(_updatePresence(true)),
+      );
+      _setupPush();
+      _authStatePushSub = FirebaseAuth.instance.authStateChanges().listen((user) {
+        if (user != null) unawaited(_saveFcmTokenForCurrentUser());
+      });
+      _listenIncoming();
+      unawaited(_loadBiometricLock());
+    }
     unawaited(_ensureEmailDirectoryEntry());
-    // Warm the signed-in username lookup while the home screen is visible.
-    // Chat taps can then navigate without waiting for an Auth reload/profile read.
     unawaited(_ensureOwnChatUsername().catchError((Object e) {
       debugPrint('Own chat username preload deferred: $e');
       return '';
@@ -2850,12 +2853,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _presenceHeartbeat?.cancel();
-    unawaited(_updatePresence(false));
-    _incomingSub?.cancel();
-    _authStatePushSub?.cancel();
-    _fcmTokenRefreshSub?.cancel();
+    if (!widget.callOverlayMode) {
+      WidgetsBinding.instance.removeObserver(this);
+      _presenceHeartbeat?.cancel();
+      unawaited(_updatePresence(false));
+      _incomingSub?.cancel();
+      _authStatePushSub?.cancel();
+      _fcmTokenRefreshSub?.cancel();
+    }
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -6232,6 +6237,7 @@ class StatusViewer extends StatelessWidget {
 }
 // ===== CALL SCREEN =====
 class CallScreen extends StatefulWidget {
+  static RTCVideoRenderer? activeRemoteRenderer;
   final String callId; final String myName; final String otherName; final bool isCaller; final bool isVideo;
   const CallScreen({super.key, required this.callId, required this.myName, required this.otherName, required this.isCaller, required this.isVideo});
   @override
@@ -6247,6 +6253,8 @@ class _CallScreenState extends State<CallScreen> {
   bool _muted = false; bool _speaker = false; bool _connected = false; bool _front = true;
   bool _localVideoExpanded = false;
   bool _isInPictureInPicture = false;
+  OverlayEntry? _miniCallOverlayEntry;
+  Route<dynamic>? _callRoute;
   static const MethodChannel _callPipChannel = MethodChannel('hamza_jani/active_call');
   String _callStatus = 'Starting call...';
   String? _turnDiagnostic;
@@ -6278,6 +6286,7 @@ class _CallScreenState extends State<CallScreen> {
   @override
   void initState() {
     super.initState();
+    CallScreen.activeRemoteRenderer = _remote;
     if (Platform.isAndroid && widget.isVideo) {
       _callPipChannel.setMethodCallHandler((call) async {
         if (call.method == 'pipModeChanged' && mounted) {
@@ -6959,6 +6968,62 @@ class _CallScreenState extends State<CallScreen> {
     );
   }
 
+  Future<void> _minimizeCallToApp() async {
+    if (!widget.isVideo || !_connected || _ending || _miniCallOverlayEntry != null) return;
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final callRoute = ModalRoute.of(context);
+    final overlay = navigator.overlay;
+    if (callRoute == null || overlay == null) return;
+    _callRoute = callRoute;
+    var overlayRemoved = false;
+    late final OverlayEntry entry;
+    void removePreview() {
+      if (overlayRemoved) return;
+      overlayRemoved = true;
+      entry.remove();
+      _miniCallOverlayEntry = null;
+    }
+    entry = OverlayEntry(builder: (_) => Positioned(
+      right: 14,
+      bottom: 104,
+      width: 132,
+      height: 190,
+      child: Material(
+        color: Colors.transparent,
+        elevation: 14,
+        child: GestureDetector(
+          onTap: () {
+            removePreview();
+            navigator.popUntil((route) => identical(route, callRoute));
+          },
+          child: Container(
+            decoration: BoxDecoration(
+              color: Colors.black,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: const Color(0xFFD4AF37), width: 1.5),
+              boxShadow: const [BoxShadow(color: Colors.black87, blurRadius: 14)],
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: RTCVideoView(
+              _remote,
+              objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
+            ),
+          ),
+        ),
+      ),
+    ));
+    _miniCallOverlayEntry = entry;
+    overlay.insert(entry);
+    try {
+      await navigator.push(MaterialPageRoute<void>(
+        builder: (_) => const HomeScreen(callOverlayMode: true),
+      ));
+    } finally {
+      removePreview();
+      _callRoute = null;
+    }
+  }
+
   Future<void> _endCall() async {
     if (_ending) return;
     _ending = true;
@@ -7081,12 +7146,35 @@ class _CallScreenState extends State<CallScreen> {
     await _disableCallScreenWakeLock();
     await _setCallPictureInPicture(false);
     await _stopCallKeepAlive();
-    if (mounted && Navigator.of(context).canPop()) Navigator.pop(context);
+    final entry = _miniCallOverlayEntry;
+    if (entry != null) {
+      _miniCallOverlayEntry = null;
+      try { entry.remove(); } catch (_) {}
+    }
+    if (mounted) {
+      final navigator = Navigator.of(context, rootNavigator: true);
+      final callRoute = _callRoute;
+      if (callRoute != null) {
+        navigator.popUntil((route) => identical(route, callRoute));
+        if (navigator.canPop()) navigator.pop();
+        _callRoute = null;
+      } else if (navigator.canPop()) {
+        navigator.pop();
+      }
+    }
   }
   @override
   void dispose() {
     if (Platform.isAndroid && widget.isVideo) {
       _callPipChannel.setMethodCallHandler(null);
+    }
+    if (identical(CallScreen.activeRemoteRenderer, _remote)) {
+      CallScreen.activeRemoteRenderer = null;
+    }
+    final entry = _miniCallOverlayEntry;
+    if (entry != null) {
+      _miniCallOverlayEntry = null;
+      try { entry.remove(); } catch (_) {}
     }
     _disableCallScreenWakeLock();
     unawaited(_stopCallKeepAlive());
@@ -7178,6 +7266,14 @@ class _CallScreenState extends State<CallScreen> {
                 child: _buildInCallChatPanel(),
               ),
             Positioned(bottom: 30, left: 0, right: 0, child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+              if (widget.isVideo)
+                FloatingActionButton.small(
+                  heroTag: 'minimize_call_${widget.callId}',
+                  tooltip: 'Minimize call and use chats',
+                  backgroundColor: Colors.grey.shade800,
+                  onPressed: (!_connected || _ending) ? null : _minimizeCallToApp,
+                  child: const Icon(Icons.picture_in_picture_alt, color: Colors.white),
+                ),
               FloatingActionButton.small(
                 heroTag: 'in_call_group_${widget.callId}',
                 tooltip: 'Add people to this call',
