@@ -454,17 +454,21 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
       return;
     }
 
-    final contacts = await _db.collection('savedContacts').doc(_uid)
-        .collection('contacts').get();
     final saved = <Map<String, String>>[];
-    for (final contact in contacts.docs) {
-      final contactData = contact.data();
-      final contactUid = (contactData['uid'] ?? contact.id).toString();
-      if (contactUid.isEmpty || contactUid == _uid) continue;
-      saved.add({
-        'uid': contactUid,
-        'name': (contactData['name'] ?? contactData['username'] ?? 'Hamza Jani user').toString(),
-      });
+    try {
+      final contacts = await _db.collection('savedContacts').doc(_uid)
+          .collection('contacts').get();
+      for (final contact in contacts.docs) {
+        final contactData = contact.data();
+        final contactUid = (contactData['uid'] ?? contact.id).toString();
+        if (contactUid.isEmpty || contactUid == _uid) continue;
+        saved.add({
+          'uid': contactUid,
+          'name': (contactData['name'] ?? contactData['username'] ?? 'Hamza Jani user').toString(),
+        });
+      }
+    } catch (error) {
+      debugPrint('Group-call saved contacts could not be loaded: $error');
     }
 
     if (!mounted) return;
