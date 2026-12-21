@@ -4161,18 +4161,15 @@ class _ChatMediaViewerState extends State<_ChatMediaViewer> {
             : InteractiveViewer(
                 minScale: 1,
                 maxScale: 4,
-                child: Hero(
-                  tag: 'chat-media-viewer-${widget.fileName}',
-                  child: Image.network(
-                    widget.url,
-                    fit: BoxFit.contain,
-                    loadingBuilder: (context, child, progress) => progress == null
-                        ? child
-                        : const CircularProgressIndicator(color: Color(0xFFD4AF37)),
-                    errorBuilder: (_, __, ___) => const Text(
-                      'Image could not be loaded.',
-                      style: TextStyle(color: Colors.white70),
-                    ),
+                child: Image.network(
+                  widget.url,
+                  fit: BoxFit.contain,
+                  loadingBuilder: (context, child, progress) => progress == null
+                      ? child
+                      : const CircularProgressIndicator(color: Color(0xFFD4AF37)),
+                  errorBuilder: (_, __, ___) => const Text(
+                    'Image could not be loaded.',
+                    style: TextStyle(color: Colors.white70),
                   ),
                 ),
               ),
@@ -5147,12 +5144,9 @@ class _ChatScreenState extends State<ChatScreen> {
                                       isVideo: false,
                                     ),
                                   )),
-                                  child: Hero(
-                                    tag: 'chat-media-${message.id}',
-                                    child: Image.network(url, width: 200, fit: BoxFit.cover,
-                                      errorBuilder: (_, __, ___) =>
-                                        const Text('Image could not be loaded', style: TextStyle(color: Colors.white70))),
-                                  ),
+                                  child: Image.network(url, width: 200, fit: BoxFit.cover,
+                                    errorBuilder: (_, __, ___) =>
+                                      const Text('Image could not be loaded', style: TextStyle(color: Colors.white70))),
                                 ),
                         ));
                       } else if (type == 'video') {
