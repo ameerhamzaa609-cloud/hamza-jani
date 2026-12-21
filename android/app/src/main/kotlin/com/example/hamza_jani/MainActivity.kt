@@ -13,6 +13,15 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterFragmentActivity() {
     private var videoCallConnected = false
+    private var activeCallChannel: MethodChannel? = null
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: android.content.res.Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        activeCallChannel?.invokeMethod("pipModeChanged", isInPictureInPictureMode)
+    }
 
     private fun updatePictureInPictureParams() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -53,10 +62,11 @@ class MainActivity : FlutterFragmentActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
-        MethodChannel(
+        activeCallChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "hamza_jani/active_call"
-        ).setMethodCallHandler { call, result ->
+        )
+        activeCallChannel?.setMethodCallHandler { call, result ->
             when (call.method) {
                 "start" -> {
                     val video = call.argument<Boolean>("video") ?: false
