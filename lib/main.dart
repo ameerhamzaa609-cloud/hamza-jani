@@ -6246,6 +6246,8 @@ class _CallScreenState extends State<CallScreen> {
   MediaStream? _remoteStreamFallback;
   bool _muted = false; bool _speaker = false; bool _connected = false; bool _front = true;
   bool _localVideoExpanded = false;
+  bool _isInPictureInPicture = false;
+  static const MethodChannel _callPipChannel = MethodChannel('hamza_jani/active_call');
   String _callStatus = 'Starting call...';
   String? _turnDiagnostic;
   StreamSubscription? _callSub; StreamSubscription? _candSub;
@@ -6276,6 +6278,13 @@ class _CallScreenState extends State<CallScreen> {
   @override
   void initState() {
     super.initState();
+    if (Platform.isAndroid && widget.isVideo) {
+      _callPipChannel.setMethodCallHandler((call) async {
+        if (call.method == 'pipModeChanged' && mounted) {
+          setState(() => _isInPictureInPicture = call.arguments == true);
+        }
+      });
+    }
     // Keep the display awake while the in-call screen is visible.
     _enableCallScreenWakeLock();
     _callTimeout = Timer(const Duration(seconds: 45), () async {
@@ -7076,6 +7085,9 @@ class _CallScreenState extends State<CallScreen> {
   }
   @override
   void dispose() {
+    if (Platform.isAndroid && widget.isVideo) {
+      _callPipChannel.setMethodCallHandler(null);
+    }
     _disableCallScreenWakeLock();
     unawaited(_stopCallKeepAlive());
     _callTimeout?.cancel();
@@ -7088,6 +7100,14 @@ class _CallScreenState extends State<CallScreen> {
   }
   @override
   Widget build(BuildContext context) {
+    if (_isInPictureInPicture && widget.isVideo) {
+      return Scaffold(
+        backgroundColor: Colors.black,
+        body: SizedBox.expand(
+          child: RTCVideoView(_remote),
+        ),
+      );
+    }
     return PopScope(
       canPop: _ending,
       child: Scaffold(
