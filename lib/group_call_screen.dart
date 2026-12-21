@@ -756,13 +756,22 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
             Expanded(
               child: _starting
                 ? const Center(child: CircularProgressIndicator(color: _groupGold))
-                : GridView.count(
-                    padding: const EdgeInsets.all(10),
-                    crossAxisCount: tiles.length <= 2 ? 1 : 2,
-                    mainAxisSpacing: 8,
-                    crossAxisSpacing: 8,
-                    children: tiles,
-                  ),
+                : LayoutBuilder(builder: (context, constraints) {
+                    final columns = tiles.length <= 1 ? 1 : 2;
+                    final rows = (tiles.length / columns).ceil().clamp(1, 6).toInt();
+                    final tileWidth = (constraints.maxWidth - 20 - (columns - 1) * 8) / columns;
+                    final tileHeight = (constraints.maxHeight - 20 - (rows - 1) * 8) / rows;
+                    final ratio = (tileWidth / tileHeight.clamp(1, double.infinity)).toDouble();
+                    return GridView.count(
+                      physics: const NeverScrollableScrollPhysics(),
+                      padding: const EdgeInsets.all(10),
+                      crossAxisCount: columns,
+                      childAspectRatio: ratio,
+                      mainAxisSpacing: 8,
+                      crossAxisSpacing: 8,
+                      children: tiles,
+                    );
+                  }),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 22),
