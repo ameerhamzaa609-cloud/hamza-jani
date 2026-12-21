@@ -197,6 +197,9 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
         'video': _isVideo ? {'facingMode': 'user'} : false,
       });
       await _startCallKeepAlive();
+      // Reassert the screen wake lock after the previous one-to-one route has
+      // been replaced; its disposal must not leave the group call screen asleep.
+      await WakelockPlus.enable();
       if (member.data()?['status'] == 'invited') {
         await memberRef.update({
           'status': 'joined',
