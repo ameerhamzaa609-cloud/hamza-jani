@@ -138,6 +138,25 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
   bool _isVideo = false;
   String _status = 'Preparing group call...';
   List<String> _participantUids = [];
+  final Stopwatch _callStopwatch = Stopwatch();
+  Timer? _callDurationTicker;
+  Duration _callElapsed = Duration.zero;
+
+  void _startCallDuration() {
+    if (_callStopwatch.isRunning) return;
+    _callStopwatch.start();
+    _callDurationTicker ??= Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted || !_callStopwatch.isRunning) return;
+      setState(() => _callElapsed = _callStopwatch.elapsed);
+    });
+  }
+
+  String _formattedCallDuration() {
+    final hours = _callElapsed.inHours.toString().padLeft(2, '0');
+    final minutes = (_callElapsed.inMinutes % 60).toString().padLeft(2, '0');
+    final seconds = (_callElapsed.inSeconds % 60).toString().padLeft(2, '0');
+    return '$hours:$minutes:$seconds';
+  }
 
   String get _uid => FirebaseAuth.instance.currentUser!.uid;
   DocumentReference<Map<String, dynamic>> get _group =>
@@ -278,7 +297,10 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
         }
         peer.renderer.srcObject = stream;
         if (_isVideo) unawaited(_setGroupPictureInPicture(true));
-        if (mounted) setState(() => _status = 'Group call connected');
+        if (mounted) {
+          _startCallDuration();
+          setState(() => _status = 'Group call connected');
+        }
       };
       pc.onIceCandidate = (candidate) async {
         if (candidate.candidate == null) return;
@@ -536,6 +558,8 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
   @override
   void dispose() {
     _ending = true;
+    _callDurationTicker?.cancel();
+    _callStopwatch.stop();
     unawaited(_groupSub?.cancel());
     unawaited(_membersSub?.cancel());
     for (final uid in _peers.keys.toList()) {
@@ -637,6 +661,12 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
       body: SafeArea(
         child: Column(
           children: [
+            if (!_starting && _callStopwatch.isRunning)
+              Padding(
+                padding: const EdgeInsets.only(top: 8, bottom: 2),
+                child: Text(_formattedCallDuration(),
+                  style: const TextStyle(color: _groupGold, fontSize: 18, fontWeight: FontWeight.w600, fontFeatures: [FontFeature.tabularFigures()])),
+              ),
             if (_status.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.all(10),
