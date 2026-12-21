@@ -621,7 +621,6 @@ class StartupScreen extends StatelessWidget {
             SizedBox(height: 12),
             Text('Starting app...', style: TextStyle(color: Colors.white70)),
           ],
-          ),
         ),
       ),
     );
