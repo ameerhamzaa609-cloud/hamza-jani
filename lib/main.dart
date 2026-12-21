@@ -7182,6 +7182,7 @@ class _CallScreenState extends State<CallScreen> {
               FloatingActionButton(backgroundColor: Colors.red, onPressed: _endCall, child: const Icon(Icons.call_end, color: Colors.white)),
             ])),
           ],
+          ),
         ),
       ),
     );
