@@ -665,7 +665,7 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
               Padding(
                 padding: const EdgeInsets.only(top: 8, bottom: 2),
                 child: Text(_formattedCallDuration(),
-                  style: const TextStyle(color: _groupGold, fontSize: 18, fontWeight: FontWeight.w600, fontFeatures: [FontFeature.tabularFigures()])),
+                  style: const TextStyle(color: _groupGold, fontSize: 18, fontWeight: FontWeight.w600 , fontFamily: 'monospace')),
               ),
             if (_status.isNotEmpty)
               Padding(
