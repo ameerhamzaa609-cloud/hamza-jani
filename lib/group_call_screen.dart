@@ -92,7 +92,7 @@ class GroupCallScreen extends StatefulWidget {
   State<GroupCallScreen> createState() => _GroupCallScreenState();
 }
 
-Future<void> _sendGroupInvite(String groupCallId, String inviteeUid, User caller) async {
+Future<bool> _sendGroupInvite(String groupCallId, String inviteeUid, User caller) async {
   final configured = _groupPushWorkerUrl.trim();
   if (configured.isEmpty) throw StateError('Group-call notification service is not configured.');
   final token = await caller.getIdToken();
@@ -103,13 +103,13 @@ Future<void> _sendGroupInvite(String groupCallId, String inviteeUid, User caller
     headers: {'Authorization': 'Bearer $token', 'Content-Type': 'application/json'},
     body: jsonEncode({'groupCallId': groupCallId, 'inviteeUid': inviteeUid}),
   ).timeout(const Duration(seconds: 9));
+  Map<String, dynamic> payload = {};
+  try { payload = Map<String, dynamic>.from(jsonDecode(response.body) as Map); } catch (_) {}
   if (response.statusCode != 200) {
-    final detail = response.body.trim();
-    throw StateError(
-      'Notification service returned ${response.statusCode}'
-      '${detail.isEmpty ? '.' : ': $detail'}',
-    );
+    final detail = (payload['error'] ?? response.body).toString().trim();
+    throw StateError('Notification service returned ${response.statusCode}: $detail');
   }
+  return payload['delivered'] == true;
 }
 
 class _GroupPeer {
@@ -622,8 +622,12 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
           'status': 'invited',
         });
       }
-      await _sendGroupInvite(widget.groupCallId, selectedUid, FirebaseAuth.instance.currentUser!);
-      _toast('Invitation sent to ${selected['name']}.');
+      final delivered = await _sendGroupInvite(
+        widget.groupCallId, selectedUid, FirebaseAuth.instance.currentUser!,
+      );
+      _toast(delivered
+          ? 'Invitation sent to ${selected['name']}.'
+          : 'Invite saved, but this user must open Hamza Jani once to register call notifications.');
     } catch (e) {
       _toast('Could not add participant: $e');
     }
