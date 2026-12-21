@@ -14,14 +14,36 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterFragmentActivity() {
     private var videoCallConnected = false
 
+    private fun updatePictureInPictureParams() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        try {
+            val builder = PictureInPictureParams.Builder()
+                .setAspectRatio(Rational(16, 9))
+            // Android 12+ can enter PiP as the user leaves the app. This is
+            // more reliable than relying only on onUserLeaveHint(), which is
+            // not delivered for every system navigation gesture.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                builder.setAutoEnterEnabled(videoCallConnected)
+                builder.setSeamlessResizeEnabled(true)
+            }
+            setPictureInPictureParams(builder.build())
+        } catch (error: Exception) {
+            android.util.Log.w("HamzaJani", "Could not update call picture-in-picture parameters", error)
+        }
+    }
+
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (videoCallConnected && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             try {
-                val params = PictureInPictureParams.Builder()
-                    .setAspectRatio(Rational(16, 9))
-                    .build()
-                enterPictureInPictureMode(params)
+                updatePictureInPictureParams()
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                    enterPictureInPictureMode(
+                        PictureInPictureParams.Builder()
+                            .setAspectRatio(Rational(16, 9))
+                            .build()
+                    )
+                }
             } catch (error: Exception) {
                 android.util.Log.w("HamzaJani", "Could not enter call picture-in-picture", error)
             }
@@ -58,6 +80,7 @@ class MainActivity : FlutterFragmentActivity() {
                 }
                 "setPipEnabled" -> {
                     videoCallConnected = call.argument<Boolean>("enabled") == true
+                    updatePictureInPictureParams()
                     result.success(true)
                 }
                 else -> result.notImplemented()
