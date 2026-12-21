@@ -725,10 +725,10 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
                 : LayoutBuilder(
                     builder: (context, constraints) {
                       final columns = tiles.length <= 1 ? 1 : 2;
-                      final rows = (tiles.length / columns).ceil().clamp(1, 6);
+                      final rows = (tiles.length / columns).ceil().clamp(1, 6).toInt();
                       final tileWidth = (constraints.maxWidth - 20 - (columns - 1) * 8) / columns;
                       final tileHeight = (constraints.maxHeight - 20 - (rows - 1) * 8) / rows;
-                      final ratio = tileWidth / tileHeight.clamp(1, double.infinity);
+                      final ratio = (tileWidth / tileHeight.clamp(1, double.infinity)).toDouble();
                       return GridView.count(
                         physics: const NeverScrollableScrollPhysics(),
                         padding: const EdgeInsets.all(10),
