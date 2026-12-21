@@ -104,7 +104,11 @@ Future<void> _sendGroupInvite(String groupCallId, String inviteeUid, User caller
     body: jsonEncode({'groupCallId': groupCallId, 'inviteeUid': inviteeUid}),
   ).timeout(const Duration(seconds: 9));
   if (response.statusCode != 200) {
-    throw StateError('Notification service returned ${response.statusCode}.');
+    final detail = response.body.trim();
+    throw StateError(
+      'Notification service returned ${response.statusCode}'
+      '${detail.isEmpty ? '.' : ': $detail'}',
+    );
   }
 }
 
@@ -389,60 +393,207 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
     try { await peer.renderer.dispose(); } catch (_) {}
   }
 
-  Future<void> _inviteParticipant() async {
-    if (_uid != (await _group.get()).data()?['hostUid']) {
-      _toast('Only the group-call host can add people.');
-      return;
+  Future<List<Map<String, String>>> _searchGroupInviteUsers(String rawQuery) async {
+    final query = rawQuery.trim().toLowerCase().replaceFirst(RegExp(r'^@'), '');
+    if (query.isEmpty) return [];
+    final found = <String, Map<String, String>>{};
+
+    void addProfile(String uid, Map<String, dynamic> data) {
+      final name = (data['displayName'] ?? data['name'] ?? data['username'] ?? 'Hamza Jani user')
+          .toString().trim();
+      if (uid.isEmpty || uid == _uid || name.isEmpty) return;
+      found[uid] = {'uid': uid, 'name': name};
     }
+
+    if (query.contains('@')) {
+      final email = await _db.collection('emailDirectory').doc(query).get();
+      final data = email.data();
+      if (data != null) {
+        final uid = (data['uid'] ?? '').toString();
+        if (uid.isNotEmpty) {
+          final profile = await _db.collection('publicProfiles').doc(uid).get();
+          addProfile(uid, {...data, ...?profile.data()});
+        }
+      }
+      return found.values.toList();
+    }
+
+    final exact = await _db.collection('publicProfiles')
+        .where('username', isEqualTo: query).limit(1).get();
+    for (final doc in exact.docs) {
+      addProfile((doc.data()['uid'] ?? doc.id).toString(), doc.data());
+    }
+
+    Future<void> collect(Query<Map<String, dynamic>> queryRef) async {
+      final result = await queryRef.limit(15).get();
+      for (final doc in result.docs) {
+        addProfile((doc.data()['uid'] ?? doc.id).toString(), doc.data());
+      }
+    }
+
+    await collect(_db.collection('publicProfiles')
+        .orderBy('username').startAt([query]).endAt(['$query\\uf8ff']));
+    await collect(_db.collection('publicProfiles')
+        .orderBy('displayNameLower').startAt([query]).endAt(['$query\\uf8ff']));
+
+    return found.values.toList()
+      ..sort((a, b) => a['name']!.toLowerCase().compareTo(b['name']!.toLowerCase()));
+  }
+
+  Future<void> _inviteParticipant() async {
     final current = await _group.get();
     final data = current.data();
     if (data == null) return;
+    if (_uid != data['hostUid']) {
+      _toast('Only the group-call host can add people.');
+      return;
+    }
     final uids = List<String>.from(data['participantUids'] ?? const []);
     if (uids.length >= 6) {
       _toast('A group call can have up to 6 participants.');
       return;
     }
+
     final contacts = await _db.collection('savedContacts').doc(_uid)
         .collection('contacts').get();
-    final available = <Map<String, String>>[];
+    final saved = <Map<String, String>>[];
     for (final contact in contacts.docs) {
       final contactData = contact.data();
       final contactUid = (contactData['uid'] ?? contact.id).toString();
       if (contactUid.isEmpty || contactUid == _uid) continue;
-      if (uids.contains(contactUid)) {
-        final existingMember = await _group.collection('members').doc(contactUid).get();
-        if (existingMember.data()?['status'] != 'invited') continue;
-      }
-      available.add({
+      saved.add({
         'uid': contactUid,
         'name': (contactData['name'] ?? contactData['username'] ?? 'Hamza Jani user').toString(),
       });
     }
+
     if (!mounted) return;
-    if (available.isEmpty) {
-      _toast('No saved contacts available to add.');
-      return;
-    }
+    Timer? searchDebounce;
+    var searchText = '';
+    var searching = false;
+    var searchError = '';
+    var available = List<Map<String, String>>.from(saved);
     final selected = await showModalBottomSheet<Map<String, String>>(
       context: context,
+      isScrollControlled: true,
       backgroundColor: const Color(0xFF171717),
-      builder: (sheetContext) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          children: [
-            const ListTile(title: Text('Add participant', style: TextStyle(color: _groupGold))),
-            ...available.map((item) => ListTile(
-              leading: const CircleAvatar(child: Icon(Icons.person)),
-              title: Text(item['name']!),
-              onTap: () => Navigator.pop(sheetContext, {
-                'uid': item['uid']!, 'name': item['name']!,
-              }),
-            )),
-          ],
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (sheetContext, setSheetState) => SafeArea(
+          child: Padding(
+            padding: EdgeInsets.only(
+              bottom: MediaQuery.of(sheetContext).viewInsets.bottom,
+            ),
+            child: SizedBox(
+              height: MediaQuery.of(sheetContext).size.height * 0.72,
+              child: Column(
+                children: [
+                  const ListTile(
+                    title: Text('Add participant', style: TextStyle(color: _groupGold)),
+                    subtitle: Text('Search by name, username, or email',
+                      style: TextStyle(color: Colors.white60)),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                    child: TextField(
+                      autofocus: true,
+                      style: const TextStyle(color: Colors.white),
+                      decoration: InputDecoration(
+                        hintText: 'Search users...',
+                        hintStyle: const TextStyle(color: Colors.white54),
+                        prefixIcon: const Icon(Icons.search, color: _groupGold),
+                        filled: true,
+                        fillColor: const Color(0xFF252525),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
+                      onChanged: (value) {
+                        searchText = value.trim();
+                        searchDebounce?.cancel();
+                        if (searchText.isEmpty) {
+                          setSheetState(() {
+                            searching = false;
+                            searchError = '';
+                            available = List<Map<String, String>>.from(saved);
+                          });
+                          return;
+                        }
+                        setSheetState(() {
+                          searching = true;
+                          searchError = '';
+                          available = [];
+                        });
+                        final requestedQuery = searchText;
+                        searchDebounce = Timer(const Duration(milliseconds: 350), () async {
+                          try {
+                            final results = await _searchGroupInviteUsers(requestedQuery);
+                            if (!sheetContext.mounted || searchText != requestedQuery) return;
+                            final filtered = <Map<String, String>>[];
+                            for (final person in results) {
+                              final personUid = person['uid']!;
+                              if (uids.contains(personUid)) {
+                                final member = await _group.collection('members').doc(personUid).get();
+                                if (member.data()?['status'] != 'invited') continue;
+                              }
+                              filtered.add(person);
+                            }
+                            if (!sheetContext.mounted || searchText != requestedQuery) return;
+                            setSheetState(() {
+                              available = filtered;
+                              searching = false;
+                            });
+                          } catch (error) {
+                            if (!sheetContext.mounted || searchText != requestedQuery) return;
+                            setSheetState(() {
+                              searching = false;
+                              searchError = error.toString();
+                            });
+                          }
+                        });
+                      },
+                    ),
+                  ),
+                  Expanded(
+                    child: searching
+                        ? const Center(child: CircularProgressIndicator(color: _groupGold))
+                        : searchError.isNotEmpty
+                            ? Center(child: Padding(
+                                padding: const EdgeInsets.all(20),
+                                child: Text('Search failed: $searchError',
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(color: Colors.white70)),
+                              ))
+                            : available.isEmpty
+                                ? Center(child: Text(
+                                    searchText.isEmpty
+                                        ? 'No saved contacts yet. Search for a user above.'
+                                        : 'No users found.',
+                                    style: const TextStyle(color: Colors.white70),
+                                  ))
+                                : ListView.builder(
+                                    itemCount: available.length,
+                                    itemBuilder: (_, index) {
+                                      final item = available[index];
+                                      return ListTile(
+                                        leading: const CircleAvatar(child: Icon(Icons.person)),
+                                        title: Text(item['name']!,
+                                          style: const TextStyle(color: Colors.white)),
+                                        onTap: () => Navigator.pop(sheetContext, item),
+                                      );
+                                    },
+                                  ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         ),
       ),
     );
+    searchDebounce?.cancel();
     if (selected == null || !mounted) return;
+
     try {
       final latest = await _group.get();
       final latestData = latest.data();
@@ -467,7 +618,7 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
           'status': 'invited',
         });
       }
-      await _sendGroupInvite(widget.groupCallId, selected['uid']!, FirebaseAuth.instance.currentUser!);
+      await _sendGroupInvite(widget.groupCallId, selectedUid, FirebaseAuth.instance.currentUser!);
       _toast('Invitation sent to ${selected['name']}.');
     } catch (e) {
       _toast('Could not add participant: $e');
