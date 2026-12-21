@@ -6986,8 +6986,8 @@ class _CallScreenState extends State<CallScreen> {
     entry = OverlayEntry(builder: (_) => Positioned(
       right: 14,
       bottom: 104,
-      width: 132,
-      height: 190,
+      width: 190,
+      height: 112,
       child: Material(
         color: Colors.transparent,
         elevation: 14,
@@ -7176,8 +7176,12 @@ class _CallScreenState extends State<CallScreen> {
       _miniCallOverlayEntry = null;
       try { entry.remove(); } catch (_) {}
     }
-    _disableCallScreenWakeLock();
-    unawaited(_stopCallKeepAlive());
+    // During one-to-one -> group-call handoff, the new group screen owns
+    // the wake lock and active-call service. Do not stop them from this route.
+    if (!_upgradingToGroup) {
+      _disableCallScreenWakeLock();
+      unawaited(_stopCallKeepAlive());
+    }
     _callTimeout?.cancel();
     _mediaTimeout?.cancel();
     _iceRestartTimer?.cancel();
