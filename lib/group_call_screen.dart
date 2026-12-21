@@ -114,6 +114,7 @@ Future<bool> _sendGroupInvite(String groupCallId, String inviteeUid, User caller
 
 class _GroupPeer {
   final String name;
+  String photoUrl = '';
   final RTCVideoRenderer renderer = RTCVideoRenderer();
   RTCPeerConnection? connection;
   StreamSubscription? sessionSub;
@@ -137,6 +138,7 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
   bool _starting = true;
   bool _ending = false;
   bool _isVideo = false;
+  String _myPhotoUrl = '';
   String _status = 'Preparing group call...';
   List<String> _participantUids = [];
 
@@ -186,6 +188,14 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
       final data = groupDoc.data();
       if (!groupDoc.exists || data == null) throw StateError('This group call no longer exists.');
       _isVideo = data['isVideo'] == true;
+      _myPhotoUrl = (FirebaseAuth.instance.currentUser?.photoURL ?? '').trim();
+      try {
+        final myProfile = await _db.collection('publicProfiles').doc(_uid).get();
+        final profilePhoto = (myProfile.data()?['photoUrl'] ?? '').toString().trim();
+        if (profilePhoto.startsWith('https://')) _myPhotoUrl = profilePhoto;
+      } catch (e) {
+        debugPrint('Could not load group-call profile photo: $e');
+      }
       _participantUids = List<String>.from(data['participantUids'] ?? const []);
       if (!_participantUids.contains(_uid)) throw StateError('You are not invited to this call.');
       final memberRef = _group.collection('members').doc(_uid);
@@ -254,6 +264,13 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
     final peer = _GroupPeer(peerName);
     _peers[peerUid] = peer;
     try {
+      try {
+        final profile = await _db.collection('publicProfiles').doc(peerUid).get();
+        final photo = (profile.data()?['photoUrl'] ?? '').toString().trim();
+        if (photo.startsWith('https://')) peer.photoUrl = photo;
+      } catch (e) {
+        debugPrint('Could not load participant profile photo: $e');
+      }
       await peer.renderer.initialize();
       final ice = await _iceServers();
       final pc = await createPeerConnection({
@@ -402,7 +419,8 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
       final name = (data['displayName'] ?? data['name'] ?? data['username'] ?? 'Hamza Jani user')
           .toString().trim();
       if (uid.isEmpty || uid == _uid || name.isEmpty) return;
-      found[uid] = {'uid': uid, 'name': name};
+      final photo = (data['photoUrl'] ?? '').toString().trim();
+      found[uid] = {'uid': uid, 'name': name, 'photoUrl': photo};
     }
 
     if (query.contains('@')) {
@@ -465,6 +483,7 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
         saved.add({
           'uid': contactUid,
           'name': (contactData['name'] ?? contactData['username'] ?? 'Hamza Jani user').toString(),
+          'photoUrl': (contactData['photoUrl'] ?? '').toString(),
         });
       }
     } catch (error) {
@@ -580,7 +599,12 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
                                     itemBuilder: (_, index) {
                                       final item = available[index];
                                       return ListTile(
-                                        leading: const CircleAvatar(child: Icon(Icons.person)),
+                                        leading: CircleAvatar(
+                                          backgroundImage: (item['photoUrl'] ?? '').startsWith('https://')
+                                              ? NetworkImage(item['photoUrl']!) : null,
+                                          child: (item['photoUrl'] ?? '').startsWith('https://')
+                                              ? null : const Icon(Icons.person),
+                                        ),
                                         title: Text(item['name']!,
                                           style: const TextStyle(color: Colors.white)),
                                         onTap: () => Navigator.pop(sheetContext, item),
@@ -729,13 +753,45 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
     );
   }
 
+  Widget _audioTile(String name, String photoUrl) {
+    final hasPhoto = photoUrl.startsWith('https://');
+    return Container(
+      decoration: BoxDecoration(
+        color: const Color(0xFF181818),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFF333333)),
+      ),
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircleAvatar(
+              radius: 38,
+              backgroundColor: const Color(0xFF292929),
+              backgroundImage: hasPhoto ? NetworkImage(photoUrl) : null,
+              child: hasPhoto ? null : const Icon(Icons.person, color: _groupGold, size: 38),
+            ),
+            const SizedBox(height: 10),
+            Text(name, maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: Colors.white, fontSize: 13)),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final remotePeers = _peers.values.toList();
-    final tiles = <Widget>[
-      _videoTile(_localRenderer, 'You', mirror: true),
-      ...remotePeers.map((peer) => _videoTile(peer.renderer, peer.name)),
-    ];
+    final tiles = _isVideo
+        ? <Widget>[
+            _videoTile(_localRenderer, 'You', mirror: true),
+            ...remotePeers.map((peer) => _videoTile(peer.renderer, peer.name)),
+          ]
+        : <Widget>[
+            _audioTile('You', _myPhotoUrl),
+            ...remotePeers.map((peer) => _audioTile(peer.name, peer.photoUrl)),
+          ];
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
