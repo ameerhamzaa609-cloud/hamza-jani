@@ -385,41 +385,30 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
     if (query.isEmpty) return [];
     final profiles = _db.collection('publicProfiles');
     final results = <String, Map<String, String>>{};
-
-    Future<void> addSnapshot(QuerySnapshot<Map<String, dynamic>> snapshot) async {
+    void collect(QuerySnapshot<Map<String, dynamic>> snapshot) {
       for (final doc in snapshot.docs) {
         final data = doc.data();
         final uid = (data['uid'] ?? doc.id).toString();
         if (uid.isEmpty || uid == _uid) continue;
-        final displayName = (data['displayName'] ?? data['username'] ?? 'Hamza Jani user').toString();
         results[uid] = {
           'uid': uid,
-          'name': displayName,
+          'name': (data['displayName'] ?? data['username'] ?? 'Hamza Jani user').toString(),
           'username': (data['username'] ?? '').toString(),
           'photoUrl': (data['photoUrl'] ?? '').toString(),
         };
       }
     }
-
     try {
-      final byUsername = await profiles
-          .orderBy('username')
-          .startAt([query])
-          .endAt(['$query\uf8ff'])
-          .limit(15)
-          .get();
-      await addSnapshot(byUsername);
+      final byUsername = await profiles.orderBy('username')
+          .startAt([query]).endAt(['$query\uf8ff']).limit(15).get();
+      collect(byUsername);
     } catch (e) {
       debugPrint('Group-call username search failed: $e');
     }
     try {
-      final byName = await profiles
-          .orderBy('displayNameLower')
-          .startAt([query])
-          .endAt(['$query\uf8ff'])
-          .limit(15)
-          .get();
-      await addSnapshot(byName);
+      final byName = await profiles.orderBy('displayNameLower')
+          .startAt([query]).endAt(['$query\uf8ff']).limit(15).get();
+      collect(byName);
     } catch (e) {
       debugPrint('Group-call display-name search failed: $e');
     }
@@ -439,27 +428,25 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
       _toast('A group call can have up to 6 participants.');
       return;
     }
-
     final contacts = await _db.collection('savedContacts').doc(_uid)
         .collection('contacts').get();
     final available = <String, Map<String, String>>{};
     for (final contact in contacts.docs) {
-      final contactData = contact.data();
-      final contactUid = (contactData['uid'] ?? contact.id).toString();
-      if (contactUid.isEmpty || contactUid == _uid) continue;
-      available[contactUid] = {
-        'uid': contactUid,
-        'name': (contactData['name'] ?? contactData['username'] ?? 'Hamza Jani user').toString(),
-        'username': (contactData['username'] ?? '').toString(),
-        'photoUrl': (contactData['photoUrl'] ?? '').toString(),
+      final item = contact.data();
+      final uid = (item['uid'] ?? contact.id).toString();
+      if (uid.isEmpty || uid == _uid) continue;
+      available[uid] = {
+        'uid': uid,
+        'name': (item['name'] ?? item['username'] ?? 'Hamza Jani user').toString(),
+        'username': (item['username'] ?? '').toString(),
+        'photoUrl': (item['photoUrl'] ?? '').toString(),
       };
     }
-
     if (!mounted) return;
-    Timer? searchDebounce;
-    final searchController = TextEditingController();
-    var searchResults = available.values.toList();
-    var isSearching = false;
+    Timer? debounce;
+    final controller = TextEditingController();
+    var searching = false;
+    var results = available.values.toList();
     final selected = await showModalBottomSheet<Map<String, String>>(
       context: context,
       isScrollControlled: true,
@@ -469,9 +456,8 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
           child: SizedBox(
             height: MediaQuery.of(sheetContext).size.height * .78,
             child: Padding(
-              padding: EdgeInsets.only(
-                left: 16, right: 16, top: 12,
-                bottom: MediaQuery.of(sheetContext).viewInsets.bottom + 12,
+              padding: EdgeInsets.fromLTRB(
+                16, 12, 16, MediaQuery.of(sheetContext).viewInsets.bottom + 12,
               ),
               child: Column(
                 children: [
@@ -480,8 +466,7 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
                   )),
                   const SizedBox(height: 12),
                   TextField(
-                    controller: searchController,
-                    autofocus: false,
+                    controller: controller,
                     style: const TextStyle(color: Colors.white),
                     decoration: InputDecoration(
                       hintText: 'Search name or username',
@@ -495,39 +480,39 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
                       ),
                     ),
                     onChanged: (value) {
-                      searchDebounce?.cancel();
+                      debounce?.cancel();
                       if (value.trim().isEmpty) {
                         setSheetState(() {
-                          isSearching = false;
-                          searchResults = available.values.toList();
+                          searching = false;
+                          results = available.values.toList();
                         });
                         return;
                       }
-                      setSheetState(() => isSearching = true);
-                      searchDebounce = Timer(const Duration(milliseconds: 350), () async {
+                      setSheetState(() => searching = true);
+                      debounce = Timer(const Duration(milliseconds: 350), () async {
                         final found = await _searchGroupUsers(value);
                         if (!sheetContext.mounted) return;
                         setSheetState(() {
-                          isSearching = false;
-                          searchResults = found;
+                          searching = false;
+                          results = found;
                         });
                       });
                     },
                   ),
                   const SizedBox(height: 8),
                   Expanded(
-                    child: isSearching
+                    child: searching
                       ? const Center(child: CircularProgressIndicator(color: _groupGold))
-                      : searchResults.isEmpty
+                      : results.isEmpty
                         ? const Center(child: Text(
                             'No users found. Search by name or username.',
                             style: TextStyle(color: Colors.white70),
                             textAlign: TextAlign.center,
                           ))
                         : ListView.builder(
-                            itemCount: searchResults.length,
+                            itemCount: results.length,
                             itemBuilder: (context, index) {
-                              final item = searchResults[index];
+                              final item = results[index];
                               final photo = item['photoUrl'] ?? '';
                               return ListTile(
                                 leading: CircleAvatar(
@@ -538,8 +523,7 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
                                 ),
                                 title: Text(item['name'] ?? 'Hamza Jani user',
                                   style: const TextStyle(color: Colors.white)),
-                                subtitle: (item['username'] ?? '').isEmpty
-                                    ? null
+                                subtitle: (item['username'] ?? '').isEmpty ? null
                                     : Text('@${item['username']}',
                                         style: const TextStyle(color: Colors.white54)),
                                 onTap: () => Navigator.pop(sheetContext, item),
@@ -554,10 +538,9 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
         ),
       ),
     );
-    searchDebounce?.cancel();
-    searchController.dispose();
+    debounce?.cancel();
+    controller.dispose();
     if (selected == null || !mounted) return;
-
     try {
       final latest = await _group.get();
       final latestData = latest.data();
@@ -565,16 +548,16 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
       final latestUids = List<String>.from(latestData['participantUids'] ?? const []);
       final selectedUid = selected['uid']!;
       if (latestUids.contains(selectedUid)) {
-        final existingMember = await _group.collection('members').doc(selectedUid).get();
-        if (existingMember.data()?['status'] != 'invited') {
+        final member = await _group.collection('members').doc(selectedUid).get();
+        if (member.data()?['status'] != 'invited') {
           throw StateError('This person has already joined or left the call.');
         }
       } else {
         if (latestUids.length >= 6) throw StateError('Maximum 6 participants reached.');
-        final latestNames = List<String>.from(latestData['participantNames'] ?? const []);
+        final names = List<String>.from(latestData['participantNames'] ?? const []);
         await _group.update({
           'participantUids': [...latestUids, selectedUid],
-          'participantNames': [...latestNames, selected['name'] ?? 'Hamza Jani user'],
+          'participantNames': [...names, selected['name'] ?? 'Hamza Jani user'],
         });
         await _group.collection('members').doc(selectedUid).set({
           'uid': selectedUid,
@@ -585,11 +568,9 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
       final delivered = await _sendGroupInvite(
         widget.groupCallId, selectedUid, FirebaseAuth.instance.currentUser!,
       );
-      if (delivered) {
-        _toast('Invitation sent to ${selected['name']}.');
-      } else {
-        _toast('Invite saved. This user must open Hamza Jani once to register call notifications.');
-      }
+      _toast(delivered
+          ? 'Invitation sent to ${selected['name']}.'
+          : 'Invite saved. This user must open Hamza Jani once to register call notifications.');
     } catch (e) {
       _toast('Could not add participant: $e');
     }
@@ -1075,41 +1056,30 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
     if (query.isEmpty) return [];
     final profiles = _db.collection('publicProfiles');
     final results = <String, Map<String, String>>{};
-
-    Future<void> addSnapshot(QuerySnapshot<Map<String, dynamic>> snapshot) async {
+    void collect(QuerySnapshot<Map<String, dynamic>> snapshot) {
       for (final doc in snapshot.docs) {
         final data = doc.data();
         final uid = (data['uid'] ?? doc.id).toString();
         if (uid.isEmpty || uid == _uid) continue;
-        final displayName = (data['displayName'] ?? data['username'] ?? 'Hamza Jani user').toString();
         results[uid] = {
           'uid': uid,
-          'name': displayName,
+          'name': (data['displayName'] ?? data['username'] ?? 'Hamza Jani user').toString(),
           'username': (data['username'] ?? '').toString(),
           'photoUrl': (data['photoUrl'] ?? '').toString(),
         };
       }
     }
-
     try {
-      final byUsername = await profiles
-          .orderBy('username')
-          .startAt([query])
-          .endAt(['$query\uf8ff'])
-          .limit(15)
-          .get();
-      await addSnapshot(byUsername);
+      final byUsername = await profiles.orderBy('username')
+          .startAt([query]).endAt(['$query\uf8ff']).limit(15).get();
+      collect(byUsername);
     } catch (e) {
       debugPrint('Group-call username search failed: $e');
     }
     try {
-      final byName = await profiles
-          .orderBy('displayNameLower')
-          .startAt([query])
-          .endAt(['$query\uf8ff'])
-          .limit(15)
-          .get();
-      await addSnapshot(byName);
+      final byName = await profiles.orderBy('displayNameLower')
+          .startAt([query]).endAt(['$query\uf8ff']).limit(15).get();
+      collect(byName);
     } catch (e) {
       debugPrint('Group-call display-name search failed: $e');
     }
@@ -1129,27 +1099,25 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
       _toast('A group call can have up to 6 participants.');
       return;
     }
-
     final contacts = await _db.collection('savedContacts').doc(_uid)
         .collection('contacts').get();
     final available = <String, Map<String, String>>{};
     for (final contact in contacts.docs) {
-      final contactData = contact.data();
-      final contactUid = (contactData['uid'] ?? contact.id).toString();
-      if (contactUid.isEmpty || contactUid == _uid) continue;
-      available[contactUid] = {
-        'uid': contactUid,
-        'name': (contactData['name'] ?? contactData['username'] ?? 'Hamza Jani user').toString(),
-        'username': (contactData['username'] ?? '').toString(),
-        'photoUrl': (contactData['photoUrl'] ?? '').toString(),
+      final item = contact.data();
+      final uid = (item['uid'] ?? contact.id).toString();
+      if (uid.isEmpty || uid == _uid) continue;
+      available[uid] = {
+        'uid': uid,
+        'name': (item['name'] ?? item['username'] ?? 'Hamza Jani user').toString(),
+        'username': (item['username'] ?? '').toString(),
+        'photoUrl': (item['photoUrl'] ?? '').toString(),
       };
     }
-
     if (!mounted) return;
-    Timer? searchDebounce;
-    final searchController = TextEditingController();
-    var searchResults = available.values.toList();
-    var isSearching = false;
+    Timer? debounce;
+    final controller = TextEditingController();
+    var searching = false;
+    var results = available.values.toList();
     final selected = await showModalBottomSheet<Map<String, String>>(
       context: context,
       isScrollControlled: true,
@@ -1159,9 +1127,8 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
           child: SizedBox(
             height: MediaQuery.of(sheetContext).size.height * .78,
             child: Padding(
-              padding: EdgeInsets.only(
-                left: 16, right: 16, top: 12,
-                bottom: MediaQuery.of(sheetContext).viewInsets.bottom + 12,
+              padding: EdgeInsets.fromLTRB(
+                16, 12, 16, MediaQuery.of(sheetContext).viewInsets.bottom + 12,
               ),
               child: Column(
                 children: [
@@ -1170,8 +1137,7 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
                   )),
                   const SizedBox(height: 12),
                   TextField(
-                    controller: searchController,
-                    autofocus: false,
+                    controller: controller,
                     style: const TextStyle(color: Colors.white),
                     decoration: InputDecoration(
                       hintText: 'Search name or username',
@@ -1185,39 +1151,39 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
                       ),
                     ),
                     onChanged: (value) {
-                      searchDebounce?.cancel();
+                      debounce?.cancel();
                       if (value.trim().isEmpty) {
                         setSheetState(() {
-                          isSearching = false;
-                          searchResults = available.values.toList();
+                          searching = false;
+                          results = available.values.toList();
                         });
                         return;
                       }
-                      setSheetState(() => isSearching = true);
-                      searchDebounce = Timer(const Duration(milliseconds: 350), () async {
+                      setSheetState(() => searching = true);
+                      debounce = Timer(const Duration(milliseconds: 350), () async {
                         final found = await _searchGroupUsers(value);
                         if (!sheetContext.mounted) return;
                         setSheetState(() {
-                          isSearching = false;
-                          searchResults = found;
+                          searching = false;
+                          results = found;
                         });
                       });
                     },
                   ),
                   const SizedBox(height: 8),
                   Expanded(
-                    child: isSearching
+                    child: searching
                       ? const Center(child: CircularProgressIndicator(color: _groupGold))
-                      : searchResults.isEmpty
+                      : results.isEmpty
                         ? const Center(child: Text(
                             'No users found. Search by name or username.',
                             style: TextStyle(color: Colors.white70),
                             textAlign: TextAlign.center,
                           ))
                         : ListView.builder(
-                            itemCount: searchResults.length,
+                            itemCount: results.length,
                             itemBuilder: (context, index) {
-                              final item = searchResults[index];
+                              final item = results[index];
                               final photo = item['photoUrl'] ?? '';
                               return ListTile(
                                 leading: CircleAvatar(
@@ -1228,8 +1194,7 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
                                 ),
                                 title: Text(item['name'] ?? 'Hamza Jani user',
                                   style: const TextStyle(color: Colors.white)),
-                                subtitle: (item['username'] ?? '').isEmpty
-                                    ? null
+                                subtitle: (item['username'] ?? '').isEmpty ? null
                                     : Text('@${item['username']}',
                                         style: const TextStyle(color: Colors.white54)),
                                 onTap: () => Navigator.pop(sheetContext, item),
@@ -1244,10 +1209,9 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
         ),
       ),
     );
-    searchDebounce?.cancel();
-    searchController.dispose();
+    debounce?.cancel();
+    controller.dispose();
     if (selected == null || !mounted) return;
-
     try {
       final latest = await _group.get();
       final latestData = latest.data();
@@ -1255,16 +1219,16 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
       final latestUids = List<String>.from(latestData['participantUids'] ?? const []);
       final selectedUid = selected['uid']!;
       if (latestUids.contains(selectedUid)) {
-        final existingMember = await _group.collection('members').doc(selectedUid).get();
-        if (existingMember.data()?['status'] != 'invited') {
+        final member = await _group.collection('members').doc(selectedUid).get();
+        if (member.data()?['status'] != 'invited') {
           throw StateError('This person has already joined or left the call.');
         }
       } else {
         if (latestUids.length >= 6) throw StateError('Maximum 6 participants reached.');
-        final latestNames = List<String>.from(latestData['participantNames'] ?? const []);
+        final names = List<String>.from(latestData['participantNames'] ?? const []);
         await _group.update({
           'participantUids': [...latestUids, selectedUid],
-          'participantNames': [...latestNames, selected['name'] ?? 'Hamza Jani user'],
+          'participantNames': [...names, selected['name'] ?? 'Hamza Jani user'],
         });
         await _group.collection('members').doc(selectedUid).set({
           'uid': selectedUid,
@@ -1275,11 +1239,9 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
       final delivered = await _sendGroupInvite(
         widget.groupCallId, selectedUid, FirebaseAuth.instance.currentUser!,
       );
-      if (delivered) {
-        _toast('Invitation sent to ${selected['name']}.');
-      } else {
-        _toast('Invite saved. This user must open Hamza Jani once to register call notifications.');
-      }
+      _toast(delivered
+          ? 'Invitation sent to ${selected['name']}.'
+          : 'Invite saved. This user must open Hamza Jani once to register call notifications.');
     } catch (e) {
       _toast('Could not add participant: $e');
     }
