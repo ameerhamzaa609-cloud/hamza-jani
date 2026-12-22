@@ -83,8 +83,13 @@ async function main() {
         createdByUid: 'alice',
         memberUids: ['alice'],
       });
-      await setDoc(doc(db, 'publicProfiles/bob'), { uid: 'bob', username: 'bob' });
+      await setDoc(doc(db, 'publicProfiles/bob'), { uid: 'bob', username: 'bob', displayName: 'Bob Legacy' });
       await setDoc(doc(db, 'publicProfiles/carol'), { uid: 'carol', username: 'carol' });
+      // Older chat documents may store a display name instead of the current username.
+      await setDoc(doc(db, 'chats/legacy-display-name-chat'), {
+        participants: ['alice', 'Bob Legacy'],
+        lastMessage: 'older message',
+      });
       await setDoc(doc(db, 'communities/community-2'), {
         createdByUid: 'alice',
         memberUids: ['alice', 'bob'],
@@ -256,6 +261,15 @@ async function main() {
       participantUid1: 'outsider',
       participantUid2: 'bob',
     }));
+    // A current participant can securely backfill an old display-name label.
+    await assertSucceeds(getDoc(doc(alice, 'chats/legacy-display-name-chat')));
+    await assertSucceeds(updateDoc(doc(alice, 'chats/legacy-display-name-chat'), {
+      participantUids: ['alice', 'bob'],
+      participantUid1: 'alice',
+      participantUid2: 'bob',
+      updatedAt: new Date(),
+    }));
+    await assertFails(getDoc(doc(outsider, 'chats/legacy-display-name-chat')));
 
     // Normal chat metadata updates must remain allowed for participants.
     await assertSucceeds(updateDoc(doc(alice, 'chats/alice-bob'), {
