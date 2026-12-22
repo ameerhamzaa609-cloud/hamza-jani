@@ -158,7 +158,13 @@ service cloud.firestore {
         && request.resource.data.participantUids == resource.data.participantUids
         && request.resource.data.participants == resource.data.participants
         && hasValidParticipantPair(request.resource.data)
-        && participantPairUnchangedOrBackfilled(resource.data, request.resource.data);
+        && participantPairUnchangedOrBackfilled(resource.data, request.resource.data)
+        && (
+          !isBlockedBetween(resource.data.participantUid1, resource.data.participantUid2)
+          || request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'archivedBy', 'archived', 'deletedBy'
+          ])
+        );
       allow delete: if isUidParticipant(resource.data);
 
       match /messages/{messageId} {
