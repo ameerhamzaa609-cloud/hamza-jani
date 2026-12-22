@@ -84,6 +84,7 @@ async function main() {
         memberUids: ['alice'],
       });
       await setDoc(doc(db, 'publicProfiles/bob'), { uid: 'bob', username: 'bob' });
+      await setDoc(doc(db, 'publicProfiles/carol'), { uid: 'carol', username: 'carol' });
       await setDoc(doc(db, 'communities/community-2'), {
         createdByUid: 'alice',
         memberUids: ['alice', 'bob'],
