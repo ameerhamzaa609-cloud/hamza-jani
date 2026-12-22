@@ -6,6 +6,7 @@ on:
     branches:
       - main
       - fix/one-way-video-rendering
+      - fix/firestore-legacy-chat-call-compat
   pull_request:
     branches:
       - main
