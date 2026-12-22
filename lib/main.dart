@@ -4203,10 +4203,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 : d['caller'] == myName;
             final other = isOutgoing ? d['callee'] : d['caller'];
             final otherUid = isOutgoing ? calleeUid : callerUid;
+            final isMissedIncoming = !isOutgoing &&
+                (d['status'] ?? '').toString().toLowerCase() == 'missed';
             return ListTile(
-              leading: Icon(d['isVideo'] == true ? Icons.videocam : Icons.call, color: const Color(0xFFD4AF37)),
+              leading: Icon(
+                d['isVideo'] == true ? Icons.videocam : Icons.call,
+                color: isMissedIncoming ? Colors.red : const Color(0xFFD4AF37),
+              ),
               title: Text(other.toString()),
-              subtitle: Text('${d['caller']} → ${d['callee']} • ${d['status'] ?? ''}'),
+              subtitle: isMissedIncoming
+                  ? const Text(
+                      'MISSED CALL',
+                      style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold),
+                    )
+                  : Text('${d['caller']} → ${d['callee']} • ${d['status'] ?? ''}'),
               trailing: IconButton(
                 icon: const Icon(Icons.call),
                 onPressed: () => _startCall(
