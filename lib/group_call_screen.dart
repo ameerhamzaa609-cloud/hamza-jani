@@ -11,6 +11,24 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 const String _groupPushWorkerUrl = String.fromEnvironment('CALL_PUSH_WORKER_URL');
 const Color _groupGold = Color(0xFFD4AF37);
 
+Future<void> _ensureGroupInviteAllowed(String otherUid) async {
+  final me = FirebaseAuth.instance.currentUser;
+  if (me == null) throw StateError('Please sign in again.');
+  if (otherUid.isEmpty || otherUid == me.uid) {
+    throw StateError('The other participant could not be verified.');
+  }
+  final db = FirebaseFirestore.instance;
+  final myPrivate = await db.collection('privateUsers').doc(me.uid).get();
+  final theirPrivate = await db.collection('privateUsers').doc(otherUid).get();
+  final myBlocked = (myPrivate.data()?['blockedUids'] as List?)
+      ?.map((value) => value.toString()).toSet() ?? <String>{};
+  final theirBlocked = (theirPrivate.data()?['blockedUids'] as List?)
+      ?.map((value) => value.toString()).toSet() ?? <String>{};
+  if (myBlocked.contains(otherUid) || theirBlocked.contains(me.uid)) {
+    throw StateError('This person cannot be invited because one of you has blocked the other.');
+  }
+}
+
 /// A separate mesh-based call screen. The existing one-to-one CallScreen is
 /// deliberately not reused or modified by this implementation.
 class GroupCallScreen extends StatefulWidget {
@@ -34,9 +52,7 @@ class GroupCallScreen extends StatefulWidget {
   }) async {
     final me = FirebaseAuth.instance.currentUser;
     if (me == null) throw StateError('Please sign in again.');
-    if (otherUid.isEmpty || otherUid == me.uid) {
-      throw StateError('The other participant could not be verified.');
-    }
+    await _ensureGroupInviteAllowed(otherUid);
 
     final db = FirebaseFirestore.instance;
     final groupRef = db.collection('groupCalls').doc();
@@ -628,6 +644,7 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
       if (latestData == null) throw StateError('Group call has ended.');
       final latestUids = List<String>.from(latestData['participantUids'] ?? const []);
       final selectedUid = selected['uid']!;
+      await _ensureGroupInviteAllowed(selectedUid);
       if (latestUids.contains(selectedUid)) {
         final existingMember = await _group.collection('members').doc(selectedUid).get();
         if (existingMember.data()?['status'] != 'invited') {
