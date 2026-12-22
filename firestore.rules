@@ -47,10 +47,11 @@ service cloud.firestore {
           )
           || (
             exists(/databases/$(database)/documents/publicProfiles/$(uid))
-            && (
-              get(/databases/$(database)/documents/publicProfiles/$(uid)).data.username == participantName
-              || get(/databases/$(database)/documents/publicProfiles/$(uid)).data.phoneNumber == participantName
-            )
+            && get(/databases/$(database)/documents/publicProfiles/$(uid)).data.username == participantName
+          )
+          || (
+            exists(/databases/$(database)/documents/emailDirectory/$(participantName))
+            && get(/databases/$(database)/documents/emailDirectory/$(participantName)).data.uid == uid
           )
         );
     }
@@ -102,13 +103,8 @@ service cloud.firestore {
     function matchesLegacyUserIdentity(userId, data) {
       return signedIn()
         && !('uid' in data)
-        && (
-          (request.auth.token.phone_number != null
-            && (request.auth.token.phone_number == userId
-              || request.auth.token.phone_number == data.phoneNumber))
-          || (request.auth.token.email != null
-            && request.auth.token.email == userId + '@hamzajani.app')
-        );
+        && request.auth.token.email != null
+        && request.auth.token.email == userId + '@hamzajani.app';
     }
 
     function canClaimLegacyUser(userId, data) {
