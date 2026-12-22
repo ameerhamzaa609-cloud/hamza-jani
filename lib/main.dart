@@ -4460,9 +4460,57 @@ class _ChatScreenState extends State<ChatScreen> {
 
         final rawUids = data['participantUids'];
         if (rawUids is! List || rawUids.length != 2) {
-          throw StateError(
-            'This existing chat is missing its secure participant records. It cannot be opened safely yet.',
+          // Older chats may have only the two participant labels and no UID
+          // array. Rebuild the UID array in the exact stored label order.
+          // Firestore rules independently verify each label-to-UID mapping
+          // against the account's trusted profile/directory record.
+          final rawNames = data['participants'];
+          if (rawNames is! List || rawNames.length != 2) {
+            throw StateError(
+              'This existing chat has no valid participant records. It cannot be opened safely.',
+            );
+          }
+          final myLabel = widget.myName.trim().toLowerCase();
+          final otherLabel = widget.otherName.trim().toLowerCase();
+          if (myLabel.isEmpty || otherLabel.isEmpty || myLabel == otherLabel) {
+            throw StateError(
+              'The chat participants cannot be matched safely to these accounts.',
+            );
+          }
+          String? uidForLegacyLabel(dynamic value) {
+            final label = value.toString().trim().toLowerCase();
+            if (label == myLabel) return me.uid;
+            if (label == otherLabel) return otherUid;
+            return null;
+          }
+          final resolvedUids = rawNames.map(uidForLegacyLabel).toList();
+          if (resolvedUids.any((uid) => uid == null) ||
+              resolvedUids.toSet().length != 2 ||
+              !resolvedUids.contains(me.uid) ||
+              !resolvedUids.contains(otherUid)) {
+            throw StateError(
+              'This old chat cannot be matched to the current accounts without guessing. No chat data was changed.',
+            );
+          }
+          await chatRef.set({
+            'participantUids': resolvedUids,
+            'participantUid1': resolvedUids[0],
+            'participantUid2': resolvedUids[1],
+            'updatedAt': FieldValue.serverTimestamp(),
+          }, SetOptions(merge: true)).timeout(
+            const Duration(seconds: 15),
+            onTimeout: () => throw TimeoutException(
+              'Firebase did not confirm the legacy chat repair within 15 seconds. Check Firestore access, then try again.',
+            ),
           );
+          debugPrint('Chat setup: safely backfilled missing UID participants for $chatId.');
+          if (mounted) {
+            setState(() {
+              _chatReady = true;
+              _chatSetupError = null;
+            });
+          }
+          return;
         }
         final existingUids = rawUids.map((uid) => uid.toString()).toList();
         final expectedUids = <String>{me.uid, otherUid};
