@@ -83,6 +83,11 @@ async function main() {
         createdByUid: 'alice',
         memberUids: ['alice'],
       });
+      await setDoc(doc(db, 'publicProfiles/bob'), { uid: 'bob', username: 'bob' });
+      await setDoc(doc(db, 'communities/community-2'), {
+        createdByUid: 'alice',
+        memberUids: ['alice', 'bob'],
+      });
     });
 
     const alice = env.authenticatedContext('alice').firestore();
@@ -110,6 +115,24 @@ async function main() {
     await assertFails(setDoc(doc(verifiedAlice, 'emailDirectory/bob@example.com'), {
       uid: 'bob', email: 'bob@example.com', username: 'bob',
     }));
+
+    // Username directory/claim paths used by registration and profile repair.
+    await assertSucceeds(setDoc(doc(alice, 'usernameDirectory/alice'), {
+      uid: 'alice', username: 'alice', displayName: 'Alice', online: true,
+    }));
+    await assertSucceeds(getDoc(doc(bob, 'usernameDirectory/alice')));
+    await assertFails(getDocs(collection(alice, 'usernameDirectory')));
+    await assertFails(setDoc(doc(bob, 'usernameDirectory/alice'), {
+      uid: 'bob', username: 'alice',
+    }));
+    await assertSucceeds(getDoc(doc(alice, 'usernameClaims/alice')));
+    await assertSucceeds(setDoc(doc(alice, 'usernameClaims/alice'), {
+      uid: 'alice', createdAt: new Date(),
+    }));
+    await assertFails(setDoc(doc(bob, 'usernameClaims/alice'), {
+      uid: 'bob',
+    }));
+    await assertFails(getDocs(collection(alice, 'usernameClaims')));
 
     // Private account records: owner-only; verified legacy claim is one-time.
     await assertSucceeds(getDoc(doc(alice, 'users/alice')));
@@ -299,7 +322,7 @@ async function main() {
     const aliceCallHistory = await assertSucceeds(getDocs(query(
       collection(alice, 'calls'), or(where('participantUid1', '==', 'alice'), where('participantUid2', '==', 'alice'))
     )));
-    if (aliceCallHistory.size !== 2) throw new Error('Call History query did not return Alice\'s participant call.');
+    if (aliceCallHistory.size !== 3) throw new Error('Call History query did not return all three of Alice\'s participant calls.');
     await assertSucceeds(getDocs(query(
       collection(bob, 'calls'), or(where('participantUid1', '==', 'bob'), where('participantUid2', '==', 'bob'))
     )));
@@ -359,6 +382,17 @@ async function main() {
       senderUid: 'bob',
       recipientUid: 'alice',
       text: 'spoofed sender',
+    }));
+    await assertSucceeds(setDoc(doc(alice, 'chats/alice-bob/messages/voice-message'), {
+      senderUid: 'alice', recipientUid: 'bob', from: 'alice', to: 'bob',
+      type: 'voice', text: '', url: 'https://media.example/voice.mp4',
+      fileName: 'voice.mp4', createdAt: new Date(),
+    }));
+    await assertSucceeds(updateDoc(doc(bob, 'chats/alice-bob/messages/message-1'), {
+      readAt: new Date(),
+    }));
+    await assertFails(updateDoc(doc(outsider, 'chats/alice-bob/messages/message-1'), {
+      readAt: new Date(),
     }));
 
     // Calls and ICE candidates are limited to call participants and true sender.
@@ -520,6 +554,28 @@ async function main() {
     await assertSucceeds(getDoc(doc(alice, 'communities/community-1')));
     await assertFails(getDoc(doc(bob, 'communities/community-1')));
 
+    // Community members can read/send group messages and update only the
+    // message preview; outsiders and non-members cannot read or post.
+    await assertSucceeds(getDocs(collection(bob, 'communities/community-2/messages')));
+    await assertSucceeds(setDoc(doc(bob, 'communities/community-2/messages/bob-message'), {
+      senderUid: 'bob', senderName: 'Bob', text: 'Hello community', createdAt: new Date(),
+    }));
+    await assertSucceeds(updateDoc(doc(bob, 'communities/community-2'), {
+      lastMessage: 'Hello community', lastMessageSenderUid: 'bob', updatedAt: new Date(),
+    }));
+    await assertFails(getDoc(doc(outsider, 'communities/community-2')));
+    await assertFails(setDoc(doc(outsider, 'communities/community-2/messages/outsider-message'), {
+      senderUid: 'outsider', senderName: 'Outsider', text: 'intrusion',
+    }));
+    await assertSucceeds(updateDoc(doc(alice, 'communities/community-2'), {
+      memberUids: ['alice', 'bob', 'carol'],
+    }));
+    await assertFails(updateDoc(doc(bob, 'communities/community-2'), {
+      memberUids: ['alice', 'bob', 'carol', 'outsider'],
+    }));
+    await assertFails(updateDoc(doc(bob, 'communities/community-2'), {
+      createdByUid: 'bob',
+    }));
     console.log('PASS: Firestore security rules tests completed.');
   } finally {
     await env.cleanup();
