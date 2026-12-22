@@ -5325,12 +5325,40 @@ class _ChatScreenState extends State<ChatScreen> {
                       if (type == 'text') {
                         children.add(Text(textValue, style: const TextStyle(color: Colors.white, fontSize: 15)));
                       } else if (type == 'image') {
-                        children.add(ClipRRect(
-                          borderRadius: BorderRadius.circular(10),
-                          child: url.isEmpty
-                              ? const Text('Image unavailable', style: TextStyle(color: Colors.white70))
-                              : Image.network(url, width: 200, errorBuilder: (_, __, ___) =>
-                                  const Text('Image could not be loaded', style: TextStyle(color: Colors.white70))),
+                        children.add(GestureDetector(
+                          onTap: url.isEmpty ? null : () {
+                            Navigator.push(context, MaterialPageRoute(
+                              builder: (_) => Scaffold(
+                                backgroundColor: Colors.black,
+                                appBar: AppBar(
+                                  backgroundColor: Colors.black,
+                                  foregroundColor: Colors.white,
+                                  title: Text(fileName.isEmpty ? 'Photo' : fileName),
+                                ),
+                                body: Center(
+                                  child: InteractiveViewer(
+                                    minScale: 0.5,
+                                    maxScale: 5,
+                                    child: Image.network(
+                                      url,
+                                      fit: BoxFit.contain,
+                                      errorBuilder: (_, __, ___) => const Text(
+                                        'Image could not be loaded',
+                                        style: TextStyle(color: Colors.white70),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ));
+                          },
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(10),
+                            child: url.isEmpty
+                                ? const Text('Image unavailable', style: TextStyle(color: Colors.white70))
+                                : Image.network(url, width: 200, errorBuilder: (_, __, ___) =>
+                                    const Text('Image could not be loaded', style: TextStyle(color: Colors.white70))),
+                          ),
                         ));
                       } else if (type == 'video') {
                         children.add(Text('🎥 Video: $fileName\n$url', style: const TextStyle(fontSize: 12, color: Colors.white)));
