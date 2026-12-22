@@ -21,6 +21,7 @@ async function main() {
     await env.withSecurityRulesDisabled(async (ctx) => {
       const db = ctx.firestore();
       await setDoc(doc(db, 'users/alice'), { uid: 'alice', username: 'alice' });
+      await setDoc(doc(db, 'users/bob'), { uid: 'bob', username: 'bob' });
       await setDoc(doc(db, 'emailDirectory/bob@example.com'), {
         uid: 'bob',
         email: 'bob@example.com',
@@ -52,12 +53,26 @@ async function main() {
         participants: ['alice', 'bob'],
         participantUids: ['alice', 'bob'],
       });
+      // Oldest chats have only the two legacy identity keys and no UID array.
+      await setDoc(doc(db, 'chats/legacy-chat-no-uids'), {
+        participants: ['alice', 'bob'],
+        lastMessage: 'older message',
+      });
       await setDoc(doc(db, 'calls/legacy-call'), {
         callerUid: 'alice',
         calleeUid: 'bob',
         participants: ['alice', 'bob'],
         participantUids: ['alice', 'bob'],
         status: 'ended',
+      });
+      // Older call documents used from/to UIDs instead of callerUid/calleeUid.
+      await setDoc(doc(db, 'calls/legacy-from-to-call'), {
+        from: 'alice',
+        to: 'bob',
+        participantUids: ['alice', 'bob'],
+        participantUid1: 'alice',
+        participantUid2: 'bob',
+        status: 'calling',
       });
       await setDoc(doc(db, 'statuses/status-1'), {
         ownerUid: 'alice',
@@ -192,6 +207,23 @@ async function main() {
       participantUid1: 'alice',
       participantUid2: 'bob',
     }));
+    // The oldest legacy chat format has no UID array at all. A participant
+    // can read it and backfill only when both usernames resolve to those exact UIDs.
+    await assertSucceeds(getDoc(doc(alice, 'chats/legacy-chat-no-uids')));
+    await assertSucceeds(updateDoc(doc(alice, 'chats/legacy-chat-no-uids'), {
+      participants: ['alice', 'bob'],
+      participantUids: ['alice', 'bob'],
+      participantUid1: 'alice',
+      participantUid2: 'bob',
+      updatedAt: new Date(),
+    }));
+    await assertFails(getDoc(doc(outsider, 'chats/legacy-chat-no-uids')));
+    await assertFails(updateDoc(doc(outsider, 'chats/legacy-chat-no-uids'), {
+      participantUids: ['outsider', 'bob'],
+      participantUid1: 'outsider',
+      participantUid2: 'bob',
+    }));
+
     // Normal chat metadata updates must remain allowed for participants.
     await assertSucceeds(updateDoc(doc(alice, 'chats/alice-bob'), {
       lastMessage: 'Hello Bob',
@@ -216,6 +248,16 @@ async function main() {
     await assertFails(updateDoc(doc(alice, 'calls/legacy-call'), {
       participantUid1: 'alice',
       participantUid2: 'alice',
+      status: 'ended',
+    }));
+
+    // Legacy one-to-one calls using from/to UIDs remain updatable by either
+    // participant without weakening the immutable participant identity.
+    await assertSucceeds(updateDoc(doc(bob, 'calls/legacy-from-to-call'), {
+      status: 'accepted',
+      answer: { sdp: 'legacy-answer', type: 'answer' },
+    }));
+    await assertFails(updateDoc(doc(outsider, 'calls/legacy-from-to-call'), {
       status: 'ended',
     }));
 
