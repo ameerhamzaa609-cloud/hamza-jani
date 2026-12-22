@@ -149,6 +149,7 @@ async function main() {
     await assertFails(getDocs(query(
       collection(bob, 'users'), where('uid', '==', 'alice')
     )));
+    await assertSucceeds(getDoc(doc(phoneUser, 'users/legacy-phone')));
     await assertSucceeds(updateDoc(doc(phoneUser, 'users/legacy-phone'), { uid: 'phone-user' }));
     await assertFails(getDoc(doc(outsider, 'users/legacy-phone')));
 
