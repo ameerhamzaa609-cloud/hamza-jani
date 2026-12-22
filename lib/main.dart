@@ -3757,6 +3757,83 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     });
   }
 
+  Future<void> _setChatBlocked(String otherUid, {required bool blocked}) async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null || otherUid.isEmpty || uid == otherUid) {
+      throw StateError('Please sign in again.');
+    }
+    final ref = FirebaseFirestore.instance.collection('privateUsers').doc(uid);
+    await ref.set({
+      'blockedUids': blocked
+          ? FieldValue.arrayUnion([otherUid])
+          : FieldValue.arrayRemove([otherUid]),
+    }, SetOptions(merge: true));
+  }
+
+  Future<bool> _isChatLocked(String chatId, String uid) async {
+    final prefs = await SharedPreferences.getInstance();
+    return (prefs.getStringList('hamza_locked_chat_ids_$uid') ?? const [])
+        .contains(chatId);
+  }
+
+  Future<void> _setChatLocked(String chatId, String uid, {required bool locked}) async {
+    final auth = LocalAuthentication();
+    final supported = await auth.isDeviceSupported();
+    final canCheck = await auth.canCheckBiometrics;
+    if (!supported && !canCheck) {
+      throw StateError('Set up fingerprint, face unlock, or a phone screen lock first.');
+    }
+    final authenticated = await auth.authenticate(
+      localizedReason: locked
+          ? 'Confirm your identity to lock this chat'
+          : 'Confirm your identity to unlock this chat',
+      options: const AuthenticationOptions(biometricOnly: false, stickyAuth: true),
+    );
+    if (!authenticated) throw StateError('Authentication was cancelled.');
+    final prefs = await SharedPreferences.getInstance();
+    final key = 'hamza_locked_chat_ids_$uid';
+    final ids = (prefs.getStringList(key) ?? <String>[]).toSet();
+    if (locked) {
+      ids.add(chatId);
+    } else {
+      ids.remove(chatId);
+    }
+    await prefs.setStringList(key, ids.toList());
+  }
+
+  Future<void> _deleteChatForMe(String chatId) async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) throw StateError('Please sign in again.');
+    await FirebaseFirestore.instance.collection('chats').doc(chatId).update({
+      'deletedBy': FieldValue.arrayUnion([uid]),
+    });
+  }
+
+  Future<void> _deleteChatForEveryone(String chatId) async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) throw StateError('Please sign in again.');
+    final chatRef = FirebaseFirestore.instance.collection('chats').doc(chatId);
+    final parent = await chatRef.get();
+    if (!parent.exists) return;
+    final participantUids = (parent.data()?['participantUids'] as List?)
+        ?.map((value) => value.toString()).toList() ?? <String>[];
+    if (!participantUids.contains(uid)) {
+      throw StateError('You are not a participant in this chat.');
+    }
+    // Firestore batches are limited to 500 writes. Delete message documents
+    // in safe chunks before deleting the parent chat document.
+    while (true) {
+      final page = await chatRef.collection('messages').limit(400).get();
+      if (page.docs.isEmpty) break;
+      final batch = FirebaseFirestore.instance.batch();
+      for (final message in page.docs) {
+        batch.delete(message.reference);
+      }
+      await batch.commit();
+    }
+    await chatRef.delete();
+  }
+
   Widget _chatsList() {
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return const Center(child: Text('Please sign in again.'));
@@ -3777,6 +3854,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           final other = myIndex >= 0 && myIndex < names.length
               ? names[myIndex == 0 ? 1 : 0]
               : names.firstWhere((name) => name != myName, orElse: () => '');
+          final deletedBy = data['deletedBy'] as List?;
+          if (deletedBy != null && deletedBy.map((value) => value.toString()).contains(uid)) return false;
           final archivedBy = data['archivedBy'] as List?;
           final isArchived = archivedBy != null
               ? archivedBy.map((value) => value.toString()).contains(uid)
@@ -3880,37 +3959,139 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     SnackBar(content: Text('Could not open chat: $e')));
                 }
               },
-              trailing: PopupMenuButton<String>(
-                icon: const Icon(Icons.more_vert, color: Colors.white70),
-                color: const Color(0xFF202020),
-                onSelected: (action) async {
-                  try {
-                    await _setChatArchived(doc.id, archived: action == 'archive');
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                        content: Text(action == 'archive' ? 'Chat moved to Archived.' : 'Chat restored from Archived.'),
-                      ));
-                    }
-                  } catch (e) {
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Could not update archive: $e')),
+              trailing: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                stream: FirebaseFirestore.instance.collection('privateUsers').doc(uid).snapshots(),
+                builder: (context, privateSnapshot) {
+                  final blockedUids = (privateSnapshot.data?.data()?['blockedUids'] as List?)
+                      ?.map((value) => value.toString()).toSet() ?? <String>{};
+                  final isBlocked = blockedUids.contains(otherUid);
+                  return FutureBuilder<bool>(
+                    future: _isChatLocked(doc.id, uid),
+                    builder: (context, lockSnapshot) {
+                      final isLocked = lockSnapshot.data == true;
+                      return PopupMenuButton<String>(
+                        icon: const Icon(Icons.more_vert, color: Colors.white70),
+                        color: const Color(0xFF202020),
+                        onSelected: (action) async {
+                          try {
+                            if (action == 'archive' || action == 'unarchive') {
+                              await _setChatArchived(doc.id, archived: action == 'archive');
+                              if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                                content: Text(action == 'archive' ? 'Chat moved to Archived.' : 'Chat restored from Archived.'),
+                              ));
+                            } else if (action == 'block' || action == 'unblock') {
+                              if (action == 'block') {
+                                final confirm = await showDialog<bool>(
+                                  context: context,
+                                  builder: (dialogContext) => AlertDialog(
+                                    backgroundColor: const Color(0xFF171717),
+                                    title: const Text('Block this user?'),
+                                    content: Text('You will not be able to send messages or start one-to-one calls with @$other.'),
+                                    actions: [
+                                      TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('CANCEL')),
+                                      ElevatedButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('BLOCK')),
+                                    ],
+                                  ),
+                                );
+                                if (confirm != true) return;
+                              }
+                              await _setChatBlocked(otherUid, blocked: action == 'block');
+                              if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                                content: Text(action == 'block' ? 'User blocked.' : 'User unblocked.'),
+                              ));
+                            } else if (action == 'lock' || action == 'unlock') {
+                              await _setChatLocked(doc.id, uid, locked: action == 'lock');
+                              if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                                content: Text(action == 'lock' ? 'Chat locked.' : 'Chat unlocked.'),
+                              ));
+                            } else if (action == 'delete') {
+                              final choice = await showDialog<String>(
+                                context: context,
+                                builder: (dialogContext) => AlertDialog(
+                                  backgroundColor: const Color(0xFF171717),
+                                  title: const Text('Delete chat?'),
+                                  content: const Text('Choose whether to delete this conversation only from your account or for both participants.'),
+                                  actions: [
+                                    TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('CANCEL')),
+                                    TextButton(onPressed: () => Navigator.pop(dialogContext, 'me'), child: const Text('DELETE FOR ME')),
+                                    ElevatedButton(onPressed: () => Navigator.pop(dialogContext, 'everyone'), child: const Text('DELETE FOR EVERYONE')),
+                                  ],
+                                ),
+                              );
+                              if (choice == 'me') {
+                                await _deleteChatForMe(doc.id);
+                              } else if (choice == 'everyone') {
+                                final confirm = await showDialog<bool>(
+                                  context: context,
+                                  builder: (dialogContext) => AlertDialog(
+                                    backgroundColor: const Color(0xFF171717),
+                                    title: const Text('Delete for everyone?'),
+                                    content: const Text('This permanently removes the conversation and its messages for both participants. This cannot be undone.'),
+                                    actions: [
+                                      TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('CANCEL')),
+                                      ElevatedButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('DELETE FOR EVERYONE')),
+                                    ],
+                                  ),
+                                );
+                                if (confirm == true) await _deleteChatForEveryone(doc.id);
+                              }
+                              if (context.mounted && choice != null) {
+                                ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                                  content: Text(choice == 'me' ? 'Chat deleted from your account.' : 'Chat deleted for both participants.'),
+                                ));
+                              }
+                            }
+                          } catch (e) {
+                            if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text('Could not update chat: $e')),
+                            );
+                          }
+                        },
+                        itemBuilder: (_) => [
+                          PopupMenuItem<String>(
+                            value: isArchived ? 'unarchive' : 'archive',
+                            child: Row(children: [
+                              Icon(isArchived ? Icons.unarchive_outlined : Icons.archive_outlined,
+                                color: const Color(0xFFD4AF37), size: 20),
+                              const SizedBox(width: 10),
+                              Text(isArchived ? 'Unarchive chat' : 'Archive chat',
+                                style: const TextStyle(color: Colors.white)),
+                            ]),
+                          ),
+                          PopupMenuItem<String>(
+                            value: isBlocked ? 'unblock' : 'block',
+                            child: Row(children: [
+                              Icon(isBlocked ? Icons.person_remove_alt_1 : Icons.block,
+                                color: const Color(0xFFD4AF37), size: 20),
+                              const SizedBox(width: 10),
+                              Text(isBlocked ? 'Unblock user' : 'Block user',
+                                style: const TextStyle(color: Colors.white)),
+                            ]),
+                          ),
+                          PopupMenuItem<String>(
+                            value: isLocked ? 'unlock' : 'lock',
+                            child: Row(children: [
+                              Icon(isLocked ? Icons.lock_open : Icons.lock_outline,
+                                color: const Color(0xFFD4AF37), size: 20),
+                              const SizedBox(width: 10),
+                              Text(isLocked ? 'Unlock chat' : 'Lock chat',
+                                style: const TextStyle(color: Colors.white)),
+                            ]),
+                          ),
+                          const PopupMenuDivider(),
+                          const PopupMenuItem<String>(
+                            value: 'delete',
+                            child: Row(children: [
+                              Icon(Icons.delete_outline, color: Colors.redAccent, size: 20),
+                              SizedBox(width: 10),
+                              Text('Delete chat', style: TextStyle(color: Colors.white)),
+                            ]),
+                          ),
+                        ],
                       );
-                    }
-                  }
+                    },
+                  );
                 },
-                itemBuilder: (_) => [
-                  PopupMenuItem<String>(
-                    value: isArchived ? 'unarchive' : 'archive',
-                    child: Row(children: [
-                      Icon(isArchived ? Icons.unarchive_outlined : Icons.archive_outlined,
-                        color: const Color(0xFFD4AF37), size: 20),
-                      const SizedBox(width: 10),
-                      Text(isArchived ? 'Unarchive chat' : 'Archive chat',
-                        style: const TextStyle(color: Colors.white)),
-                    ]),
-                  ),
-                ],
               ),
             ),
             const Divider(height: 1, indent: 88, endIndent: 14, color: Color(0xFF252525)),
@@ -4032,6 +4213,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ),
             );
       if (otherUid == me.uid) throw StateError('You cannot call your own account.');
+      final myPrivate = await FirebaseFirestore.instance.collection('privateUsers').doc(me.uid).get();
+      final theirPrivate = await FirebaseFirestore.instance.collection('privateUsers').doc(otherUid).get();
+      final myBlocked = (myPrivate.data()?['blockedUids'] as List?)?.map((v) => v.toString()).toSet() ?? <String>{};
+      final theirBlocked = (theirPrivate.data()?['blockedUids'] as List?)?.map((v) => v.toString()).toSet() ?? <String>{};
+      if (myBlocked.contains(otherUid) || theirBlocked.contains(me.uid)) {
+        throw StateError('This call cannot be started because one of the users has blocked the other.');
+      }
       debugPrint('Call setup: resolved callee UID; creating Firestore call $callId.');
       await FirebaseFirestore.instance.collection('calls').doc(callId).set({
         'caller': myName, 'callee': other, 'participants': [myName, other],
@@ -4162,6 +4350,15 @@ class _ChatScreenState extends State<ChatScreen> {
       if (otherUid == me.uid) {
         throw StateError('You cannot chat with your own account.');
       }
+      final prefs = await SharedPreferences.getInstance();
+      final lockedIds = prefs.getStringList('hamza_locked_chat_ids_${me.uid}') ?? <String>[];
+      if (lockedIds.contains(chatId)) {
+        final authenticated = await LocalAuthentication().authenticate(
+          localizedReason: 'Unlock this private chat',
+          options: const AuthenticationOptions(biometricOnly: false, stickyAuth: true),
+        );
+        if (!authenticated) throw StateError('Chat is locked.');
+      }
 
       // Use the existing deterministic chat ID and keep new-chat creation
       // on the normal Firestore create path. Existing chats may have been
@@ -4178,6 +4375,7 @@ class _ChatScreenState extends State<ChatScreen> {
           'participantUids': ordered.map((entry) => entry.value).toList(),
           'participantUid1': ordered[0].value,
           'participantUid2': ordered[1].value,
+          'deletedBy': FieldValue.arrayRemove([me.uid]),
           'updatedAt': FieldValue.serverTimestamp(),
         }, SetOptions(merge: true)).timeout(
           const Duration(seconds: 15),
@@ -4455,6 +4653,13 @@ class _ChatScreenState extends State<ChatScreen> {
       if (me == null) throw StateError('Please sign in again.');
       final otherUid = await _otherUidFuture;
       if (otherUid == me.uid) throw StateError('You cannot call your own account.');
+      final myPrivate = await FirebaseFirestore.instance.collection('privateUsers').doc(me.uid).get();
+      final theirPrivate = await FirebaseFirestore.instance.collection('privateUsers').doc(otherUid).get();
+      final myBlocked = (myPrivate.data()?['blockedUids'] as List?)?.map((v) => v.toString()).toSet() ?? <String>{};
+      final theirBlocked = (theirPrivate.data()?['blockedUids'] as List?)?.map((v) => v.toString()).toSet() ?? <String>{};
+      if (myBlocked.contains(otherUid) || theirBlocked.contains(me.uid)) {
+        throw StateError('This call cannot be started because one of the users has blocked the other.');
+      }
       debugPrint('Chat call setup: resolved callee UID; creating Firestore call $callId.');
       await FirebaseFirestore.instance.collection('calls').doc(callId).set({
         'caller': widget.myName,
@@ -4500,6 +4705,13 @@ class _ChatScreenState extends State<ChatScreen> {
       final me = FirebaseAuth.instance.currentUser;
       if (me == null) throw StateError('Please sign in again.');
       final otherUid = await _otherUidFuture;
+      final myPrivate = await FirebaseFirestore.instance.collection('privateUsers').doc(me.uid).get();
+      final theirPrivate = await FirebaseFirestore.instance.collection('privateUsers').doc(otherUid).get();
+      final myBlocked = (myPrivate.data()?['blockedUids'] as List?)?.map((v) => v.toString()).toSet() ?? <String>{};
+      final theirBlocked = (theirPrivate.data()?['blockedUids'] as List?)?.map((v) => v.toString()).toSet() ?? <String>{};
+      if (myBlocked.contains(otherUid) || theirBlocked.contains(me.uid)) {
+        throw StateError('Message not sent because one of the users has blocked the other.');
+      }
       final chatRef=FirebaseFirestore.instance.collection('chats').doc(chatId);
       await chatRef.set({'lastMessage':t,'lastSender':widget.myName,'lastSenderUid':me.uid,'updatedAt':FieldValue.serverTimestamp()},SetOptions(merge:true));
       final messageRef = await chatRef.collection('messages').add({'from':widget.myName,'to':widget.otherName,'senderUid':me.uid,'recipientUid':otherUid,'type':'text','text':t,'url':'','createdAt':FieldValue.serverTimestamp(),if (_replyTo != null) 'replyTo': _replyTo,'replyToId': _replyToId});
