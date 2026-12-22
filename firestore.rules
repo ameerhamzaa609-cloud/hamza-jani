@@ -160,7 +160,7 @@ service cloud.firestore {
         && hasValidParticipantPair(request.resource.data)
         && participantPairUnchangedOrBackfilled(resource.data, request.resource.data)
         && (
-          !isBlockedBetween(resource.data.participantUid1, resource.data.participantUid2)
+          !isBlockedBetween(resource.data.participantUids[0], resource.data.participantUids[1])
           || request.resource.data.diff(resource.data).affectedKeys().hasOnly([
             'archivedBy', 'archived', 'deletedBy'
           ])
