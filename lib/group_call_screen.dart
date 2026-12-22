@@ -17,14 +17,13 @@ Future<void> _ensureGroupInviteAllowed(String otherUid) async {
   if (otherUid.isEmpty || otherUid == me.uid) {
     throw StateError('The other participant could not be verified.');
   }
-  final db = FirebaseFirestore.instance;
-  final myPrivate = await db.collection('privateUsers').doc(me.uid).get();
-  final theirPrivate = await db.collection('privateUsers').doc(otherUid).get();
+  // Private account records are owner-only. Check the caller's own block
+  // list here; Firestore rules enforce blocks set by either participant
+  // when the group call or invite is written.
+  final myPrivate = await FirebaseFirestore.instance.collection('privateUsers').doc(me.uid).get();
   final myBlocked = (myPrivate.data()?['blockedUids'] as List?)
       ?.map((value) => value.toString()).toSet() ?? <String>{};
-  final theirBlocked = (theirPrivate.data()?['blockedUids'] as List?)
-      ?.map((value) => value.toString()).toSet() ?? <String>{};
-  if (myBlocked.contains(otherUid) || theirBlocked.contains(me.uid)) {
+  if (myBlocked.contains(otherUid)) {
     throw StateError('This person cannot be invited because one of you has blocked the other.');
   }
 }
