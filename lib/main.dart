@@ -2134,6 +2134,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // Keep the phone display awake while Hamza Jani is in the foreground.
+    unawaited(_setAppScreenAwake(true));
     unawaited(_updatePresence(true));
     _presenceHeartbeat = Timer.periodic(
       const Duration(seconds: 45),
@@ -2152,6 +2154,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       debugPrint('Own chat username preload deferred: $e');
       return '';
     }));
+  }
+
+  Future<void> _setAppScreenAwake(bool awake) async {
+    try {
+      if (awake) {
+        await WakelockPlus.enable();
+      } else {
+        await WakelockPlus.disable();
+      }
+    } catch (e) {
+      debugPrint('Could not update app screen-awake state: $e');
+    }
   }
 
   Future<void> _updatePresence(bool online) async {
@@ -2200,6 +2214,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      // Re-enable after returning to Hamza Jani.
+      unawaited(_setAppScreenAwake(true));
       unawaited(_updatePresence(true));
       unawaited(_saveFcmTokenForCurrentUser());
       if (_biometricLockEnabled && _lockOnNextResume) {
@@ -2209,11 +2225,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         });
       }
     } else if (state == AppLifecycleState.detached) {
+      unawaited(_setAppScreenAwake(false));
       // Android backgrounding is not the same as going offline. The lastSeen
       // heartbeat expires naturally while the process is suspended.
       unawaited(_updatePresence(false));
       if (_biometricLockEnabled) _lockOnNextResume = true;
     } else if (state == AppLifecycleState.paused) {
+      // Let the phone use its normal screen timeout after leaving the app.
+      unawaited(_setAppScreenAwake(false));
       // Keep the last heartbeat; the two-minute lastSeen window determines
       // when another device should display this account as offline.
       if (_biometricLockEnabled) _lockOnNextResume = true;
