@@ -4765,12 +4765,12 @@ class _ChatScreenState extends State<ChatScreen> {
       final me = FirebaseAuth.instance.currentUser;
       if (me == null) throw StateError('Please sign in again.');
       final otherUid = await _otherUidFuture;
+      // Read only our own private block list. Firestore rules enforce
+      // blocks set by either participant when the message is written.
       final myPrivate = await FirebaseFirestore.instance.collection('privateUsers').doc(me.uid).get();
-      final theirPrivate = await FirebaseFirestore.instance.collection('privateUsers').doc(otherUid).get();
       final myBlocked = (myPrivate.data()?['blockedUids'] as List?)?.map((v) => v.toString()).toSet() ?? <String>{};
-      final theirBlocked = (theirPrivate.data()?['blockedUids'] as List?)?.map((v) => v.toString()).toSet() ?? <String>{};
-      if (myBlocked.contains(otherUid) || theirBlocked.contains(me.uid)) {
-        throw StateError('Message not sent because one of the users has blocked the other.');
+      if (myBlocked.contains(otherUid)) {
+        throw StateError('Message not sent because you have blocked this user.');
       }
       final chatRef=FirebaseFirestore.instance.collection('chats').doc(chatId);
       await chatRef.set({'lastMessage':t,'lastSender':widget.myName,'lastSenderUid':me.uid,'updatedAt':FieldValue.serverTimestamp()},SetOptions(merge:true));
