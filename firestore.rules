@@ -103,8 +103,13 @@ service cloud.firestore {
     function matchesLegacyUserIdentity(userId, data) {
       return signedIn()
         && !('uid' in data)
-        && request.auth.token.email != null
-        && request.auth.token.email == userId + '@hamzajani.app';
+        && (
+          (request.auth.token.phone_number != null
+            && (request.auth.token.phone_number == userId
+              || request.auth.token.phone_number == data.phoneNumber))
+          || (request.auth.token.email != null
+            && request.auth.token.email == userId + '@hamzajani.app')
+        );
     }
 
     function canClaimLegacyUser(userId, data) {
