@@ -91,10 +91,9 @@ service cloud.firestore {
           && uidA in get(/databases/$(database)/documents/privateUsers/$(uidB)).data.blockedUids);
     }
 
-    function canClaimLegacyUser(userId, data) {
+    function matchesLegacyUserIdentity(userId, data) {
       return signedIn()
         && !('uid' in data)
-        && request.resource.data.uid == request.auth.uid
         && (
           (request.auth.token.phone_number != null
             && (request.auth.token.phone_number == userId
@@ -104,8 +103,15 @@ service cloud.firestore {
         );
     }
 
+    function canClaimLegacyUser(userId, data) {
+      return matchesLegacyUserIdentity(userId, data)
+        && request.resource.data.uid == request.auth.uid;
+    }
+
     match /users/{userId} {
-      allow read: if ownsUser(resource.data);
+      allow get: if ownsUser(resource.data)
+        || matchesLegacyUserIdentity(userId, resource.data);
+      allow list: if ownsUser(resource.data);
       allow create: if ownsUser(request.resource.data);
       allow update: if (ownsUser(resource.data) && ownsUser(request.resource.data))
         || canClaimLegacyUser(userId, resource.data);
