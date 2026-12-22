@@ -452,9 +452,18 @@ async function main() {
       isVideo: false,
       status: 'ringing',
     }));
-    await assertFails(updateDoc(doc(alice, 'groupCalls/group-1'), {
-      participantUids: ['alice', 'bob', 'carol', 'dave'],
-      participantNames: ['Alice', 'Bob', 'Carol', 'Dave'],
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'groupCalls/group-block-invite'), {
+        hostUid: 'alice',
+        participantUids: ['alice', 'carol'],
+        participantNames: ['Alice', 'Carol'],
+        isVideo: false,
+        status: 'active',
+      });
+    });
+    await assertFails(updateDoc(doc(alice, 'groupCalls/group-block-invite'), {
+      participantUids: ['alice', 'carol', 'dave'],
+      participantNames: ['Alice', 'Carol', 'Dave'],
     }));
 
     // Either chat participant may remove messages and the parent chat for
