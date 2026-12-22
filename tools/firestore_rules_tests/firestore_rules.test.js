@@ -28,6 +28,10 @@ async function main() {
         username: 'bob',
         displayName: 'Bob',
       });
+      await setDoc(doc(db, 'users/legacy-phone'), {
+        username: '+971501234567',
+        phoneNumber: '+971501234567',
+      });
       await setDoc(doc(db, 'chats/alice-bob'), {
         participants: ['alice', 'bob'],
         participantUids: ['alice', 'bob'],
@@ -98,6 +102,9 @@ async function main() {
       email: 'unverified@example.com',
       email_verified: false,
     }).firestore();
+    const phoneUser = env.authenticatedContext('phone-user', {
+      phone_number: '+971501234567',
+    }).firestore();
 
     // Email directory supports exact GET only for verified signed-in users.
     await assertSucceeds(getDoc(doc(verifiedAlice, 'emailDirectory/bob@example.com')));
@@ -148,6 +155,10 @@ async function main() {
     await assertFails(getDocs(query(
       collection(bob, 'users'), where('uid', '==', 'alice')
     )));
+    await assertSucceeds(getDoc(doc(phoneUser, 'users/legacy-phone')));
+    await assertSucceeds(updateDoc(doc(phoneUser, 'users/legacy-phone'), { uid: 'phone-user' }));
+    await assertFails(getDoc(doc(outsider, 'users/legacy-phone')));
+
     // Public profile cannot leak an E.164 phone in a hidden username or fields.
     await assertSucceeds(setDoc(doc(alice, 'publicProfiles/alice'), {
       uid: 'alice',
