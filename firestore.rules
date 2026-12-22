@@ -158,6 +158,30 @@ service cloud.firestore {
         && request.auth.uid == resource.data.uid;
     }
 
+    // Username discovery and reservation use exact document reads only.
+    // A signed-in user may publish or maintain only their own directory entry.
+    match /usernameDirectory/{usernameKey} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create, update: if signedIn()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.username == usernameKey;
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+    }
+
+    // Username claims are private exact-key reservations; clients cannot list
+    // all usernames or take over a claim owned by another account.
+    match /usernameClaims/{usernameKey} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create: if signedIn()
+        && request.resource.data.uid == request.auth.uid;
+      allow update: if signedIn()
+        && resource.data.uid == request.auth.uid
+        && request.resource.data.uid == request.auth.uid;
+      allow delete: if false;
+    }
+
     function validSavedContact(data) {
       return data.keys().hasOnly([
           'name', 'phoneNumber', 'phoneSearch', 'createdAt',
@@ -430,12 +454,50 @@ service cloud.firestore {
         && request.auth.uid in resource.data.memberUids;
       allow create: if signedIn()
         && request.resource.data.createdByUid == request.auth.uid
+        && request.resource.data.memberUids is list
         && request.auth.uid in request.resource.data.memberUids;
       allow update: if signedIn()
-        && resource.data.createdByUid == request.auth.uid
-        && request.resource.data.createdByUid == request.auth.uid;
+        && request.resource.data.createdByUid == resource.data.createdByUid
+        && (
+          // The creator may invite one additional account only; the new
+          // member must already have a public profile.
+          (
+            request.auth.uid == resource.data.createdByUid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberUids'])
+            && resource.data.memberUids is list
+            && request.resource.data.memberUids is list
+            && request.resource.data.memberUids.size() == resource.data.memberUids.size() + 1
+            && request.resource.data.memberUids.hasAll(resource.data.memberUids)
+            && request.resource.data.memberUids.toSet().size() == request.resource.data.memberUids.size()
+            && exists(/databases/$(database)/documents/publicProfiles/$(request.resource.data.memberUids[request.resource.data.memberUids.size() - 1]))
+          )
+          // Any existing member may update only the community's message preview.
+          || (
+            request.auth.uid in resource.data.memberUids
+            && request.resource.data.memberUids == resource.data.memberUids
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['lastMessage', 'lastMessageSenderUid', 'updatedAt'])
+            && request.resource.data.lastMessageSenderUid == request.auth.uid
+          )
+        );
       allow delete: if signedIn()
-        && resource.data.createdByUid == request.auth.uid;
+        && request.auth.uid == resource.data.createdByUid;
+
+      match /messages/{messageId} {
+        function parentCommunity() {
+          return get(/databases/$(database)/documents/communities/$(communityId)).data;
+        }
+        allow read: if signedIn()
+          && request.auth.uid in parentCommunity().memberUids;
+        allow create: if signedIn()
+          && request.auth.uid in parentCommunity().memberUids
+          && request.resource.data.senderUid == request.auth.uid
+          && request.resource.data.text is string
+          && request.resource.data.keys().hasOnly([
+            'senderUid', 'senderName', 'text', 'createdAt'
+          ]);
+        allow update, delete: if false;
+      }
     }
   }
 }
