@@ -30,6 +30,38 @@ service cloud.firestore {
           || newData.participantUid2 == oldData.participantUid2);
     }
 
+    // A legacy chat may contain usernames/phone-number document IDs in
+    // participants but no UID array. Permit only a one-time secure backfill
+    // when each supplied UID matches the corresponding users/{participant}
+    // account record and the signed-in user is one of the two participants.
+    function legacyUserDocumentMatches(uid, participantName) {
+      return uid is string
+        && participantName is string
+        && exists(/databases/$(database)/documents/users/$(participantName))
+        && get(/databases/$(database)/documents/users/$(participantName)).data.uid == uid;
+    }
+
+    function canBackfillLegacyChat(oldData, newData) {
+      return signedIn()
+        && !('participantUids' in oldData)
+        && oldData.participants is list
+        && oldData.participants.size() == 2
+        && newData.participants is list
+        && newData.participants.size() == 2
+        && newData.participants.toSet() == oldData.participants.toSet()
+        && newData.participantUids is list
+        && newData.participantUids.size() == 2
+        && newData.participantUids.toSet().size() == 2
+        && request.auth.uid in newData.participantUids
+        && hasValidParticipantPair(newData)
+        && legacyUserDocumentMatches(newData.participantUids[0], newData.participants[0])
+        && legacyUserDocumentMatches(newData.participantUids[1], newData.participants[1])
+        && newData.diff(oldData).affectedKeys().hasOnly([
+          'participants', 'participantUids', 'participantUid1',
+          'participantUid2', 'deletedBy', 'updatedAt'
+        ]);
+    }
+
     function ownsUser(data) {
       return signedIn() && data.uid == request.auth.uid;
     }
@@ -153,18 +185,23 @@ service cloud.firestore {
           || resource.data.participantUid2 == request.auth.uid);
       allow create: if isUidParticipant(request.resource.data)
         && hasValidParticipantPair(request.resource.data);
-      allow update: if isUidParticipant(resource.data)
-        && isUidParticipant(request.resource.data)
-        && request.resource.data.participantUids == resource.data.participantUids
-        && request.resource.data.participants == resource.data.participants
-        && hasValidParticipantPair(request.resource.data)
-        && participantPairUnchangedOrBackfilled(resource.data, request.resource.data)
-        && (
-          !isBlockedBetween(resource.data.participantUids[0], resource.data.participantUids[1])
-          || request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-            'archivedBy', 'archived', 'deletedBy'
-          ])
-        );
+      allow update: if (
+        (
+          isUidParticipant(resource.data)
+          && isUidParticipant(request.resource.data)
+          && request.resource.data.participantUids == resource.data.participantUids
+          && request.resource.data.participants == resource.data.participants
+          && hasValidParticipantPair(request.resource.data)
+          && participantPairUnchangedOrBackfilled(resource.data, request.resource.data)
+          && (
+            !isBlockedBetween(resource.data.participantUids[0], resource.data.participantUids[1])
+            || request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'archivedBy', 'archived', 'deletedBy'
+            ])
+          )
+        )
+        || canBackfillLegacyChat(resource.data, request.resource.data)
+      );
       allow delete: if isUidParticipant(resource.data);
 
       match /messages/{messageId} {
@@ -203,8 +240,12 @@ service cloud.firestore {
       allow update: if isUidParticipant(resource.data)
         && isUidParticipant(request.resource.data)
         && request.resource.data.participantUids == resource.data.participantUids
-        && request.resource.data.callerUid == resource.data.callerUid
-        && request.resource.data.calleeUid == resource.data.calleeUid
+        // Existing call records used from/to instead of callerUid/calleeUid.
+        // Keep those identities immutable while allowing their signaling updates.
+        && request.resource.data.get('callerUid', resource.data.get('from', ''))
+          == resource.data.get('callerUid', resource.data.get('from', ''))
+        && request.resource.data.get('calleeUid', resource.data.get('to', ''))
+          == resource.data.get('calleeUid', resource.data.get('to', ''))
         && hasValidParticipantPair(request.resource.data)
         && participantPairUnchangedOrBackfilled(resource.data, request.resource.data)
         // Participants may update call signaling/lifecycle fields only.
