@@ -2672,6 +2672,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (!member.exists || member.data()?['status'] != 'invited') return;
 
       final hostUid = (data['hostUid'] ?? '').toString();
+      if (hostUid.isNotEmpty && hostUid != me.uid) {
+        final myPrivate = await FirebaseFirestore.instance.collection('privateUsers').doc(me.uid).get();
+        final hostPrivate = await FirebaseFirestore.instance.collection('privateUsers').doc(hostUid).get();
+        final myBlocked = (myPrivate.data()?['blockedUids'] as List?)
+            ?.map((value) => value.toString()).toSet() ?? <String>{};
+        final hostBlocked = (hostPrivate.data()?['blockedUids'] as List?)
+            ?.map((value) => value.toString()).toSet() ?? <String>{};
+        if (myBlocked.contains(hostUid) || hostBlocked.contains(me.uid)) {
+          await memberRef.update({'status': 'left', 'leftAt': FieldValue.serverTimestamp()});
+          return;
+        }
+      }
       if (hostUid.isNotEmpty) {
         try {
           final profile = await FirebaseFirestore.instance.collection('publicProfiles').doc(hostUid).get();
