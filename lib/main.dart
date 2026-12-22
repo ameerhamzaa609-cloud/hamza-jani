@@ -2127,7 +2127,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (publicName != null && publicName.isNotEmpty) return publicName;
     final email = user?.email ?? '';
     if (email.isNotEmpty) return email.replaceAll('@hamzajani.app', '').split('@').first;
-    return user?.uid ?? 'user';
+    return user?.phoneNumber ?? user?.uid ?? 'user';
   }
 
   @override
@@ -2143,9 +2143,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
     _setupPush();
     _authStatePushSub = FirebaseAuth.instance.authStateChanges().listen((user) {
-      if (user != null) {
-        unawaited(_saveFcmTokenForCurrentUser());
-      }
+      if (user != null) unawaited(_saveFcmTokenForCurrentUser());
     });
     _listenIncoming();
     unawaited(_loadBiometricLock());
