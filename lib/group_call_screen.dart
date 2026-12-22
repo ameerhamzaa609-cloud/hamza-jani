@@ -214,6 +214,10 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
       }
       _participantUids = List<String>.from(data['participantUids'] ?? const []);
       if (!_participantUids.contains(_uid)) throw StateError('You are not invited to this call.');
+      final hostUid = (data['hostUid'] ?? '').toString();
+      if (hostUid.isNotEmpty && hostUid != _uid) {
+        await _ensureGroupInviteAllowed(hostUid);
+      }
       final memberRef = _group.collection('members').doc(_uid);
       final member = await memberRef.get();
       if (!member.exists || !['invited', 'joined'].contains(member.data()?['status'])) {
