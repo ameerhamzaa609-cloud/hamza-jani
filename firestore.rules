@@ -47,7 +47,10 @@ service cloud.firestore {
           )
           || (
             exists(/databases/$(database)/documents/publicProfiles/$(uid))
-            && get(/databases/$(database)/documents/publicProfiles/$(uid)).data.username == participantName
+            && (
+              get(/databases/$(database)/documents/publicProfiles/$(uid)).data.username == participantName
+              || get(/databases/$(database)/documents/publicProfiles/$(uid)).data.displayName == participantName
+            )
           )
           || (
             exists(/databases/$(database)/documents/emailDirectory/$(participantName))
