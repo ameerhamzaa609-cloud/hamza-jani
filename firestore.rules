@@ -62,6 +62,22 @@ service cloud.firestore {
         ]);
     }
 
+    function isLegacyChatParticipant(data) {
+      return signedIn()
+        && data.participants is list
+        && data.participants.size() == 2
+        && (
+          (
+            exists(/databases/$(database)/documents/users/$(data.participants[0]))
+            && get(/databases/$(database)/documents/users/$(data.participants[0])).data.uid == request.auth.uid
+          )
+          || (
+            exists(/databases/$(database)/documents/users/$(data.participants[1]))
+            && get(/databases/$(database)/documents/users/$(data.participants[1])).data.uid == request.auth.uid
+          )
+        );
+    }
+
     function ownsUser(data) {
       return signedIn() && data.uid == request.auth.uid;
     }
@@ -179,7 +195,7 @@ service cloud.firestore {
     }
 
     match /chats/{chatId} {
-      allow get: if isUidParticipant(resource.data);
+      allow get: if isUidParticipant(resource.data) || isLegacyChatParticipant(resource.data);
       allow list: if signedIn()
         && (resource.data.participantUid1 == request.auth.uid
           || resource.data.participantUid2 == request.auth.uid);
