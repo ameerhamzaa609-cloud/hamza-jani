@@ -3580,7 +3580,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   icon: const Icon(Icons.call, color: Color(0xFFD4AF37)),
                   onPressed: username.isEmpty ? null : () async {
                     try {
-                      await _saveContactSearchResult(person);
+                      // Starting a call must not depend on saving a contact.
+                      // The call uses the verified UID directly.
                       if (mounted) await _startCall(username, false, targetUid: uid);
                     } catch (e) {
                       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
@@ -3594,7 +3595,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   icon: const Icon(Icons.videocam, color: Color(0xFFD4AF37)),
                   onPressed: username.isEmpty ? null : () async {
                     try {
-                      await _saveContactSearchResult(person);
+                      // Starting a call must not depend on saving a contact.
+                      // The call uses the verified UID directly.
                       if (mounted) await _startCall(username, true, targetUid: uid);
                     } catch (e) {
                       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
