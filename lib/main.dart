@@ -2143,7 +2143,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
     _setupPush();
     _authStatePushSub = FirebaseAuth.instance.authStateChanges().listen((user) {
-      if (user != null) unawaited(_saveFcmTokenForCurrentUser());
+      if (user != null) {
+        unawaited(_saveFcmTokenForCurrentUser());
+        unawaited(_claimLegacyPhoneUserRecord());
+      }
     });
     _listenIncoming();
     unawaited(_loadBiometricLock());
@@ -2178,6 +2181,33 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }, SetOptions(merge: true));
     } catch (e) {
       debugPrint('Presence update failed: $e');
+    }
+  }
+
+  // Upgrade a legacy phone-keyed user record only when Firebase Auth
+  // confirms that the signed-in account owns that exact phone number.
+  // Firestore rules permit this one-time claim and reject other accounts.
+  Future<void> _claimLegacyPhoneUserRecord() async {
+    final user = FirebaseAuth.instance.currentUser;
+    final phoneNumber = user?.phoneNumber?.trim();
+    if (user == null || phoneNumber == null || phoneNumber.isEmpty) return;
+    try {
+      final userRef = FirebaseFirestore.instance.collection('users').doc(phoneNumber);
+      final legacy = await userRef.get();
+      if (!legacy.exists) return;
+      final data = legacy.data() ?? <String, dynamic>{};
+      final existingUid = data['uid'];
+      if (existingUid is String && existingUid.isNotEmpty) {
+        if (existingUid != user.uid) {
+          debugPrint('Legacy phone profile is already linked to another UID; leaving it unchanged.');
+        }
+        return;
+      }
+      await userRef.update({'uid': user.uid});
+    } on FirebaseException catch (e) {
+      debugPrint('Legacy phone profile claim deferred: ${e.code}');
+    } catch (e) {
+      debugPrint('Legacy phone profile claim deferred: $e');
     }
   }
 
