@@ -2762,6 +2762,25 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       caller = (data['caller'] ?? caller).toString();
       final callerUid = (data['callerUid'] ?? '').toString();
       if (callerUid.isNotEmpty) {
+        final myUid = FirebaseAuth.instance.currentUser?.uid ?? '';
+        if (myUid.isNotEmpty && callerUid != myUid) {
+          final myPrivate = await FirebaseFirestore.instance.collection('privateUsers').doc(myUid).get();
+          final callerPrivate = await FirebaseFirestore.instance.collection('privateUsers').doc(callerUid).get();
+          final myBlocked = (myPrivate.data()?['blockedUids'] as List?)
+              ?.map((value) => value.toString()).toSet() ?? <String>{};
+          final callerBlocked = (callerPrivate.data()?['blockedUids'] as List?)
+              ?.map((value) => value.toString()).toSet() ?? <String>{};
+          if (myBlocked.contains(callerUid) || callerBlocked.contains(myUid)) {
+            await call.reference.update({
+              'status': 'rejected',
+              'endedAt': FieldValue.serverTimestamp(),
+            });
+            _shownCalls.remove(callId);
+            if (_activeIncomingCallId == callId) _activeIncomingCallId = null;
+            try { await localNotif.cancel(_callNotificationId(callId)); } catch (_) {}
+            return;
+          }
+        }
         try {
           final profile = await FirebaseFirestore.instance
               .collection('publicProfiles').doc(callerUid).get();
