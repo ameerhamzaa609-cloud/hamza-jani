@@ -5,7 +5,7 @@ const {
   assertSucceeds,
   assertFails,
 } = require('@firebase/rules-unit-testing');
-const { Timestamp, collection, doc, getDoc, getDocs, or, query, setDoc, updateDoc, where } = require('firebase/firestore');
+const { Timestamp, collection, deleteDoc, doc, getDoc, getDocs, or, query, setDoc, updateDoc, where } = require('firebase/firestore');
 
 const projectId = 'demo-hamza-jani';
 const rules = fs.readFileSync(path.resolve(__dirname, '../../firestore.rules'), 'utf8');
@@ -419,6 +419,48 @@ async function main() {
       fromUid: 'bob',
       candidate: 'spoofed sender',
     }));
+
+    // Blocking is private to the blocker and must stop direct messages,
+    // one-to-one calls, and new group invitations in either app path.
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'privateUsers/alice'), {
+        blockedUids: ['bob', 'dave'],
+      });
+    });
+    await assertFails(setDoc(doc(alice, 'chats/alice-bob/messages/message-blocked'), {
+      senderUid: 'alice', recipientUid: 'bob', text: 'blocked message',
+    }));
+    await assertFails(setDoc(doc(alice, 'calls/alice-to-bob-blocked'), {
+      caller: 'alice', callee: 'bob',
+      callerUid: 'alice', calleeUid: 'bob',
+      participants: ['alice', 'bob'],
+      participantUids: ['alice', 'bob'],
+      participantUid1: 'alice', participantUid2: 'bob',
+      isVideo: false, status: 'calling', createdAt: new Date(),
+    }));
+    await assertFails(updateDoc(doc(alice, 'chats/alice-bob'), {
+      lastMessage: 'should not update while blocked',
+    }));
+    // Non-message personal chat controls remain available after blocking.
+    await assertSucceeds(updateDoc(doc(alice, 'chats/alice-bob'), {
+      archivedBy: ['alice'],
+    }));
+    await assertFails(setDoc(doc(alice, 'groupCalls/blocked-group'), {
+      hostUid: 'alice',
+      participantUids: ['alice', 'bob'],
+      participantNames: ['Alice', 'Bob'],
+      isVideo: false,
+      status: 'ringing',
+    }));
+    await assertFails(updateDoc(doc(alice, 'groupCalls/group-1'), {
+      participantUids: ['alice', 'bob', 'carol', 'dave'],
+      participantNames: ['Alice', 'Bob', 'Carol', 'Dave'],
+    }));
+
+    // Either chat participant may remove messages and the parent chat for
+    // Delete for everyone; unrelated users remain denied by participant rules.
+    await assertSucceeds(deleteDoc(doc(bob, 'chats/alice-bob/messages/message-1')));
+    await assertSucceeds(deleteDoc(doc(bob, 'chats/alice-bob')));
 
     // Status ownership and community membership are enforced.
     await assertSucceeds(setDoc(doc(alice, 'statuses/status-2'), { ownerUid: 'alice', text: 'hello' }));
