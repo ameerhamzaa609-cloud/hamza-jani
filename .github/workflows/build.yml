@@ -11,6 +11,7 @@ on:
     branches:
       - main
       - feature/profile-cover-photo
+      - fix/firestore-legacy-chat-call-compat
 
 permissions:
   contents: read
