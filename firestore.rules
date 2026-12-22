@@ -164,27 +164,46 @@ service cloud.firestore {
         && request.auth.uid == resource.data.uid;
     }
 
+    // A username key must already belong to this UID through its verified
+    // public profile, pending verified-registration record, or legacy user doc.
+    function ownsUsernameKey(usernameKey, uid) {
+      return (exists(/databases/$(database)/documents/publicProfiles/$(uid))
+          && get(/databases/$(database)/documents/publicProfiles/$(uid)).data.username == usernameKey)
+        || (exists(/databases/$(database)/documents/privateUsers/$(uid))
+          && get(/databases/$(database)/documents/privateUsers/$(uid)).data.pendingUsername == usernameKey)
+        || (exists(/databases/$(database)/documents/users/$(usernameKey))
+          && get(/databases/$(database)/documents/users/$(usernameKey)).data.uid == uid);
+    }
+
     // Username discovery and reservation use exact document reads only.
-    // A signed-in user may publish or maintain only their own directory entry.
+    // A signed-in user may publish or maintain only a key they actually own.
     match /usernameDirectory/{usernameKey} {
       allow get: if signedIn();
       allow list: if false;
-      allow create, update: if signedIn()
+      allow create: if signedIn()
         && request.resource.data.uid == request.auth.uid
-        && request.resource.data.username == usernameKey;
+        && request.resource.data.username == usernameKey
+        && ownsUsernameKey(usernameKey, request.auth.uid);
+      allow update: if signedIn()
+        && resource.data.uid == request.auth.uid
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.username == usernameKey
+        && ownsUsernameKey(usernameKey, request.auth.uid);
       allow delete: if signedIn() && resource.data.uid == request.auth.uid;
     }
 
     // Username claims are private exact-key reservations; clients cannot list
-    // all usernames or take over a claim owned by another account.
+    // all usernames or reserve/take over a key owned by another account.
     match /usernameClaims/{usernameKey} {
       allow get: if signedIn();
       allow list: if false;
       allow create: if signedIn()
-        && request.resource.data.uid == request.auth.uid;
+        && request.resource.data.uid == request.auth.uid
+        && ownsUsernameKey(usernameKey, request.auth.uid);
       allow update: if signedIn()
         && resource.data.uid == request.auth.uid
-        && request.resource.data.uid == request.auth.uid;
+        && request.resource.data.uid == request.auth.uid
+        && ownsUsernameKey(usernameKey, request.auth.uid);
       allow delete: if false;
     }
 
