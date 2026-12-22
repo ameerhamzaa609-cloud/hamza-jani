@@ -117,6 +117,12 @@ async function main() {
       uid: 'bob', email: 'bob@example.com', username: 'bob',
     }));
 
+    // Publish Alice's verified profile first so directory/claim ownership
+    // can be checked against an authenticated UID, not just a client-supplied UID.
+    await assertSucceeds(setDoc(doc(alice, 'publicProfiles/alice'), {
+      uid: 'alice', username: 'alice', displayName: 'Alice',
+      discoverableByPhone: false,
+    }));
     // Username directory/claim paths used by registration and profile repair.
     await assertSucceeds(setDoc(doc(alice, 'usernameDirectory/alice'), {
       uid: 'alice', username: 'alice', displayName: 'Alice', online: true,
