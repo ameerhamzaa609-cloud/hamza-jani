@@ -158,6 +158,24 @@ async function main() {
     await assertSucceeds(getDoc(doc(phoneUser, 'users/legacy-phone')));
     await assertSucceeds(updateDoc(doc(phoneUser, 'users/legacy-phone'), { uid: 'phone-user' }));
     await assertFails(getDoc(doc(outsider, 'users/legacy-phone')));
+    await assertFails(updateDoc(doc(outsider, 'users/legacy-phone'), { uid: 'outsider' }));
+
+    // Once the phone owner claims their legacy profile, another participant
+    // can safely resolve that phone label and backfill an old chat to UIDs.
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'chats/legacy-phone-chat'), {
+        participants: ['alice', '+971501234567'],
+        lastMessage: 'existing history',
+      });
+    });
+    await assertSucceeds(getDoc(doc(alice, 'chats/legacy-phone-chat')));
+    await assertSucceeds(updateDoc(doc(alice, 'chats/legacy-phone-chat'), {
+      participants: ['alice', '+971501234567'],
+      participantUids: ['alice', 'phone-user'],
+      participantUid1: 'alice',
+      participantUid2: 'phone-user',
+      updatedAt: new Date(),
+    }));
 
     // Public profile cannot leak an E.164 phone in a hidden username or fields.
     await assertSucceeds(setDoc(doc(alice, 'publicProfiles/alice'), {
