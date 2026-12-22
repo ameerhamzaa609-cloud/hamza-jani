@@ -334,7 +334,7 @@ async function main() {
     const aliceChats = await assertSucceeds(getDocs(query(
       collection(alice, 'chats'), or(where('participantUid1', '==', 'alice'), where('participantUid2', '==', 'alice'))
     )));
-    if (aliceChats.size !== 3) throw new Error('Chats query did not return all three of Alice\'s participant chats.');
+    if (aliceChats.size !== 4) throw new Error('Chats query did not return all four of Alice\'s participant chats.');
     await assertSucceeds(getDocs(query(
       collection(bob, 'chats'), or(where('participantUid1', '==', 'bob'), where('participantUid2', '==', 'bob'))
     )));
