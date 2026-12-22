@@ -137,6 +137,8 @@ async function main() {
     // Private account records: owner-only; verified legacy claim is one-time.
     await assertSucceeds(getDoc(doc(alice, 'users/alice')));
     await assertFails(getDoc(doc(bob, 'users/alice')));
+    await assertSucceeds(getDoc(doc(alice, 'privateUsers/alice')));
+    await assertFails(getDoc(doc(bob, 'privateUsers/alice')));
     const aliceOwnUserQuery = await assertSucceeds(getDocs(query(
       collection(alice, 'users'), where('uid', '==', 'alice')
     )));
