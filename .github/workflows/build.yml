@@ -6,6 +6,7 @@ on:
     branches:
       - main
       - fix/one-way-video-rendering
+      - 'fix/**'
   pull_request:
     branches:
       - main
