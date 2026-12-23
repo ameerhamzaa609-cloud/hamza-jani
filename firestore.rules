@@ -30,15 +30,33 @@ service cloud.firestore {
           || newData.participantUid2 == oldData.participantUid2);
     }
 
-    // A legacy chat may contain usernames/phone-number document IDs in
-    // participants but no UID array. Permit only a one-time secure backfill
-    // when each supplied UID matches the corresponding users/{participant}
-    // account record and the signed-in user is one of the two participants.
+    // Legacy participant labels may be usernames or phone numbers. Resolve
+    // them only through trusted, UID-owned account records; never trust the
+    // display label itself as proof of identity.
     function legacyUserDocumentMatches(uid, participantName) {
       return uid is string
         && participantName is string
-        && exists(/databases/$(database)/documents/users/$(participantName))
-        && get(/databases/$(database)/documents/users/$(participantName)).data.uid == uid;
+        && (
+          (
+            exists(/databases/$(database)/documents/users/$(participantName))
+            && get(/databases/$(database)/documents/users/$(participantName)).data.uid == uid
+          )
+          || (
+            exists(/databases/$(database)/documents/usernameDirectory/$(participantName))
+            && get(/databases/$(database)/documents/usernameDirectory/$(participantName)).data.uid == uid
+          )
+          || (
+            exists(/databases/$(database)/documents/publicProfiles/$(uid))
+            && (
+              get(/databases/$(database)/documents/publicProfiles/$(uid)).data.username == participantName
+              || get(/databases/$(database)/documents/publicProfiles/$(uid)).data.displayName == participantName
+            )
+          )
+          || (
+            exists(/databases/$(database)/documents/emailDirectory/$(participantName))
+            && get(/databases/$(database)/documents/emailDirectory/$(participantName)).data.uid == uid
+          )
+        );
     }
 
     function canBackfillLegacyChat(oldData, newData) {
@@ -67,14 +85,8 @@ service cloud.firestore {
         && data.participants is list
         && data.participants.size() == 2
         && (
-          (
-            exists(/databases/$(database)/documents/users/$(data.participants[0]))
-            && get(/databases/$(database)/documents/users/$(data.participants[0])).data.uid == request.auth.uid
-          )
-          || (
-            exists(/databases/$(database)/documents/users/$(data.participants[1]))
-            && get(/databases/$(database)/documents/users/$(data.participants[1])).data.uid == request.auth.uid
-          )
+          legacyUserDocumentMatches(request.auth.uid, data.participants[0])
+          || legacyUserDocumentMatches(request.auth.uid, data.participants[1])
         );
     }
 
