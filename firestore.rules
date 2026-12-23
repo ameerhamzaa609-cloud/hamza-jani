@@ -8,7 +8,9 @@ service cloud.firestore {
     // Keep the query authorization expression direct so Firestore can prove
     // participantUids array-contains queries are restricted to the caller.
     function isUidParticipant(data) {
-      return signedIn() && request.auth.uid in data.participantUids;
+      return signedIn()
+        && data.get('participantUids', []) is list
+        && request.auth.uid in data.get('participantUids', []);
     }
 
     function ownsUser(data) {
@@ -225,7 +227,14 @@ service cloud.firestore {
     match /chats/{chatId} {
       // Direct reads may support legacy username-based chats. Collection
       // queries are authorized only when participantUids contains the caller.
-      allow get: if isChatParticipant(resource.data);
+      // The chat screen checks whether a chat document exists before creating it.
+      // Allow signed-in users to read a missing document; existing chats remain
+      // readable only by their verified participants.
+      allow get: if signedIn()
+        && (
+          !exists(/databases/$(database)/documents/chats/$(chatId))
+          || isChatParticipant(resource.data)
+        );
       allow list: if signedIn() && request.auth.uid in resource.data.participantUids;
       allow create: if isUidParticipant(request.resource.data)
         && request.resource.data.participantUids.size() == 2;
