@@ -488,7 +488,7 @@ class HamzaJaniApp extends StatefulWidget {
   State<HamzaJaniApp> createState() => _HamzaJaniAppState();
 }
 
-class _HamzaJaniAppState extends State<HamzaJaniApp> {
+class _HamzaJaniAppState extends State<HamzaJaniApp> with WidgetsBindingObserver {
   bool _ready = false;
   bool _starting = false;
   String? _startupError;
@@ -496,7 +496,38 @@ class _HamzaJaniAppState extends State<HamzaJaniApp> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _initializeApp();
+    _syncScreenWakeLock(WidgetsBinding.instance.lifecycleState);
+  }
+
+  // Keep the display awake only while Hamza Jani is in the foreground.
+  // Android's normal screen timeout resumes as soon as the app is backgrounded.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _syncScreenWakeLock(state);
+  }
+
+  void _syncScreenWakeLock(AppLifecycleState? state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(WakelockPlus.enable().catchError((Object e) {
+        debugPrint('Could not keep app screen awake: $e');
+      }));
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      unawaited(WakelockPlus.disable().catchError((Object e) {
+        debugPrint('Could not release app screen wake lock: $e');
+      }));
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    unawaited(WakelockPlus.disable().catchError((Object e) {
+      debugPrint('Could not release app screen wake lock: $e');
+    }));
+    super.dispose();
   }
 
   Future<void> _initializeApp() async {
@@ -6245,11 +6276,8 @@ class _CallScreenState extends State<CallScreen> {
   }
 
   Future<void> _disableCallScreenWakeLock() async {
-    try {
-      await WakelockPlus.disable();
-    } catch (e) {
-      debugPrint('Could not release call screen wake lock: $e');
-    }
+    // The app-level lifecycle observer owns the wake lock. Keep it enabled
+    // when a call screen closes because the app is still in the foreground.
   }
 
   Future<void> _init() async {
