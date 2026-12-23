@@ -5256,43 +5256,64 @@ class PublicUserProfileScreen extends StatelessWidget {
           final data = snapshot.data?.data() ?? <String, dynamic>{};
           final displayName = (data['displayName'] ?? fallbackName).toString().trim();
           final username = (data['username'] ?? '').toString().trim();
+          final legacyProfileKey = username.isNotEmpty ? username : fallbackName;
           final about = (data['about'] ?? 'Hey there! I am using Hamza Jani.').toString();
-          final coverUrl = (data['coverPhotoUrl'] ?? '').toString().trim();
-          final photoUrl = (data['photoUrl'] ?? '').toString().trim();
+          final coverUrl = (data['coverPhotoUrl'] ?? data['coverUrl'] ?? '').toString().trim();
+          final photoUrl = (data['photoUrl'] ?? data['photoURL'] ?? data['avatarUrl'] ?? '').toString().trim();
           return ListView(
             padding: const EdgeInsets.all(18),
             children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(18),
-                child: Container(
-                  height: 172,
-                  width: double.infinity,
-                  decoration: coverUrl.startsWith('https://')
-                      ? BoxDecoration(
-                          color: const Color(0xFF242424),
-                          image: DecorationImage(image: NetworkImage(coverUrl), fit: BoxFit.cover),
-                        )
-                      : const BoxDecoration(color: Color(0xFF242424)),
-                  child: coverUrl.startsWith('https://')
-                      ? null
-                      : const Center(
-                          child: Text('No cover photo', style: TextStyle(color: Colors.white54)),
-                        ),
-                ),
+              FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                future: coverUrl.isEmpty
+                    ? FirebaseFirestore.instance.collection('users').doc(legacyProfileKey).get()
+                    : null,
+                builder: (context, legacySnapshot) {
+                  final legacy = legacySnapshot.data?.data() ?? <String, dynamic>{};
+                  final legacyCover = (legacy['coverPhotoUrl'] ?? legacy['coverUrl'] ?? '').toString().trim();
+                  final visibleCover = coverUrl.isNotEmpty ? coverUrl : legacyCover;
+                  return ClipRRect(
+                    borderRadius: BorderRadius.circular(18),
+                    child: Container(
+                      height: 172,
+                      width: double.infinity,
+                      decoration: visibleCover.startsWith('https://')
+                          ? BoxDecoration(
+                              color: const Color(0xFF242424),
+                              image: DecorationImage(image: NetworkImage(visibleCover), fit: BoxFit.cover),
+                            )
+                          : const BoxDecoration(color: Color(0xFF242424)),
+                      child: visibleCover.startsWith('https://')
+                          ? null
+                          : const Center(
+                              child: Text('No cover photo', style: TextStyle(color: Colors.white54)),
+                            ),
+                    ),
+                  );
+                },
               ),
               const SizedBox(height: 18),
-              Center(
-                child: CircleAvatar(
-                  radius: 48,
-                  backgroundColor: const Color(0xFF332A16),
-                  backgroundImage: photoUrl.startsWith('https://') ? NetworkImage(photoUrl) : null,
-                  child: photoUrl.startsWith('https://')
-                      ? null
-                      : Text(
-                          displayName.isNotEmpty ? displayName[0].toUpperCase() : '?',
-                          style: const TextStyle(color: Color(0xFFD4AF37), fontSize: 34),
-                        ),
-                ),
+              FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                future: photoUrl.isEmpty
+                    ? FirebaseFirestore.instance.collection('users').doc(legacyProfileKey).get()
+                    : null,
+                builder: (context, legacySnapshot) {
+                  final legacy = legacySnapshot.data?.data() ?? <String, dynamic>{};
+                  final legacyPhoto = (legacy['photoUrl'] ?? legacy['photoURL'] ?? legacy['avatarUrl'] ?? '').toString().trim();
+                  final visiblePhoto = photoUrl.isNotEmpty ? photoUrl : legacyPhoto;
+                  return Center(
+                    child: CircleAvatar(
+                      radius: 48,
+                      backgroundColor: const Color(0xFF332A16),
+                      backgroundImage: visiblePhoto.startsWith('https://') ? NetworkImage(visiblePhoto) : null,
+                      child: visiblePhoto.startsWith('https://')
+                          ? null
+                          : Text(
+                              displayName.isNotEmpty ? displayName[0].toUpperCase() : '?',
+                              style: const TextStyle(color: Color(0xFFD4AF37), fontSize: 34),
+                            ),
+                    ),
+                  );
+                },
               ),
               const SizedBox(height: 14),
               Center(
@@ -5642,16 +5663,25 @@ class _ProfileScreenState extends State<ProfileScreen> {
         debugPrint('Legacy private profile read skipped: $e');
       }
 
-      final publicCover = (publicData['coverPhotoUrl'] ?? '').toString().trim();
-      final legacyCover = (userData['coverPhotoUrl'] ?? '').toString().trim();
+      final publicCover = (publicData['coverPhotoUrl'] ?? publicData['coverUrl'] ?? '').toString().trim();
+      final legacyCover = (userData['coverPhotoUrl'] ?? userData['coverUrl'] ?? '').toString().trim();
+      final publicPhoto = (publicData['photoUrl'] ?? publicData['photoURL'] ?? publicData['avatarUrl'] ?? '').toString().trim();
+      final legacyPhoto = (userData['photoUrl'] ?? userData['photoURL'] ?? userData['avatarUrl'] ?? user.photoURL ?? '').toString().trim();
+      final profileRepair = <String, dynamic>{'uid': user.uid};
       if (publicCover.isEmpty && legacyCover.startsWith('https://')) {
+        profileRepair['coverPhotoUrl'] = legacyCover;
+      }
+      if (publicPhoto.isEmpty && legacyPhoto.startsWith('https://')) {
+        profileRepair['photoUrl'] = legacyPhoto;
+      }
+      if (profileRepair.length > 1) {
         await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid)
-            .set({'uid': user.uid, 'coverPhotoUrl': legacyCover}, SetOptions(merge: true));
+            .set(profileRepair, SetOptions(merge: true));
       }
 
       final data = <String, dynamic>{...userData, ...publicData};
       _name.text = (data['displayName'] ?? data['username'] ?? user.displayName ?? widget.myName).toString();
-      _photo = (data['photoUrl'] ?? user.photoURL)?.toString();
+      _photo = (data['photoUrl'] ?? data['photoURL'] ?? data['avatarUrl'] ?? user.photoURL)?.toString();
       _coverPhoto = publicCover.startsWith('https://') ? publicCover
           : (legacyCover.startsWith('https://') ? legacyCover : null);
       _phone = (data['phoneNumber'] ?? user.phoneNumber)?.toString();
@@ -5756,28 +5786,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
       final publicUsername = isPhoneUsername && !_discoverable
           ? 'user_${user.uid.substring(0, 8)}'
           : widget.myName;
-      await _userRef.set({
-        'uid': user.uid,
-        'username': publicUsername,
-        'displayName': name,
-        'displayNameLower': name.toLowerCase(),
-        'photoUrl': _photo,
-        'coverPhotoUrl': _coverPhoto,
-        'discoverableByPhone': _discoverable,
-        if (_discoverable && _phone != null) 'phoneNumber': _phone,
-        if (_discoverable && phoneDigits != null && phoneDigits.isNotEmpty)
-          'phoneSearch': phoneDigits,
-        if (!_discoverable) 'phoneNumber': FieldValue.delete(),
-        if (!_discoverable) 'phoneSearch': FieldValue.delete(),
-      }, SetOptions(merge: true));
-      await FirebaseFirestore.instance.collection('privateUsers').doc(user.uid)
-          .set({if (_phone != null) 'phoneNumber': _phone}, SetOptions(merge: true));
       await _publicRef!.set({
         'uid': user.uid,
         'username': publicUsername,
         'displayName': name,
         'displayNameLower': name.toLowerCase(),
         'photoUrl': _photo,
+        'coverPhotoUrl': _coverPhoto,
         'discoverableByPhone': _discoverable,
         'online': true,
         if (_discoverable && _phone != null) 'phoneNumber': _phone,
@@ -5786,6 +5801,32 @@ class _ProfileScreenState extends State<ProfileScreen> {
         if (!_discoverable) 'phoneNumber': FieldValue.delete(),
         if (!_discoverable) 'phoneSearch': FieldValue.delete(),
       }, SetOptions(merge: true));
+      // The public profile is authoritative for other users. Keep the older
+      // username-keyed record in sync when its rules permit, but never let a
+      // legacy write failure prevent public profile photos from being saved.
+      try {
+        await _userRef.set({
+          'uid': user.uid,
+          'username': publicUsername,
+          'displayName': name,
+          'displayNameLower': name.toLowerCase(),
+          'photoUrl': _photo,
+          'coverPhotoUrl': _coverPhoto,
+          'discoverableByPhone': _discoverable,
+          if (_discoverable && _phone != null) 'phoneNumber': _phone,
+          if (_discoverable && phoneDigits != null && phoneDigits.isNotEmpty) 'phoneSearch': phoneDigits,
+          if (!_discoverable) 'phoneNumber': FieldValue.delete(),
+          if (!_discoverable) 'phoneSearch': FieldValue.delete(),
+        }, SetOptions(merge: true));
+      } catch (e) {
+        debugPrint('Legacy profile sync skipped: $e');
+      }
+      try {
+        await FirebaseFirestore.instance.collection('privateUsers').doc(user.uid)
+            .set({if (_phone != null) 'phoneNumber': _phone}, SetOptions(merge: true));
+      } catch (e) {
+        debugPrint('Private phone sync skipped: $e');
+      }
       // Keep both exact-key discovery directories in sync with profile edits.
       // Otherwise changing a display name/photo or repairing an older profile
       // can leave the username directory pointing at stale profile data.
@@ -5880,9 +5921,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
       if (url == null) throw StateError('Photo upload failed. Please try again.');
       final user = _user;
       if (user == null) throw StateError('Please sign in again.');
-      await _userRef.set({'photoUrl': url}, SetOptions(merge: true));
       await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid)
-          .set({'photoUrl': url}, SetOptions(merge: true));
+          .set({'uid': user.uid, 'photoUrl': url}, SetOptions(merge: true));
+      try {
+        await _userRef.set({'photoUrl': url}, SetOptions(merge: true));
+      } catch (e) {
+        debugPrint('Legacy profile photo sync skipped: $e');
+      }
       final verifiedEmail = user.email?.trim().toLowerCase();
       if (verifiedEmail != null && verifiedEmail.isNotEmpty && user.emailVerified) {
         await FirebaseFirestore.instance.collection('emailDirectory').doc(verifiedEmail)
