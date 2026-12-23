@@ -2144,7 +2144,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   String? _contactsError;
   List<Map<String, dynamic>> _matchedContacts = [];
   List<Map<String, dynamic>> _savedPhoneContacts = [];
-  Map<String, String> _contactNamesByUid = {};
   Future<String>? _ownChatUsernameFuture;
   Timer? _presenceHeartbeat;
   StreamSubscription<User?>? _authStatePushSub;
@@ -3219,7 +3218,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           _contactsPermissionDenied = true;
           _matchedContacts = [];
           _savedPhoneContacts = [];
-          _contactNamesByUid = {};
         });
         return;
       }
@@ -3326,7 +3324,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _savedPhoneContacts = desired.values.toList()
           ..sort((a, b) => (a['name'] ?? '').toString().toLowerCase()
               .compareTo((b['name'] ?? '').toString().toLowerCase()));
-        _contactNamesByUid = names;
       });
     } on FirebaseFunctionsException catch (e) {
       if (mounted) setState(() => _contactsError =
@@ -3336,22 +3333,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     } finally {
       if (mounted) setState(() => _contactsLoading = false);
     }
-  }
-
-  Future<void> _saveContactSearchResult(Map<String, dynamic> person) async {
-    final user = FirebaseAuth.instance.currentUser;
-    if (user == null) throw StateError('Please sign in again.');
-    final uid = (person['uid'] ?? '').toString();
-    final username = (person['username'] ?? '').toString().trim().toLowerCase();
-    final candidate = _search.trim().toLowerCase();
-    final email = RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(candidate) ? candidate : '';
-    if (uid.isEmpty || uid == user.uid || username.isEmpty) throw StateError('This account does not have a complete public profile yet.');
-    await FirebaseFirestore.instance.collection('savedContacts').doc(user.uid).collection('contacts').doc(uid).set({
-      if (email.isNotEmpty) 'contactType': 'email', if (email.isNotEmpty) 'email': email,
-      'uid': uid, 'username': username, 'name': (person['displayName'] ?? username).toString(),
-      if ((person['photoUrl'] ?? '').toString().startsWith('https://')) 'photoUrl': person['photoUrl'],
-      'createdAt': FieldValue.serverTimestamp(),
-    }, SetOptions(merge: true));
   }
 
   Widget _usersList() {
