@@ -3586,13 +3586,21 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 future: profileFuture,
                 builder: (context, profile) {
                   final p = profile.data?.data() ?? <String, dynamic>{};
-                  final photo = (p['photoUrl'] ?? p['photoURL'] ?? p['avatarUrl'] ?? '').toString();
-                  return CircleAvatar(
-                    radius: 29,
-                    backgroundColor: const Color(0xFF332A16),
-                    backgroundImage: photo.startsWith('http') ? NetworkImage(photo) : null,
-                    child: photo.startsWith('http') ? null : Text(other.isNotEmpty ? other[0].toUpperCase() : '?',
-                      style: const TextStyle(color: Color(0xFFD4AF37), fontSize: 21, fontWeight: FontWeight.bold)),
+                  final profilePhoto = (p['photoUrl'] ?? p['photoURL'] ?? p['avatarUrl'] ?? '').toString().trim();
+                  return FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                    future: savedContactFuture,
+                    builder: (context, contact) {
+                      final cachedPhoto = (contact.data?.data()?['photoUrl'] ?? '').toString().trim();
+                      final photo = profilePhoto.isNotEmpty ? profilePhoto : cachedPhoto;
+                      return CircleAvatar(
+                        radius: 29,
+                        backgroundColor: const Color(0xFF332A16),
+                        backgroundImage: photo.startsWith('http') ? NetworkImage(photo) : null,
+                        child: photo.startsWith('http') ? null : Text(
+                          other.isNotEmpty ? other[0].toUpperCase() : '?',
+                          style: const TextStyle(color: Color(0xFFD4AF37), fontSize: 21, fontWeight: FontWeight.bold)),
+                      );
+                    },
                   );
                 },
               ),
