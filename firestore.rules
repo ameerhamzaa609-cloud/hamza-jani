@@ -7,8 +7,8 @@ service cloud.firestore {
 
     function isUidParticipant(data) {
       return signedIn()
-        && data.participantUids is list
-        && data.participantUids.hasAny([request.auth.uid]);
+        && data.get('participantUids', []) is list
+        && data.get('participantUids', []).hasAny([request.auth.uid]);
     }
 
     // The two scalar fields support Firestore list-query authorization.
@@ -34,17 +34,16 @@ service cloud.firestore {
       return signedIn() && data.uid == request.auth.uid;
     }
 
+    // Legacy username-keyed profiles can only be claimed by the verified
+    // email account whose address maps to that username. Phone authentication
+    // is not an account identity path.
     function canClaimLegacyUser(userId, data) {
       return signedIn()
+        && request.auth.token.get('email_verified', false) == true
+        && request.auth.token.get('email', '') != ''
         && !('uid' in data)
         && request.resource.data.uid == request.auth.uid
-        && (
-          (request.auth.token.phone_number != null
-            && (request.auth.token.phone_number == userId
-              || request.auth.token.phone_number == data.phoneNumber))
-          || (request.auth.token.email != null
-            && request.auth.token.email == userId + '@hamzajani.app')
-        );
+        && request.auth.token.email == userId + '@hamzajani.app';
     }
 
     match /users/{userId} {
@@ -138,7 +137,14 @@ service cloud.firestore {
     }
 
     match /chats/{chatId} {
-      allow get: if isUidParticipant(resource.data);
+      // The chat screen creates a new deterministic chat with set(merge).
+      // Permit checking a missing document; existing chats remain private
+      // to their authenticated UID participants.
+      allow get: if signedIn()
+        && (
+          !exists(/databases/$(database)/documents/chats/$(chatId))
+          || isUidParticipant(resource.data)
+        );
       allow list: if signedIn()
         && (resource.data.participantUid1 == request.auth.uid
           || resource.data.participantUid2 == request.auth.uid);
