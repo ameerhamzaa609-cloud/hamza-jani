@@ -352,25 +352,14 @@ Future<void> _firebaseBgHandler(RemoteMessage msg) async {
   final isGroupCall = type == 'group_call' || data.containsKey('groupCallId');
   if (!isMessage && !isCall && !isGroupCall) return;
 
-  // FCM can deliver a call push after the recipient has been offline.
-  // Re-check the live Firestore call before showing any ringing notification.
-  if (isCall) {
-    final callId = (data['callId'] ?? '').toString();
-    if (callId.isEmpty) return;
-    try {
-      final call = await _readIncomingCallWithRetry(callId);
-      final callData = call.data();
-      if (!call.exists || callData == null ||
-          callData['status'] != 'calling' || !_isFreshIncomingCall(callData)) {
-        await localNotif.cancel(_callNotificationId(callId));
-        return;
-      }
-    } catch (e) {
-      // Fail closed: never replay an old call when its current state cannot be verified.
-      debugPrint('Skipping unverified incoming-call push: $e');
-      return;
-    }
-  }
+  // FCM call pushes are sent only by the authenticated Cloudflare worker
+  // after it verifies the caller and the live Firestore call document.
+  // Do not re-read Firestore here: FirebaseAuth is not reliably restored in
+  // Android's terminated-app background isolate, so participant-only rules
+  // can reject the read and silently drop the incoming-call alert.
+  // The push has a short server-side TTL; the app re-verifies call status
+  // and freshness when the user opens the incoming-call screen.
+  if (isCall && (data['callId'] ?? '').toString().isEmpty) return;
 
   if (isGroupCall) {
     final groupCallId = (data['groupCallId'] ?? '').toString();
