@@ -184,6 +184,12 @@ service cloud.firestore {
         && resource.data.uid == request.auth.uid;
     }
 
+    function legacyProfileMatchesName(profile, names) {
+      return (profile.get('username', '') is string && profile.get('username', '') in names)
+        || (profile.get('phoneNumber', '') is string && profile.get('phoneNumber', '') in names)
+        || (profile.get('phoneSearch', '') is string && profile.get('phoneSearch', '') in names);
+    }
+
     function canUpgradeLegacyChat() {
       let ids = request.resource.data.get('participantUids', []);
       let names = resource.data.get('participants', []);
@@ -197,8 +203,8 @@ service cloud.firestore {
         && ids is list
         && ids.size() == 2
         && request.auth.uid in ids
-        && ownProfile.username in names
-        && otherProfile.username in names
+        && legacyProfileMatchesName(ownProfile, names)
+        && legacyProfileMatchesName(otherProfile, names)
         && request.resource.data.participants == names
         && request.resource.data.get('participantUid1', '') == ids[0]
         && request.resource.data.get('participantUid2', '') == ids[1]
