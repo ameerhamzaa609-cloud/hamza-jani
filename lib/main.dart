@@ -3270,18 +3270,39 @@ class _ChatScreenState extends State<ChatScreen> {
         MapEntry(widget.myName.trim().toLowerCase(), me.uid),
         MapEntry(widget.otherName.trim().toLowerCase(), otherUid),
       ]..sort((a, b) => a.key.compareTo(b.key));
-      await FirebaseFirestore.instance.collection('chats').doc(chatId).set({
-        'participants': ordered.map((entry) => entry.key).toList(),
-        'participantUids': ordered.map((entry) => entry.value).toList(),
-        'participantUid1': ordered[0].value,
-        'participantUid2': ordered[1].value,
-        'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true)).timeout(
+      final chatRef = FirebaseFirestore.instance.collection('chats').doc(chatId);
+      final existingChat = await chatRef.get().timeout(
         const Duration(seconds: 12),
         onTimeout: () => throw TimeoutException(
           'Chat setup timed out. Check your connection and try again.',
         ),
       );
+      final existingData = existingChat.data() ?? <String, dynamic>{};
+      final existingUids = (existingData['participantUids'] as List?)
+          ?.map((value) => value.toString()).toList() ?? <String>[];
+      if (existingChat.exists && existingUids.length == 2) {
+        // Existing UID-based chats have an immutable participant pair.
+        // Do not rewrite legacy display names or reorder their UID array:
+        // either change would be rejected by the Firestore update rules.
+        if (!existingUids.contains(me.uid) || !existingUids.contains(otherUid)) {
+          throw StateError('This chat is linked to a different account pair. No data was changed.');
+        }
+      } else {
+        // New chats are created with UID identity. Legacy chats are upgraded
+        // only when they do not yet have participantUids.
+        await chatRef.set({
+          'participants': ordered.map((entry) => entry.key).toList(),
+          'participantUids': ordered.map((entry) => entry.value).toList(),
+          'participantUid1': ordered[0].value,
+          'participantUid2': ordered[1].value,
+          'updatedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true)).timeout(
+          const Duration(seconds: 12),
+          onTimeout: () => throw TimeoutException(
+            'Chat setup timed out. Check your connection and try again.',
+          ),
+        );
+      }
       if (mounted) {
         setState(() {
           _chatReady = true;
