@@ -92,16 +92,18 @@ class MainActivity : FlutterFragmentActivity() {
 
     private fun getSetupStatus(): Map<String, Boolean> {
         val notificationManager = getSystemService(NotificationManager::class.java)
+        val systemNotificationsEnabled = Build.VERSION.SDK_INT < 24 ||
+            notificationManager?.areNotificationsEnabled() == true
         val notifications = if (Build.VERSION.SDK_INT >= 33) {
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED
         } else {
-            notificationManager?.areNotificationsEnabled() == true
+            systemNotificationsEnabled
         }
         val fullScreen = Build.VERSION.SDK_INT < 34 || (notificationManager?.canUseFullScreenIntent() == true)
         val powerManager = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
         val batteryUnrestricted = Build.VERSION.SDK_INT < 23 || powerManager.isIgnoringBatteryOptimizations(packageName)
         return mapOf(
-            "notifications" to (notifications && notificationManager?.areNotificationsEnabled() != false),
+            "notifications" to (notifications && systemNotificationsEnabled),
             "fullScreen" to fullScreen,
             "microphone" to (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED),
             "camera" to (checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED),
