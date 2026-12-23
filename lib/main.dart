@@ -1703,6 +1703,166 @@ class _CommunityChatScreenState extends State<CommunityChatScreen> {
   }
 }
 
+// ===== NOTIFICATION & CALL SETUP =====
+class NotificationCallSetupScreen extends StatefulWidget {
+  const NotificationCallSetupScreen({super.key});
+  @override
+  State<NotificationCallSetupScreen> createState() => _NotificationCallSetupScreenState();
+}
+
+class _NotificationCallSetupScreenState extends State<NotificationCallSetupScreen> with WidgetsBindingObserver {
+  Map<String, dynamic> _status = {};
+  bool _loading = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _refresh();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refresh();
+  }
+
+  Future<void> _refresh() async {
+    if (_loading) return;
+    setState(() { _loading = true; _error = null; });
+    try {
+      final result = await _callAlertChannel.invokeMapMethod<String, dynamic>('getSetupStatus');
+      if (mounted) setState(() => _status = result ?? {});
+    } catch (e) {
+      if (mounted) setState(() => _error = 'Could not check Android settings: $e');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _requestPermissions() async {
+    setState(() { _loading = true; _error = null; });
+    try {
+      await FirebaseMessaging.instance.requestPermission(alert: true, badge: true, sound: true);
+      await _callAlertChannel.invokeMethod<dynamic>('requestSetupPermissions');
+      if (mounted) await _refresh();
+    } catch (e) {
+      if (mounted) setState(() { _error = 'Permission request could not be completed: $e'; _loading = false; });
+    }
+  }
+
+  Future<void> _openAndroidSetting(String method) async {
+    try {
+      await _callAlertChannel.invokeMethod<dynamic>(method);
+    } catch (e) {
+      if (mounted) setState(() => _error = 'Could not open Android settings: $e');
+    }
+  }
+
+  bool _yes(String key) => _status[key] == true;
+
+  Widget _statusRow(IconData icon, String title, String detail, bool ready) {
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+      leading: Icon(icon, color: const Color(0xFFD4AF37)),
+      title: Text(title, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+      subtitle: Text(detail, style: const TextStyle(color: Colors.white60)),
+      trailing: Icon(ready ? Icons.check_circle : Icons.warning_amber_rounded,
+          color: ready ? Colors.greenAccent : Colors.orangeAccent),
+    );
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final notifications = _yes('notifications');
+    final fullScreen = _yes('fullScreen');
+    final microphone = _yes('microphone');
+    final camera = _yes('camera');
+    final battery = _yes('batteryUnrestricted');
+    return Scaffold(
+      backgroundColor: const Color(0xFF101010),
+      appBar: AppBar(
+        title: const Text('Set up notifications & calls'),
+        backgroundColor: const Color(0xFF101010),
+        foregroundColor: const Color(0xFFD4AF37),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(18, 12, 18, 28),
+        children: [
+          const Text(
+            'Complete these checks so Hamza Jani can alert you about messages and incoming calls.',
+            style: TextStyle(color: Colors.white70, height: 1.45),
+          ),
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(color: const Color(0xFF242424), borderRadius: BorderRadius.circular(18)),
+            child: Column(children: [
+              _statusRow(Icons.notifications_active, 'Notifications',
+                  notifications ? 'Android notifications are enabled.' : 'Allow Hamza Jani notifications in Android.', notifications),
+              const Divider(color: Color(0xFF414141)),
+              _statusRow(Icons.call, 'Full-screen incoming calls',
+                  fullScreen ? 'Android allows full-screen call alerts.' : 'Special Android approval is still needed.', fullScreen),
+              const Divider(color: Color(0xFF414141)),
+              _statusRow(Icons.mic, 'Microphone',
+                  microphone ? 'Microphone permission is allowed.' : 'Needed for voice and video calls.', microphone),
+              const Divider(color: Color(0xFF414141)),
+              _statusRow(Icons.videocam, 'Camera',
+                  camera ? 'Camera permission is allowed.' : 'Needed for video calls.', camera),
+              const Divider(color: Color(0xFF414141)),
+              _statusRow(Icons.battery_charging_full, 'Background activity',
+                  battery ? 'Battery optimization is not restricting the app.' : 'Battery or device background limits may delay alerts.', battery),
+            ]),
+          ),
+          if (_loading) const Padding(
+            padding: EdgeInsets.all(12),
+            child: Center(child: CircularProgressIndicator(color: Color(0xFFD4AF37))),
+          ),
+          if (_error != null) Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Text(_error!, style: const TextStyle(color: Colors.orangeAccent)),
+          ),
+          const SizedBox(height: 14),
+          ElevatedButton.icon(
+            onPressed: _loading ? null : _requestPermissions,
+            icon: const Icon(Icons.verified_user),
+            label: const Text('ALLOW BASIC PERMISSIONS'),
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFD4AF37), foregroundColor: Colors.black, minimumSize: const Size.fromHeight(48)),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: () => _openAndroidSetting('openNotificationSettings'),
+            icon: const Icon(Icons.notifications),
+            label: const Text('OPEN NOTIFICATION SETTINGS'),
+          ),
+          OutlinedButton.icon(
+            onPressed: () => _openAndroidSetting('openFullScreenIntentSettings'),
+            icon: const Icon(Icons.open_in_full),
+            label: const Text('ALLOW FULL-SCREEN CALLS'),
+          ),
+          OutlinedButton.icon(
+            onPressed: () => _openAndroidSetting('openBatterySettings'),
+            icon: const Icon(Icons.battery_saver),
+            label: const Text('CHECK BATTERY & BACKGROUND SETTINGS'),
+          ),
+          const SizedBox(height: 10),
+          const Text(
+            'Some Android and Realme settings must be approved by you. If battery or Auto-launch controls are shown, allow Hamza Jani to run in the background. Android does not let apps silently change these protected settings.',
+            style: TextStyle(color: Colors.white54, fontSize: 12, height: 1.45),
+          ),
+          TextButton.icon(onPressed: _loading ? null : _refresh, icon: const Icon(Icons.refresh), label: const Text('REFRESH CHECKS')),
+        ],
+      ),
+    );
+  }
+}
+
 // ===== SETTINGS =====
 class SettingsScreen extends StatefulWidget {
   final String myName;
@@ -1862,6 +2022,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     ));
     if (show('Test ringtone')) primary.add(_tile(Icons.music_note, 'Test ringtone', subtitle: 'Play the incoming ringtone for 8 seconds', onTap: _testRingtone));
     if (show('Lock-screen call alerts')) primary.add(_tile(Icons.call, 'Lock-screen call alerts', subtitle: 'Allow incoming calls to open full screen when your phone is locked', onTap: _enableFullScreenCallAlerts));
+    if (show('Set up notifications and calls')) primary.add(_tile(Icons.notifications_active_outlined, 'Set up notifications & calls', subtitle: 'Check notifications, call alerts, microphone, camera and background access', onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const NotificationCallSetupScreen()))));
     if (show('Account')) primary.add(_tile(Icons.key_outlined, 'Account', onTap: _showAccount));
     if (show('Privacy')) primary.add(_tile(Icons.lock_outline, 'Privacy', onTap: () =>
       Navigator.push(context, MaterialPageRoute(builder: (_) => PrivacySettingsScreen(myName: widget.myName)))));
