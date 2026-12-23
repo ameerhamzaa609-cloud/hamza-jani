@@ -751,6 +751,10 @@ Future<void> _publishVerifiedEmailProfile(User user) async {
   final publicRef = db.collection('publicProfiles').doc(verifiedUser.uid);
   final emailDirectoryRef = db.collection('emailDirectory').doc(email);
 
+  // The signed-in owner publishes only their verified email to the public
+  // profile so other authenticated users can see consistent profile details.
+  await publicRef.set({'uid': verifiedUser.uid, 'email': email}, SetOptions(merge: true));
+
   // Repair older verified accounts too: some have a legacy users/{username}
   // record but no publicProfiles/{uid} or pendingUsername. The owner can read
   // their own legacy record by UID under the Firestore rules.
