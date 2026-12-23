@@ -4275,13 +4275,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ),
             );
       if (otherUid == me.uid) throw StateError('You cannot call your own account.');
-      // Read only our own private block list. Firestore rules independently
-      // reject call creation if either participant has blocked the other.
-      final myPrivate = await FirebaseFirestore.instance.collection('privateUsers').doc(me.uid).get();
-      final myBlocked = (myPrivate.data()?['blockedUids'] as List?)?.map((v) => v.toString()).toSet() ?? <String>{};
-      if (myBlocked.contains(otherUid)) {
-        throw StateError('This call cannot be started because one of the users has blocked the other.');
-      }
+      // Block checks are enforced atomically by Firestore security rules
+      // for both participants. Avoid a separate privateUsers read here.
       debugPrint('Call setup: resolved callee UID; creating Firestore call $callId.');
       await FirebaseFirestore.instance.collection('calls').doc(callId).set({
         'caller': myName, 'callee': other, 'participants': [myName, other],
@@ -4763,13 +4758,8 @@ class _ChatScreenState extends State<ChatScreen> {
       if (me == null) throw StateError('Please sign in again.');
       final otherUid = await _otherUidFuture;
       if (otherUid == me.uid) throw StateError('You cannot call your own account.');
-      // Read only our own private block list. Firestore rules independently
-      // reject messages/calls if either participant has blocked the other.
-      final myPrivate = await FirebaseFirestore.instance.collection('privateUsers').doc(me.uid).get();
-      final myBlocked = (myPrivate.data()?['blockedUids'] as List?)?.map((v) => v.toString()).toSet() ?? <String>{};
-      if (myBlocked.contains(otherUid)) {
-        throw StateError('This call cannot be started because one of the users has blocked the other.');
-      }
+      // Block checks are enforced atomically by Firestore security rules
+      // for both participants. Avoid a separate privateUsers read here.
       debugPrint('Chat call setup: resolved callee UID; creating Firestore call $callId.');
       await FirebaseFirestore.instance.collection('calls').doc(callId).set({
         'caller': widget.myName,
@@ -4815,13 +4805,8 @@ class _ChatScreenState extends State<ChatScreen> {
       final me = FirebaseAuth.instance.currentUser;
       if (me == null) throw StateError('Please sign in again.');
       final otherUid = await _otherUidFuture;
-      // Read only our own private block list. Firestore rules enforce
-      // blocks set by either participant when the message is written.
-      final myPrivate = await FirebaseFirestore.instance.collection('privateUsers').doc(me.uid).get();
-      final myBlocked = (myPrivate.data()?['blockedUids'] as List?)?.map((v) => v.toString()).toSet() ?? <String>{};
-      if (myBlocked.contains(otherUid)) {
-        throw StateError('Message not sent because you have blocked this user.');
-      }
+      // Block checks are enforced atomically by Firestore security rules
+      // for both participants. Avoid a separate privateUsers read here.
       final chatRef=FirebaseFirestore.instance.collection('chats').doc(chatId);
       await chatRef.set({'lastMessage':t,'lastSender':widget.myName,'lastSenderUid':me.uid,'updatedAt':FieldValue.serverTimestamp()},SetOptions(merge:true));
       final messageRef = await chatRef.collection('messages').add({'from':widget.myName,'to':widget.otherName,'senderUid':me.uid,'recipientUid':otherUid,'type':'text','text':t,'url':'','createdAt':FieldValue.serverTimestamp(),if (_replyTo != null) 'replyTo': _replyTo,'replyToId': _replyToId});
