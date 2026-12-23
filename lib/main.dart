@@ -1394,10 +1394,17 @@ class _LoginScreenState extends State<LoginScreen> {
             ],
             if (_message.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 10), child: Text(_message, textAlign: TextAlign.center, style: TextStyle(color: _message.contains('successfully') ? Colors.green : Colors.orangeAccent))),
             const Divider(height: 28),
-            Wrap(alignment: WrapAlignment.center, spacing: 8, children: [
-              TextButton(onPressed: _busy ? null : () => setState(() { _phoneMode = !_phoneMode; _legacyMode = false; _verificationId = null; _message = ''; }), child: Text(_phoneMode ? 'Use email account' : 'Use phone OTP')),
-              TextButton(onPressed: _busy ? null : () => setState(() { _legacyMode = !_legacyMode; _phoneMode = false; _message = ''; }), child: Text(_legacyMode ? 'Use new email login' : 'Old username login')),
-            ]),
+            // Account sign-in is email/password only. Keep the legacy
+            // username migration option, which maps to its existing email
+            // credential; do not expose phone OTP sign-in.
+            TextButton(
+              onPressed: _busy ? null : () => setState(() {
+                _legacyMode = !_legacyMode;
+                _phoneMode = false;
+                _message = '';
+              }),
+              child: Text(_legacyMode ? 'Use new email login' : 'Old username login'),
+            ),
           ]),
         ),
       ]),
@@ -6153,42 +6160,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   subtitle: Text(_user?.email ?? 'Not linked'),
                 ),
                 const SizedBox(height: 12),
-                TextField(
-                  controller: _phoneController,
-                  keyboardType: TextInputType.phone,
-                  style: const TextStyle(color: Colors.white),
-                  decoration: const InputDecoration(
-                    labelText: 'Link phone number',
-                    hintText: '+971501234567',
-                    helperText: 'Include your country code. We will verify it by SMS.',
-                    prefixIcon: Icon(Icons.phone, color: Color(0xFFD4AF37)),
-                    border: OutlineInputBorder(),
-                  ),
+                const ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.verified_user_outlined, color: Color(0xFFD4AF37)),
+                  title: Text('Email-based account'),
+                  subtitle: Text('Your account uses your verified email. A phone number is not required.'),
                 ),
-                const SizedBox(height: 8),
-                if (_verificationId != null) ...[
-                  TextField(
-                    controller: _otpController,
-                    keyboardType: TextInputType.number,
-                    maxLength: 6,
-                    decoration: const InputDecoration(
-                      labelText: 'SMS verification code',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                ],
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton(
-                    onPressed: _phoneBusy ? null : (_verificationId == null ? _sendPhoneOtp : _verifyAndLinkPhone),
-                    child: Text(_phoneBusy ? 'PLEASE WAIT…' : (_verificationId == null ? 'SEND SMS CODE' : 'VERIFY & LINK PHONE')),
-                  ),
-                ),
-                if (_phoneMessage.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 6, bottom: 8),
-                    child: Text(_phoneMessage, style: const TextStyle(color: Colors.orangeAccent)),
-                  ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Allow people to find me by phone'),
