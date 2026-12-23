@@ -817,6 +817,7 @@ Future<void> _publishVerifiedEmailProfile(User user) async {
   if (username.isEmpty) {
     await publicRef.set({
       'uid': verifiedUser.uid,
+      'email': email,
       'username': resolvedUsername,
       'displayName': displayName.isEmpty ? resolvedUsername : displayName,
       'displayNameLower': (displayName.isEmpty ? resolvedUsername : displayName).toLowerCase(),
@@ -860,6 +861,7 @@ Future<void> _publishVerifiedEmailProfile(User user) async {
     }, SetOptions(merge: true));
     transaction.set(publicRef, {
       'uid': verifiedUser.uid,
+      'email': email,
       'username': resolvedUsername,
       'displayName': displayName,
       'displayNameLower': displayName.toLowerCase(),
@@ -5276,8 +5278,9 @@ class PublicUserProfileScreen extends StatelessWidget {
     } on FirebaseException catch (e) {
       debugPrint('Saved profile contact lookup skipped: ${e.code}');
     }
-    final email = (savedContact['email'] ?? '').toString().trim();
-    if (email.contains('@')) {
+    final savedEmail = (savedContact['email'] ?? '').toString().trim();
+    final email = (profile['email'] ?? savedEmail).toString().trim();
+    if (savedEmail.contains('@')) {
       try {
         final directory = await db.collection('emailDirectory').doc(email.toLowerCase()).get();
         final directoryData = directory.data() ?? <String, dynamic>{};
@@ -5818,6 +5821,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
       final verifiedEmail = user.email?.trim().toLowerCase();
       if (verifiedEmail != null && verifiedEmail.isNotEmpty && user.emailVerified) {
+        await _publicRef!.set({'email': verifiedEmail}, SetOptions(merge: true));
         await db.collection('emailDirectory').doc(verifiedEmail).set({
           'uid': user.uid,
           'email': verifiedEmail,
