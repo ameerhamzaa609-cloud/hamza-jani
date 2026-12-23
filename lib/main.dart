@@ -3317,7 +3317,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Future<List<Map<String, dynamic>>> _searchPublicProfiles() async {
     final query = _search.trim().toLowerCase();
-    final emailPattern = RegExp(r'^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$');
+    final emailPattern = RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$');
     if (!emailPattern.hasMatch(query)) {
       throw StateError('Enter the full email address to find a Hamza Jani user.');
     }
