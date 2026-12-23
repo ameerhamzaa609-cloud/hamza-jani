@@ -5412,7 +5412,14 @@ class ProfileHubScreen extends StatelessWidget {
       );
     }
 
-    return Scaffold(
+    return PopScope<void>(
+      canPop: _allowCallExit,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop && widget.isVideo && !_ending) {
+          unawaited(_callAlertChannel.invokeMethod<void>('enterPictureInPicture'));
+        }
+      },
+      child: Scaffold(
       backgroundColor: Colors.black,
       body: SafeArea(
         child: ListView(
@@ -6251,6 +6258,7 @@ class _CallScreenState extends State<CallScreen> {
   bool _handlingOffer = false;
   bool _handlingAnswer = false;
   bool _ending = false;
+  bool _allowCallExit = false;
   Timer? _iceRestartTimer;
   bool _iceRestartInProgress = false;
   int _iceRestartAttempts = 0;
@@ -6273,6 +6281,16 @@ class _CallScreenState extends State<CallScreen> {
     super.initState();
     // Keep the display awake while the in-call screen is visible.
     _enableCallScreenWakeLock();
+    _callAlertChannel.setMethodCallHandler((call) async {
+      if (call.method == 'pipHangup' && mounted) {
+        await _endCall();
+        return true;
+      }
+      return null;
+    });
+    if (widget.isVideo) {
+      unawaited(_callAlertChannel.invokeMethod<void>('setCallActive', {'active': true}));
+    }
     _callTimeout = Timer(const Duration(seconds: 45), () async {
       if (!_connected && mounted) {
         try {
@@ -6909,6 +6927,7 @@ class _CallScreenState extends State<CallScreen> {
   Future<void> _endCall() async {
     if (_ending) return;
     _ending = true;
+    if (mounted) setState(() => _allowCallExit = true);
     try {
       await stopRingtone().timeout(const Duration(seconds: 2));
     } catch (e) {
@@ -6999,10 +7018,12 @@ class _CallScreenState extends State<CallScreen> {
   void _endLocal() {
     if (_ending) return;
     _ending = true;
+    if (mounted) setState(() => _allowCallExit = true);
     unawaited(_cleanupCallScreen());
   }
 
   Future<void> _cleanupCallScreen() async {
+    unawaited(_callAlertChannel.invokeMethod<void>('setCallActive', {'active': false}));
     _callTimeout?.cancel();
     _mediaTimeout?.cancel();
     try { await stopRingtone().timeout(const Duration(seconds: 2)); }
@@ -7030,6 +7051,8 @@ class _CallScreenState extends State<CallScreen> {
   }
   @override
   void dispose() {
+    _callAlertChannel.setMethodCallHandler(null);
+    unawaited(_callAlertChannel.invokeMethod<void>('setCallActive', {'active': false}));
     _disableCallScreenWakeLock();
     _callTimeout?.cancel();
     _mediaTimeout?.cancel();
@@ -7134,6 +7157,6 @@ class _CallScreenState extends State<CallScreen> {
           ],
         ),
       ),
-    );
+    ));
   }
 }
