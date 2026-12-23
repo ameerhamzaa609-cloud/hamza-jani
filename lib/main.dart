@@ -4900,8 +4900,69 @@ class _ChatScreenState extends State<ChatScreen> {
                           borderRadius: BorderRadius.circular(10),
                           child: url.isEmpty
                               ? const Text('Image unavailable', style: TextStyle(color: Colors.white70))
-                              : Image.network(url, width: 200, errorBuilder: (_, __, ___) =>
-                                  const Text('Image could not be loaded', style: TextStyle(color: Colors.white70))),
+                              : InkWell(
+                                  onTap: () {
+                                    showDialog<void>(
+                                      context: context,
+                                      barrierColor: Colors.black,
+                                      builder: (viewerContext) => Dialog.fullscreen(
+                                        backgroundColor: Colors.black,
+                                        child: Stack(
+                                          children: [
+                                            Positioned.fill(
+                                              child: Center(
+                                                child: InteractiveViewer(
+                                                  minScale: 0.5,
+                                                  maxScale: 5,
+                                                  child: Image.network(
+                                                    url,
+                                                    fit: BoxFit.contain,
+                                                    loadingBuilder: (context, child, progress) {
+                                                      if (progress == null) return child;
+                                                      return const Center(
+                                                        child: CircularProgressIndicator(color: Color(0xFFD4AF37)),
+                                                      );
+                                                    },
+                                                    errorBuilder: (_, __, ___) => const Padding(
+                                                      padding: EdgeInsets.all(24),
+                                                      child: Text(
+                                                        'This picture could not be loaded. Check your internet connection or ask the sender to resend it.',
+                                                        textAlign: TextAlign.center,
+                                                        style: TextStyle(color: Colors.white70),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                            SafeArea(
+                                              child: Align(
+                                                alignment: Alignment.topRight,
+                                                child: IconButton(
+                                                  tooltip: 'Close picture',
+                                                  onPressed: () => Navigator.of(viewerContext).pop(),
+                                                  icon: const Icon(Icons.close, color: Colors.white, size: 30),
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                  child: Image.network(
+                                    url,
+                                    width: 200,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (_, __, ___) => const SizedBox(
+                                      width: 200,
+                                      height: 120,
+                                      child: Center(
+                                        child: Text('Image could not be loaded', style: TextStyle(color: Colors.white70)),
+                                      ),
+                                    ),
+                                  ),
+                                ),
                         ));
                       } else if (type == 'video') {
                         children.add(Text('🎥 Video: $fileName\n$url', style: const TextStyle(fontSize: 12, color: Colors.white)));
