@@ -19,13 +19,19 @@ service cloud.firestore {
     // only when the signed-in user's own public profile username is one of
     // the two stored participants. New chats continue to use immutable UIDs.
     function isChatParticipant(data) {
+      let profilePath = /databases/$(database)/documents/publicProfiles/$(request.auth.uid);
+      let profile = get(profilePath).data;
+      let names = data.get('participants', []);
       return isUidParticipant(data)
         || (
           signedIn()
-          && data.get('participants', []) is list
-          && exists(/databases/$(database)/documents/publicProfiles/$(request.auth.uid))
-          && get(/databases/$(database)/documents/publicProfiles/$(request.auth.uid)).data.username
-            in data.get('participants', [])
+          && names is list
+          && exists(profilePath)
+          && (
+            profile.get('username', '') in names
+            || profile.get('phoneNumber', '') in names
+            || profile.get('phoneSearch', '') in names
+          )
         );
     }
 
