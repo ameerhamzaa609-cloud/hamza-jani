@@ -2962,7 +2962,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 }),
                 style: const TextStyle(color: Colors.white),
                 decoration: InputDecoration(
-                  hintText: isChats ? 'Search chats' : 'Search by email address',
+                  hintText: isChats ? 'Search chats' : 'Search saved contacts by name or username',
                   hintStyle: const TextStyle(color: Colors.white54),
                   prefixIcon: const Icon(Icons.search, color: Colors.white54),
                   filled: true, fillColor: const Color(0xFF171717),
@@ -3512,11 +3512,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Widget _usersList() {
     final query = _search.trim().toLowerCase();
-    // Email lookup is independent of phonebook permissions and contact sync.
-    // Check it before any phone-contact loading/error/permission states.
-    if (query.isNotEmpty) return _publicProfileSearchList();
-
-
     final digitsQuery = query.replaceAll(RegExp(r'[^0-9]'), '');
     final contacts = _savedPhoneContacts.where((contact) {
       final name = (contact['name'] ?? '').toString().toLowerCase();
