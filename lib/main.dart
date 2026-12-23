@@ -4179,6 +4179,7 @@ class _ChatScreenState extends State<ChatScreen> {
       final me = FirebaseAuth.instance.currentUser;
       if (me == null) throw StateError('Please sign in again.');
       final otherUid = await _resolveOtherUid();
+      await _ensureChatNotBlocked(otherUid);
       final chatRef = FirebaseFirestore.instance.collection('chats').doc(chatId);
       await chatRef.set({
         'lastMessage': 'Voice message',
@@ -4308,6 +4309,21 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
+  Future<void> _ensureChatNotBlocked(String otherUid) async {
+    final me = FirebaseAuth.instance.currentUser;
+    if (me == null) throw StateError('Please sign in again.');
+    final chat = await FirebaseFirestore.instance.collection('chats').doc(chatId).get();
+    final blockedBy = (chat.data()?['blockedByUids'] as List? ?? const [])
+        .map((value) => value.toString()).toList();
+    if (blockedBy.contains(me.uid) || blockedBy.contains(otherUid)) {
+      throw StateError(
+        blockedBy.contains(me.uid)
+            ? 'You blocked this contact. Unblock them from the chat menu before sending messages.'
+            : 'This contact has blocked you.',
+      );
+    }
+  }
+
   Future<void> _sendText() async {
     final t = _msgCtrl.text.trim();
     if (t.isEmpty || _sendingText || !_chatReady) return;
@@ -4316,6 +4332,7 @@ class _ChatScreenState extends State<ChatScreen> {
       final me = FirebaseAuth.instance.currentUser;
       if (me == null) throw StateError('Please sign in again.');
       final otherUid = await _otherUidFuture;
+      await _ensureChatNotBlocked(otherUid);
       final chatRef=FirebaseFirestore.instance.collection('chats').doc(chatId);
       await chatRef.set({'lastMessage':t,'lastSender':widget.myName,'lastSenderUid':me.uid,'updatedAt':FieldValue.serverTimestamp()},SetOptions(merge:true));
       final messageRef = await chatRef.collection('messages').add({'from':widget.myName,'to':widget.otherName,'senderUid':me.uid,'recipientUid':otherUid,'type':'text','text':t,'url':'','createdAt':FieldValue.serverTimestamp(),if (_replyTo != null) 'replyTo': _replyTo,'replyToId': _replyToId});
