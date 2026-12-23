@@ -5256,6 +5256,7 @@ class PublicUserProfileScreen extends StatelessWidget {
           final data = snapshot.data?.data() ?? <String, dynamic>{};
           final displayName = (data['displayName'] ?? fallbackName).toString().trim();
           final username = (data['username'] ?? '').toString().trim();
+          final legacyProfileKey = username.isNotEmpty ? username : fallbackName;
           final about = (data['about'] ?? 'Hey there! I am using Hamza Jani.').toString();
           final coverUrl = (data['coverPhotoUrl'] ?? data['coverUrl'] ?? '').toString().trim();
           final photoUrl = (data['photoUrl'] ?? data['photoURL'] ?? data['avatarUrl'] ?? '').toString().trim();
@@ -5264,7 +5265,7 @@ class PublicUserProfileScreen extends StatelessWidget {
             children: [
               FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
                 future: coverUrl.isEmpty
-                    ? FirebaseFirestore.instance.collection('users').doc(fallbackName).get()
+                    ? FirebaseFirestore.instance.collection('users').doc(legacyProfileKey).get()
                     : null,
                 builder: (context, legacySnapshot) {
                   final legacy = legacySnapshot.data?.data() ?? <String, dynamic>{};
@@ -5293,7 +5294,7 @@ class PublicUserProfileScreen extends StatelessWidget {
               const SizedBox(height: 18),
               FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
                 future: photoUrl.isEmpty
-                    ? FirebaseFirestore.instance.collection('users').doc(fallbackName).get()
+                    ? FirebaseFirestore.instance.collection('users').doc(legacyProfileKey).get()
                     : null,
                 builder: (context, legacySnapshot) {
                   final legacy = legacySnapshot.data?.data() ?? <String, dynamic>{};
