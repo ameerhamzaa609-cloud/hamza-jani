@@ -5986,13 +5986,29 @@ class _ProfileScreenState extends State<ProfileScreen> {
       if (url == null) throw StateError('Photo upload failed. Please try again.');
       final user = _user;
       if (user == null) throw StateError('Please sign in again.');
-      await _userRef.set({'photoUrl': url}, SetOptions(merge: true));
+      // Save the UID-owned public profile first. A legacy username-keyed
+      // users/{username} document may belong to an older account and must
+      // never prevent the current account's own profile photo from saving.
       await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid)
-          .set({'photoUrl': url}, SetOptions(merge: true));
+          .set({'uid': user.uid, 'photoUrl': url}, SetOptions(merge: true));
+      try {
+        await _userRef.set({'uid': user.uid, 'photoUrl': url}, SetOptions(merge: true));
+      } catch (e) {
+        debugPrint('Legacy profile photo sync skipped: $e');
+      }
       final verifiedEmail = user.email?.trim().toLowerCase();
       if (verifiedEmail != null && verifiedEmail.isNotEmpty && user.emailVerified) {
-        await FirebaseFirestore.instance.collection('emailDirectory').doc(verifiedEmail)
-            .set({'photoUrl': url, 'updatedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true));
+        try {
+          await FirebaseFirestore.instance.collection('emailDirectory').doc(verifiedEmail)
+              .set({
+                'uid': user.uid,
+                'email': verifiedEmail,
+                'photoUrl': url,
+                'updatedAt': FieldValue.serverTimestamp(),
+              }, SetOptions(merge: true));
+        } catch (e) {
+          debugPrint('Email directory photo sync skipped: $e');
+        }
       }
       if (mounted) setState(() { _photo = url; _loading = false; });
     } catch (e) {
