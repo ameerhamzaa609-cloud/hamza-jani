@@ -3134,6 +3134,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         'callerUid': me.uid,
         'calleeUid': otherUid,
         'participantUids': [me.uid, otherUid],
+        'participantUid1': me.uid,
+        'participantUid2': otherUid,
         'isVideo': isVideo,
         'status': 'calling',
         'createdAt': FieldValue.serverTimestamp(),
@@ -3271,6 +3273,8 @@ class _ChatScreenState extends State<ChatScreen> {
       await FirebaseFirestore.instance.collection('chats').doc(chatId).set({
         'participants': ordered.map((entry) => entry.key).toList(),
         'participantUids': ordered.map((entry) => entry.value).toList(),
+        'participantUid1': ordered[0].value,
+        'participantUid2': ordered[1].value,
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true)).timeout(
         const Duration(seconds: 12),
@@ -3468,6 +3472,8 @@ class _ChatScreenState extends State<ChatScreen> {
         'callerUid': me.uid,
         'calleeUid': otherUid,
         'participantUids': [me.uid, otherUid],
+        'participantUid1': me.uid,
+        'participantUid2': otherUid,
         'participants': [widget.myName, widget.otherName],
         'isVideo': isVideo,
         'status': 'calling',
