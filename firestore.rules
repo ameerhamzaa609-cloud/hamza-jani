@@ -205,11 +205,16 @@ service cloud.firestore {
         && request.auth.uid in ids
         && legacyProfileMatchesName(ownProfile, names)
         && legacyProfileMatchesName(otherProfile, names)
-        && request.resource.data.participants == names
+        && request.resource.data.participants is list
+        && request.resource.data.participants.size() == 2
+        && request.resource.data.participants.hasAll([
+          ownProfile.username,
+          otherProfile.username
+        ])
         && request.resource.data.get('participantUid1', '') == ids[0]
         && request.resource.data.get('participantUid2', '') == ids[1]
         && request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['participantUids', 'participantUid1', 'participantUid2', 'lastMessage', 'lastSender', 'lastSenderUid', 'updatedAt']);
+          .hasOnly(['participants', 'participantUids', 'participantUid1', 'participantUid2', 'lastMessage', 'lastSender', 'lastSenderUid', 'updatedAt']);
     }
 
     match /chats/{chatId} {
