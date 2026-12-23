@@ -1745,6 +1745,7 @@ class _NotificationCallSetupScreenState extends State<NotificationCallSetupScree
     try {
       await FirebaseMessaging.instance.requestPermission(alert: true, badge: true, sound: true);
       await _callAlertChannel.invokeMethod<dynamic>('requestSetupPermissions');
+      if (mounted) setState(() => _loading = false);
       if (mounted) await _refresh();
     } catch (e) {
       if (mounted) setState(() { _error = 'Permission request could not be completed: $e'; _loading = false; });
@@ -2022,7 +2023,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     ));
     if (show('Test ringtone')) primary.add(_tile(Icons.music_note, 'Test ringtone', subtitle: 'Play the incoming ringtone for 8 seconds', onTap: _testRingtone));
     if (show('Lock-screen call alerts')) primary.add(_tile(Icons.call, 'Lock-screen call alerts', subtitle: 'Allow incoming calls to open full screen when your phone is locked', onTap: _enableFullScreenCallAlerts));
-    if (show('Set up notifications and calls')) primary.add(_tile(Icons.notifications_active_outlined, 'Set up notifications & calls', subtitle: 'Check notifications, call alerts, microphone, camera and background access', onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const NotificationCallSetupScreen()))));
+    if (show('Set up notifications')) primary.add(_tile(Icons.notifications_active_outlined, 'Set up notifications & calls', subtitle: 'Check notifications, call alerts, microphone, camera and background access', onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const NotificationCallSetupScreen()))));
     if (show('Account')) primary.add(_tile(Icons.key_outlined, 'Account', onTap: _showAccount));
     if (show('Privacy')) primary.add(_tile(Icons.lock_outline, 'Privacy', onTap: () =>
       Navigator.push(context, MaterialPageRoute(builder: (_) => PrivacySettingsScreen(myName: widget.myName)))));
