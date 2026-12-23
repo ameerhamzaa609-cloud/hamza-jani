@@ -3514,10 +3514,21 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           final other = myIndex >= 0 && myIndex < names.length
               ? names[myIndex == 0 ? 1 : 0]
               : names.firstWhere((name) => name != myName, orElse: () => '');
-          if (_chatFilter == 'Archived' && data['archived'] != true) return false;
-          if (_chatFilter != 'Archived' && data['archived'] == true) return false;
+          final archivedList = data['archivedByUids'] as List?;
+          final archivedForMe = archivedList != null
+              ? archivedList.map((value) => value.toString()).contains(uid)
+              : data['archived'] == true;
+          final deletedList = data['deletedByUids'] as List?;
+          final deletedForMe = deletedList?.map((value) => value.toString()).contains(uid) ?? false;
+          final favoriteList = data['favoriteByUids'] as List?;
+          final favoriteForMe = favoriteList != null
+              ? favoriteList.map((value) => value.toString()).contains(uid)
+              : data['isFavorite'] == true;
+          if (deletedForMe) return false;
+          if (_chatFilter == 'Archived' && !archivedForMe) return false;
+          if (_chatFilter != 'Archived' && archivedForMe) return false;
           if (_chatFilter == 'Groups' && data['isGroup'] != true) return false;
-          if (_chatFilter == 'Favorites' && data['isFavorite'] != true) return false;
+          if (_chatFilter == 'Favorites' && !favoriteForMe) return false;
           if (_chatFilter == 'Unread' && ((data['unreadCount'] is num ? data['unreadCount'] as num : 0) <= 0)) return false;
           if (_search.isEmpty) return true;
           return other.toLowerCase().contains(_search) ||
@@ -3548,6 +3559,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           final updated = data['updatedAt'] as Timestamp?;
           final time = updated == null ? '' : TimeOfDay.fromDateTime(updated.toDate()).format(context);
           final otherUid = uids.firstWhere((value) => value != uid, orElse: () => '');
+          final archivedList = data['archivedByUids'] as List?;
+          final archivedForMe = archivedList != null
+              ? archivedList.map((value) => value.toString()).contains(uid)
+              : data['archived'] == true;
+          final blockedList = (data['blockedByUids'] as List? ?? const [])
+              .map((value) => value.toString()).toList();
+          final blockedByMe = blockedList.contains(uid);
+          final blockedByOther = blockedList.contains(otherUid);
+          final favoriteList = data['favoriteByUids'] as List?;
+          final favoriteForMe = favoriteList != null
+              ? favoriteList.map((value) => value.toString()).contains(uid)
+              : data['isFavorite'] == true;
           final profileFuture = otherUid.isEmpty
               ? null
               : FirebaseFirestore.instance.collection('publicProfiles').doc(otherUid).get();
@@ -3594,6 +3617,74 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     child: Text('$unread', style: const TextStyle(color: Colors.black, fontSize: 11, fontWeight: FontWeight.bold)),
                   ),
                 ]),
+              ),
+              trailing: PopupMenuButton<String>(
+                tooltip: 'Chat options',
+                icon: const Icon(Icons.more_vert, color: Colors.white70),
+                onSelected: (action) async {
+                  try {
+                    switch (action) {
+                      case 'archive':
+                        await doc.reference.update({'archivedByUids': FieldValue.arrayUnion([uid])});
+                        break;
+                      case 'unarchive':
+                        await doc.reference.update({'archivedByUids': FieldValue.arrayRemove([uid])});
+                        break;
+                      case 'block':
+                        await doc.reference.update({'blockedByUids': FieldValue.arrayUnion([uid])});
+                        break;
+                      case 'unblock':
+                        await doc.reference.update({'blockedByUids': FieldValue.arrayRemove([uid])});
+                        break;
+                      case 'favorite':
+                        await doc.reference.update({'favoriteByUids': FieldValue.arrayUnion([uid])});
+                        break;
+                      case 'unfavorite':
+                        await doc.reference.update({'favoriteByUids': FieldValue.arrayRemove([uid])});
+                        break;
+                      case 'delete':
+                        final confirmed = await showDialog<bool>(
+                          context: context,
+                          builder: (dialogContext) => AlertDialog(
+                            backgroundColor: const Color(0xFF171717),
+                            title: const Text('Delete chat?', style: TextStyle(color: Colors.white)),
+                            content: const Text(
+                              'This removes the conversation from your chat list. It does not delete the other person’s copy.',
+                              style: TextStyle(color: Colors.white70),
+                            ),
+                            actions: [
+                              TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('CANCEL')),
+                              TextButton(onPressed: () => Navigator.pop(dialogContext, true),
+                                child: const Text('DELETE', style: TextStyle(color: Colors.redAccent))),
+                            ],
+                          ),
+                        );
+                        if (confirmed == true) {
+                          await doc.reference.update({'deletedByUids': FieldValue.arrayUnion([uid])});
+                        }
+                        break;
+                    }
+                  } catch (e) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Could not update chat: $e')),
+                      );
+                    }
+                  }
+                },
+                itemBuilder: (menuContext) => [
+                  PopupMenuItem(value: archivedForMe ? 'unarchive' : 'archive',
+                    child: Text(archivedForMe ? 'Unarchive' : 'Archive')),
+                  PopupMenuItem(value: blockedByMe ? 'unblock' : 'block',
+                    child: Text(blockedByMe ? 'Unblock' : 'Block')),
+                  if (blockedByOther && !blockedByMe)
+                    const PopupMenuItem<String>(enabled: false, child: Text('This contact has blocked you')),
+                  PopupMenuItem(value: favoriteForMe ? 'unfavorite' : 'favorite',
+                    child: Text(favoriteForMe ? 'Remove from favorites' : 'Add to favorites')),
+                  const PopupMenuDivider(),
+                  const PopupMenuItem(value: 'delete',
+                    child: Text('Delete chat', style: TextStyle(color: Colors.redAccent))),
+                ],
               ),
               onTap: () async {
                 try {
@@ -3868,6 +3959,21 @@ class _ChatScreenState extends State<ChatScreen> {
         MapEntry(widget.otherName.trim().toLowerCase(), otherUid),
       ]..sort((a, b) => a.key.compareTo(b.key));
       final chatRef = FirebaseFirestore.instance.collection('chats').doc(chatId);
+      final existingBeforeOpen = await chatRef.get().timeout(
+        const Duration(seconds: 10),
+        onTimeout: () => throw TimeoutException(
+          'Firebase could not check this chat’s block status. Please try again.',
+        ),
+      );
+      final blockedBy = (existingBeforeOpen.data()?['blockedByUids'] as List? ?? const [])
+          .map((value) => value.toString()).toList();
+      if (blockedBy.contains(me.uid) || blockedBy.contains(otherUid)) {
+        throw StateError(
+          blockedBy.contains(me.uid)
+              ? 'You blocked this contact. Use the three-dot menu to unblock them.'
+              : 'This contact has blocked you.',
+        );
+      }
 
       try {
         await chatRef.set({
@@ -3875,6 +3981,7 @@ class _ChatScreenState extends State<ChatScreen> {
           'participantUids': ordered.map((entry) => entry.value).toList(),
           'participantUid1': ordered[0].value,
           'participantUid2': ordered[1].value,
+          'deletedByUids': FieldValue.arrayRemove([me.uid]),
           'updatedAt': FieldValue.serverTimestamp(),
         }, SetOptions(merge: true)).timeout(
           const Duration(seconds: 15),
