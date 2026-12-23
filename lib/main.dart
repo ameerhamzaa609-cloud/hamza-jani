@@ -3316,95 +3316,46 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<List<Map<String, dynamic>>> _searchPublicProfiles() async {
-    final query = _search.trim().toLowerCase().replaceFirst(RegExp(r'^@'), '');
-    if (query.isEmpty) return [];
-
-    // Resolve exact email through the trusted callable, checking Firebase
-    // Authentication directly instead of relying on a client-synced directory.
-    if (query.contains('@')) {
-      var user = FirebaseAuth.instance.currentUser;
-      if (user == null) throw StateError('Please sign in again.');
-      await user.reload();
-      user = FirebaseAuth.instance.currentUser;
-      if (user == null) throw StateError('Please sign in again.');
-      if (!user.emailVerified) {
-        throw StateError('Verify your email before searching for users.');
-      }
-      await user.getIdToken(true);
-      // Exact-email discovery uses the verified, rules-protected directory.
-      // This avoids a Firebase Functions dependency on the free Spark plan.
-      final emailDoc = await FirebaseFirestore.instance
-          .collection('emailDirectory').doc(query).get();
-      if (!emailDoc.exists) return [];
-      final profile = emailDoc.data() ?? <String, dynamic>{};
-      final uid = (profile['uid'] ?? '').toString();
-      final username = (profile['username'] ?? '').toString().trim().toLowerCase();
-      if (uid.isEmpty || uid == user.uid || username.isEmpty) return [];
-      return [{
-        'uid': uid,
-        'username': username,
-        'displayName': (profile['displayName'] ?? username).toString(),
-        'photoUrl': (profile['photoUrl'] ?? '').toString(),
-        'online': profile['online'] == true,
-      }];
+    final query = _search.trim().toLowerCase();
+    final emailPattern = RegExp(r'^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$');
+    if (!emailPattern.hasMatch(query)) {
+      throw StateError('Enter the full email address to find a Hamza Jani user.');
     }
 
-    // Exact username lookup against the authenticated public profile directory.
-    final currentUid = FirebaseAuth.instance.currentUser?.uid;
-    final usernameMatches = await FirebaseFirestore.instance.collection('publicProfiles')
-        .where('username', isEqualTo: query).limit(1).get();
-    if (usernameMatches.docs.isNotEmpty) {
-      final profile = usernameMatches.docs.first.data();
-      final uid = (profile['uid'] ?? usernameMatches.docs.first.id).toString();
-      final username = (profile['username'] ?? '').toString().trim().toLowerCase();
-      if (uid.isNotEmpty && uid != currentUid && username.isNotEmpty) {
-        return [{
-          'uid': uid,
-          'username': username,
-          'displayName': (profile['displayName'] ?? username).toString(),
-          'photoUrl': (profile['photoUrl'] ?? '').toString(),
-          'online': profile['online'] == true,
-        }];
-      }
+    // New Contact discovery is email-only. Resolve one exact email document;
+    // never query publicProfiles, usernames, display names, or phone numbers.
+    var user = FirebaseAuth.instance.currentUser;
+    if (user == null) throw StateError('Please sign in again.');
+    await user.reload();
+    user = FirebaseAuth.instance.currentUser;
+    if (user == null) throw StateError('Please sign in again.');
+    if (!user.emailVerified) {
+      throw StateError('Verify your email before searching for users.');
+    }
+    await user.getIdToken(true);
+
+    final emailDoc = await FirebaseFirestore.instance
+        .collection('emailDirectory')
+        .doc(query)
+        .get()
+        .timeout(const Duration(seconds: 10));
+    if (!emailDoc.exists) return [];
+
+    final profile = emailDoc.data() ?? <String, dynamic>{};
+    final directoryEmail = (profile['email'] ?? '').toString().trim().toLowerCase();
+    final uid = (profile['uid'] ?? '').toString();
+    final username = (profile['username'] ?? '').toString().trim().toLowerCase();
+    if (directoryEmail != query || uid.isEmpty || uid == user.uid || username.isEmpty) {
+      return [];
     }
 
-    // Search bounded public directory prefixes; do not fetch the full directory.
-    final foundByUid = <String, Map<String, dynamic>>{};
-    final db = FirebaseFirestore.instance;
-    Future<void> collect(Query<Map<String, dynamic>> queryRef) async {
-      final result = await queryRef.limit(12).get();
-      for (final doc in result.docs) {
-        final data = doc.data();
-        final uid = (data['uid'] ?? doc.id).toString();
-        final username = (data['username'] ?? '').toString().trim().toLowerCase();
-        if (uid.isEmpty || uid == currentUid || username.isEmpty) continue;
-        foundByUid[uid] = {'uid': uid, 'username': username,
-          'displayName': (data['displayName'] ?? username).toString(),
-          'photoUrl': (data['photoUrl'] ?? '').toString(), 'online': data['online'] == true};
-      }
-    }
-    await collect(db.collection('publicProfiles').orderBy('username').startAt([query]).endAt(['$query\uf8ff']));
-    await collect(db.collection('publicProfiles').orderBy('displayNameLower').startAt([query]).endAt(['$query\uf8ff']));
-    final digits = query.replaceAll(RegExp(r'[^0-9]'), '');
-    if (digits.length >= 5) await collect(db.collection('publicProfiles').orderBy('phoneSearch').startAt([digits]).endAt(['$digits\uf8ff']));
-    final found = _matchedContacts.where((profile) {
-      final uid = (profile['uid'] ?? '').toString();
-      if (uid.isEmpty || uid == FirebaseAuth.instance.currentUser?.uid) return false;
-      final localName = (_contactNamesByUid[uid] ?? '').toLowerCase();
-      final displayName = (profile['displayName'] ?? '').toString().toLowerCase();
-      final username = (profile['username'] ?? '').toString().toLowerCase();
-      return localName.contains(query) ||
-          displayName.contains(query) ||
-          username.contains(query);
-    }).toList();
-
-    for (final profile in found) {
-      final uid = (profile['uid'] ?? '').toString();
-      if (uid.isNotEmpty) foundByUid.putIfAbsent(uid, () => profile);
-    }
-    final results = foundByUid.values.toList();
-    return results
-      ..sort((a, b) => (a['username'] ?? '').toString().compareTo((b['username'] ?? '').toString()));
+    return [{
+      'uid': uid,
+      'username': username,
+      'displayName': (profile['displayName'] ?? username).toString(),
+      'photoUrl': (profile['photoUrl'] ?? '').toString(),
+      'online': profile['online'] == true,
+    }];
   }
 
   Future<void> _saveContactSearchResult(Map<String, dynamic> person) async {
