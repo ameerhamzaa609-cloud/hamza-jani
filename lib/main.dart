@@ -3574,6 +3574,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           final profileFuture = otherUid.isEmpty
               ? null
               : FirebaseFirestore.instance.collection('publicProfiles').doc(otherUid).get();
+          final savedContactFuture = otherUid.isEmpty
+              ? null
+              : FirebaseFirestore.instance.collection('savedContacts').doc(uid)
+                  .collection('contacts').doc(otherUid).get();
           return Column(children: [
             ListTile(
               contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
@@ -3582,7 +3586,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 future: profileFuture,
                 builder: (context, profile) {
                   final p = profile.data?.data() ?? <String, dynamic>{};
-                  final photo = (p['photoURL'] ?? p['photoUrl'] ?? p['avatarUrl'] ?? '').toString();
+                  final photo = (p['photoUrl'] ?? p['photoURL'] ?? p['avatarUrl'] ?? '').toString();
                   return CircleAvatar(
                     radius: 29,
                     backgroundColor: const Color(0xFF332A16),
@@ -5247,166 +5251,112 @@ class PublicUserProfileScreen extends StatelessWidget {
   final String uid;
   final String fallbackName;
 
-  const PublicUserProfileScreen({
-    super.key,
-    required this.uid,
-    required this.fallbackName,
-  });
+  const PublicUserProfileScreen({super.key, required this.uid, required this.fallbackName});
+
+  Future<Map<String, dynamic>> _loadProfile() async {
+    final db = FirebaseFirestore.instance;
+    final currentUid = FirebaseAuth.instance.currentUser?.uid;
+    if (currentUid == null) throw StateError('Please sign in again.');
+    if (uid.trim().isEmpty) throw StateError('This contact has no valid account ID.');
+    final profileSnapshot = await db.collection('publicProfiles').doc(uid).get();
+    final profile = profileSnapshot.data() ?? <String, dynamic>{};
+    Map<String, dynamic> savedContact = {};
+    try {
+      final contact = await db.collection('savedContacts').doc(currentUid)
+          .collection('contacts').doc(uid).get();
+      savedContact = contact.data() ?? <String, dynamic>{};
+    } on FirebaseException catch (e) {
+      debugPrint('Saved profile contact lookup skipped: ${e.code}');
+    }
+    final email = (savedContact['email'] ?? '').toString().trim();
+    if (email.contains('@')) {
+      try {
+        final directory = await db.collection('emailDirectory').doc(email.toLowerCase()).get();
+        final directoryData = directory.data() ?? <String, dynamic>{};
+        for (final key in ['photoUrl', 'displayName', 'username']) {
+          if ((profile[key] ?? '').toString().trim().isEmpty &&
+              (directoryData[key] ?? '').toString().trim().isNotEmpty) {
+            profile[key] = directoryData[key];
+          }
+        }
+      } on FirebaseException catch (e) {
+        debugPrint('Email profile fallback skipped: ${e.code}');
+      }
+    }
+    if ((profile['photoUrl'] ?? profile['photoURL'] ?? profile['avatarUrl'] ?? '').toString().trim().isEmpty) {
+      profile['photoUrl'] = (savedContact['photoUrl'] ?? '').toString();
+    }
+    profile['_contactEmail'] = email;
+    return profile;
+  }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFF101010),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF101010),
-        foregroundColor: const Color(0xFFD4AF37),
-        title: const Text('Profile'),
-      ),
-      body: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-        stream: FirebaseFirestore.instance.collection('publicProfiles').doc(uid).snapshots(),
+      appBar: AppBar(backgroundColor: const Color(0xFF101010),
+        foregroundColor: const Color(0xFFD4AF37), title: const Text('Profile')),
+      body: FutureBuilder<Map<String, dynamic>>(
+        future: _loadProfile(),
         builder: (context, snapshot) {
           if (snapshot.hasError) {
-            return const Center(child: Text('Could not load this profile.', style: TextStyle(color: Colors.white70)));
+            final error = snapshot.error.toString().replaceFirst('Bad state: ', '');
+            return Center(child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text('Could not load this profile: $error', textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white70))));
           }
-          if (!snapshot.hasData) {
-            return const Center(child: CircularProgressIndicator(color: Color(0xFFD4AF37)));
-          }
-          final data = snapshot.data?.data() ?? <String, dynamic>{};
+          if (!snapshot.hasData) return const Center(
+            child: CircularProgressIndicator(color: Color(0xFFD4AF37)));
+          final data = snapshot.data!;
           final displayName = (data['displayName'] ?? fallbackName).toString().trim();
           final username = (data['username'] ?? '').toString().trim();
-          final legacyProfileKey = username.isNotEmpty ? username : fallbackName;
           final about = (data['about'] ?? 'Hey there! I am using Hamza Jani.').toString();
           final coverUrl = (data['coverPhotoUrl'] ?? data['coverUrl'] ?? '').toString().trim();
           final photoUrl = (data['photoUrl'] ?? data['photoURL'] ?? data['avatarUrl'] ?? '').toString().trim();
-          return ListView(
-            padding: const EdgeInsets.all(18),
-            children: [
-              FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-                future: coverUrl.isEmpty
-                    ? FirebaseFirestore.instance.collection('users').doc(legacyProfileKey).get()
-                    : null,
-                builder: (context, legacySnapshot) {
-                  final legacy = legacySnapshot.data?.data() ?? <String, dynamic>{};
-                  final legacyCover = (legacy['coverPhotoUrl'] ?? legacy['coverUrl'] ?? '').toString().trim();
-                  final visibleCover = coverUrl.isNotEmpty ? coverUrl : legacyCover;
-                  return ClipRRect(
-                    borderRadius: BorderRadius.circular(18),
-                    child: Container(
-                      height: 172,
-                      width: double.infinity,
-                      decoration: visibleCover.startsWith('https://')
-                          ? BoxDecoration(
-                              color: const Color(0xFF242424),
-                              image: DecorationImage(image: NetworkImage(visibleCover), fit: BoxFit.cover),
-                            )
-                          : const BoxDecoration(color: Color(0xFF242424)),
-                      child: visibleCover.startsWith('https://')
-                          ? null
-                          : const Center(
-                              child: Text('No cover photo', style: TextStyle(color: Colors.white54)),
-                            ),
-                    ),
-                  );
-                },
-              ),
-              const SizedBox(height: 18),
-              FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-                future: photoUrl.isEmpty
-                    ? FirebaseFirestore.instance.collection('users').doc(legacyProfileKey).get()
-                    : null,
-                builder: (context, legacySnapshot) {
-                  final legacy = legacySnapshot.data?.data() ?? <String, dynamic>{};
-                  final legacyPhoto = (legacy['photoUrl'] ?? legacy['photoURL'] ?? legacy['avatarUrl'] ?? '').toString().trim();
-                  final visiblePhoto = photoUrl.isNotEmpty ? photoUrl : legacyPhoto;
-                  return Center(
-                    child: CircleAvatar(
-                      radius: 48,
-                      backgroundColor: const Color(0xFF332A16),
-                      backgroundImage: visiblePhoto.startsWith('https://') ? NetworkImage(visiblePhoto) : null,
-                      child: visiblePhoto.startsWith('https://')
-                          ? null
-                          : Text(
-                              displayName.isNotEmpty ? displayName[0].toUpperCase() : '?',
-                              style: const TextStyle(color: Color(0xFFD4AF37), fontSize: 34),
-                            ),
-                    ),
-                  );
-                },
-              ),
-              const SizedBox(height: 14),
-              Center(
-                child: Text(
-                  displayName.isNotEmpty ? displayName : fallbackName,
-                  style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold),
-                ),
-              ),
-              if (username.isNotEmpty)
-                Center(
-                  child: Padding(
-                    padding: const EdgeInsets.only(top: 5),
-                    child: Text('@$username', style: const TextStyle(color: Color(0xFFD4AF37))),
-                  ),
-                ),
-              const SizedBox(height: 22),
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF1B1B1B),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: Colors.white12),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('About', style: TextStyle(color: Color(0xFFD4AF37), fontWeight: FontWeight.w600)),
-                    const SizedBox(height: 8),
-                    Text(about, style: const TextStyle(color: Colors.white70)),
-                  ],
-                ),
-              ),
-              FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-                future: FirebaseAuth.instance.currentUser == null
-                    ? null
-                    : FirebaseFirestore.instance
-                        .collection('savedContacts')
-                        .doc(FirebaseAuth.instance.currentUser!.uid)
-                        .collection('contacts')
-                        .doc(uid)
-                        .get(),
-                builder: (context, contactSnapshot) {
-                  final savedEmail = (contactSnapshot.data?.data()?['email'] ?? '')
-                      .toString().trim();
-                  if (savedEmail.isEmpty || !savedEmail.contains('@')) {
-                    return const SizedBox.shrink();
-                  }
-                  return Padding(
-                    padding: const EdgeInsets.only(top: 14),
-                    child: Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF1B1B1B),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: Colors.white12),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text('Gmail', style: TextStyle(
-                            color: Color(0xFFD4AF37), fontWeight: FontWeight.w600)),
-                          const SizedBox(height: 8),
-                          SelectableText(savedEmail,
-                            style: const TextStyle(color: Colors.white70)),
-                        ],
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ],
-          );
-        },
-      ),
+          final email = (data['_contactEmail'] ?? '').toString().trim();
+          return ListView(padding: const EdgeInsets.all(18), children: [
+            ClipRRect(borderRadius: BorderRadius.circular(18),
+              child: Container(height: 172, width: double.infinity,
+                decoration: coverUrl.startsWith('http')
+                  ? BoxDecoration(color: const Color(0xFF242424),
+                      image: DecorationImage(image: NetworkImage(coverUrl), fit: BoxFit.cover))
+                  : const BoxDecoration(color: Color(0xFF242424)),
+                child: coverUrl.startsWith('http') ? null : const Center(
+                  child: Text('No cover photo', style: TextStyle(color: Colors.white54))))),
+            const SizedBox(height: 18),
+            Center(child: CircleAvatar(radius: 48, backgroundColor: const Color(0xFF332A16),
+              backgroundImage: photoUrl.startsWith('http') ? NetworkImage(photoUrl) : null,
+              child: photoUrl.startsWith('http') ? null : Text(
+                displayName.isNotEmpty ? displayName[0].toUpperCase() : '?',
+                style: const TextStyle(color: Color(0xFFD4AF37), fontSize: 34)))),
+            const SizedBox(height: 14),
+            Center(child: Text(displayName.isNotEmpty ? displayName : fallbackName,
+              style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold))),
+            if (username.isNotEmpty) Center(child: Padding(padding: const EdgeInsets.only(top: 5),
+              child: Text('@$username', style: const TextStyle(color: Color(0xFFD4AF37))))),
+            if (email.contains('@')) Padding(padding: const EdgeInsets.only(top: 14),
+              child: Container(width: double.infinity, padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(color: const Color(0xFF1B1B1B),
+                  borderRadius: BorderRadius.circular(14), border: Border.all(color: Colors.white12)),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const Text('Email address', style: TextStyle(
+                    color: Color(0xFFD4AF37), fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 8),
+                  SelectableText(email, style: const TextStyle(color: Colors.white70)),
+                ]))),
+            const SizedBox(height: 22),
+            Container(padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(color: const Color(0xFF1B1B1B),
+                borderRadius: BorderRadius.circular(14), border: Border.all(color: Colors.white12)),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Text('About', style: TextStyle(
+                  color: Color(0xFFD4AF37), fontWeight: FontWeight.w600)),
+                const SizedBox(height: 8),
+                Text(about, style: const TextStyle(color: Colors.white70)),
+              ])),
+          ]);
+        }),
     );
   }
 }
