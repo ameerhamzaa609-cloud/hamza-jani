@@ -5412,14 +5412,7 @@ class ProfileHubScreen extends StatelessWidget {
       );
     }
 
-    return PopScope<void>(
-      canPop: _allowCallExit,
-      onPopInvokedWithResult: (didPop, result) {
-        if (!didPop && widget.isVideo && !_ending) {
-          unawaited(_callAlertChannel.invokeMethod<void>('enterPictureInPicture'));
-        }
-      },
-      child: Scaffold(
+    return Scaffold(
       backgroundColor: Colors.black,
       body: SafeArea(
         child: ListView(
@@ -7064,7 +7057,14 @@ class _CallScreenState extends State<CallScreen> {
   }
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return PopScope<void>(
+      canPop: _allowCallExit,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop && widget.isVideo && !_ending) {
+          unawaited(_callAlertChannel.invokeMethod<void>('enterPictureInPicture'));
+        }
+      },
+      child: Scaffold(
       backgroundColor: Colors.black,
       body: SafeArea(
         child: Stack(
