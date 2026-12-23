@@ -200,8 +200,10 @@ service cloud.firestore {
         && ownProfile.username in names
         && otherProfile.username in names
         && request.resource.data.participants == names
+        && request.resource.data.get('participantUid1', '') == ids[0]
+        && request.resource.data.get('participantUid2', '') == ids[1]
         && request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['participantUids', 'lastMessage', 'lastSender', 'lastSenderUid', 'updatedAt']);
+          .hasOnly(['participantUids', 'participantUid1', 'participantUid2', 'lastMessage', 'lastSender', 'lastSenderUid', 'updatedAt']);
     }
 
     match /chats/{chatId} {
