@@ -3820,6 +3820,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ),
             );
       if (otherUid == me.uid) throw StateError('You cannot call your own account.');
+      final chatNames = [myName.trim().toLowerCase(), other.trim().toLowerCase()]..sort();
+      final relatedChat = await FirebaseFirestore.instance.collection('chats')
+          .doc('${chatNames[0]}_${chatNames[1]}').get();
+      final blockedBy = (relatedChat.data()?['blockedByUids'] as List? ?? const [])
+          .map((value) => value.toString()).toList();
+      if (blockedBy.contains(me.uid) || blockedBy.contains(otherUid)) {
+        throw StateError(
+          blockedBy.contains(me.uid)
+              ? 'You blocked this contact. Unblock them from the chat menu before calling.'
+              : 'This contact has blocked you.',
+        );
+      }
       debugPrint('Call setup: resolved callee UID; creating Firestore call $callId.');
       await FirebaseFirestore.instance.collection('calls').doc(callId).set({
         'caller': myName, 'callee': other, 'participants': [myName, other],
