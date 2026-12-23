@@ -2957,14 +2957,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 controller: _searchCtrl,
                 onChanged: (v) => setState(() {
                   _search = v.trim().toLowerCase();
-                  if (!_search.contains('@')) {
-                    _emailSearchFuture = null;
-                    _emailSearchValue = null;
-                  }
+                  _emailSearchFuture = null;
+                  _emailSearchValue = null;
                 }),
                 style: const TextStyle(color: Colors.white),
                 decoration: InputDecoration(
-                  hintText: isChats ? 'Search chats' : 'Search username, name, phone or email',
+                  hintText: isChats ? 'Search chats' : 'Search by email address',
                   hintStyle: const TextStyle(color: Colors.white54),
                   prefixIcon: const Icon(Icons.search, color: Colors.white54),
                   filled: true, fillColor: const Color(0xFF171717),
