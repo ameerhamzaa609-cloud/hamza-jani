@@ -946,12 +946,31 @@ class _SingleDeviceSessionGateState extends State<SingleDeviceSessionGate> {
 
       if (mounted) setState(() { _ready = true; _busy = false; });
     } catch (e) {
-      debugPrint('Single-device session registration failed: $e');
+      debugPrint('Single-device session registration failed; continuing with session monitoring: $e');
+      // A slow/offline Firestore write must not trap a correctly authenticated
+      // user on the login gate. Keep monitoring the existing session document:
+      // if another installation owns the account, the listener still signs out
+      // this installation when that value is received.
+      try {
+        await _sessionSub?.cancel();
+        final sessionRef = FirebaseFirestore.instance
+            .collection('privateUsers').doc(widget.user.uid);
+        _sessionSub = sessionRef.snapshots().listen((snapshot) {
+          final activeId = snapshot.data()?['activeSessionId'];
+          if (activeId is String && activeId.isNotEmpty &&
+              activeId != _sessionId) {
+            unawaited(_signOutBecauseAnotherDeviceLoggedIn());
+          }
+        }, onError: (Object error) {
+          debugPrint('Fallback session listener failed: $error');
+        });
+      } catch (listenError) {
+        debugPrint('Could not start fallback session listener: $listenError');
+      }
       if (mounted) setState(() {
+        _ready = true;
         _busy = false;
-        // Show the actual Firebase/network error so a failed registration can
-        // be diagnosed instead of presenting every failure as an internet issue.
-        _error = 'Device session check failed: $e';
+        _error = null;
       });
     }
   }
@@ -1230,11 +1249,23 @@ class _LoginScreenState extends State<LoginScreen> {
     try {
       final result = await FirebaseAuth.instance.signInWithEmailAndPassword(email: email, password: password);
       final user = result.user!;
-      final profile = await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid).get();
-      final username = (profile.data()?['username'] ?? user.displayName ?? '').toString().trim().toLowerCase();
-      if (username.isNotEmpty) {
-        await user.updateDisplayName(username);
-        await FirebaseFirestore.instance.collection('users').doc(username).set({'uid': user.uid, 'username': username, 'online': true}, SetOptions(merge: true));
+      // Profile/directory synchronization is secondary to authentication.
+      // Never turn a successful email/password sign-in into a failed login
+      // because a Firestore read or write is slow or temporarily unavailable.
+      try {
+        final profile = await FirebaseFirestore.instance
+            .collection('publicProfiles').doc(user.uid).get()
+            .timeout(const Duration(seconds: 5));
+        final username = (profile.data()?['username'] ?? user.displayName ?? '').toString().trim().toLowerCase();
+        if (username.isNotEmpty) {
+          await user.updateDisplayName(username);
+          await FirebaseFirestore.instance.collection('users').doc(username).set(
+            {'uid': user.uid, 'username': username, 'online': true},
+            SetOptions(merge: true),
+          ).timeout(const Duration(seconds: 5));
+        }
+      } catch (syncError) {
+        debugPrint('Post-login profile sync deferred: $syncError');
       }
     } on FirebaseAuthException catch (e) {
       if (mounted) setState(() => _message = e.message ?? 'Login failed.');
