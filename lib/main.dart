@@ -4074,6 +4074,31 @@ class _ChatScreenState extends State<ChatScreen> {
         );
       }
 
+      // Reuse a fully secured existing chat without writing its parent
+      // document again on every open. Still write when the chat is new,
+      // participant metadata needs repair, or this user deleted the chat.
+      final existingData = existingBeforeOpen.data();
+      final existingRawUids = existingData?['participantUids'];
+      final existingUidSet = existingRawUids is List
+          ? existingRawUids.map((uid) => uid.toString()).toSet()
+          : <String>{};
+      final expectedUidSet = <String>{me.uid, otherUid};
+      final existingFirst = existingData?['participantUid1'];
+      final existingSecond = existingData?['participantUid2'];
+      final deletedBy = (existingData?['deletedByUids'] as List? ?? const [])
+          .map((uid) => uid.toString()).toSet();
+      final canReuseExistingChat = existingBeforeOpen.exists &&
+          existingUidSet.length == 2 &&
+          existingUidSet.containsAll(expectedUidSet) &&
+          expectedUidSet.containsAll(existingUidSet) &&
+          existingFirst is String &&
+          existingSecond is String &&
+          existingFirst != existingSecond &&
+          expectedUidSet.contains(existingFirst) &&
+          expectedUidSet.contains(existingSecond) &&
+          !deletedBy.contains(me.uid);
+
+      if (!canReuseExistingChat) {
       try {
         await chatRef.set({
           'participants': ordered.map((entry) => entry.key).toList(),
@@ -4155,6 +4180,9 @@ class _ChatScreenState extends State<ChatScreen> {
           // Skip the conflicting rewrite and open it without changing data.
           debugPrint('Chat setup: reusing existing secure chat $chatId.');
         }
+      }
+      } else {
+        debugPrint('Chat setup: reusing existing secure chat without a write $chatId.');
       }
 
       debugPrint('Chat setup: Firestore chat $chatId is ready.');
