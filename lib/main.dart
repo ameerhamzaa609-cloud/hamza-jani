@@ -2884,8 +2884,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _activeIncomingCallId = callId;
     _shownCalls.add(callId);
 
-    // Ignore stale push notifications or calls already answered elsewhere.
+    // A full-screen call notification can cold-start the app while Firebase
+    // Auth is still restoring the saved session. Wait for that first signed-in
+    // event before the participant-protected Firestore verification; otherwise
+    // a valid call can be discarded as permission-denied during app startup.
     try {
+      if (FirebaseAuth.instance.currentUser == null) {
+        await FirebaseAuth.instance.authStateChanges()
+            .firstWhere((user) => user != null)
+            .timeout(const Duration(seconds: 12));
+      }
+      // Ignore stale push notifications or calls already answered elsewhere.
       final call = await _readIncomingCallWithRetry(callId);
       final callData = call.data();
       if (!mounted || !call.exists || callData == null ||
