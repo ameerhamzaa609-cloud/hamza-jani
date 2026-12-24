@@ -849,24 +849,8 @@ Future<void> _publishVerifiedEmailProfile(User user) async {
   });
 }
 
-// Publish a verified account before signing out, then reveal the AuthGate's
-// sign-in screen instead of leaving a pushed Settings/verification page open.
+// Signing out must not wait for network refresh or optional profile sync.
 Future<void> _signOutAndReturnToLogin(BuildContext context) async {
-  final user = FirebaseAuth.instance.currentUser;
-  if (user != null) {
-    try {
-      await user.reload();
-      final refreshed = FirebaseAuth.instance.currentUser;
-      if (refreshed != null && refreshed.emailVerified &&
-          !(refreshed.email ?? '').toLowerCase().endsWith('@hamzajani.app')) {
-        await refreshed.getIdToken(true);
-        await _publishVerifiedEmailProfile(refreshed);
-      }
-    } catch (e) {
-      // A directory sync failure must never prevent the user from signing out.
-      debugPrint('Pre-logout profile sync skipped: $e');
-    }
-  }
   await FirebaseAuth.instance.signOut();
   if (context.mounted) {
     Navigator.of(context, rootNavigator: true).popUntil((route) => route.isFirst);
@@ -924,13 +908,17 @@ class _SingleDeviceSessionGateState extends State<SingleDeviceSessionGate> {
       final sessionId = await _getInstallationSessionId();
       final sessionRef = FirebaseFirestore.instance
           .collection('privateUsers').doc(widget.user.uid);
+      // Set the local ID before the network write. If registration times out,
+      // the fallback listener must compare against this installation rather
+      // than null, otherwise any existing session falsely signs us out.
+      _sessionId = sessionId;
 
       // Register this installation as the one active device. Merge preserves
       // existing private data such as the FCM token and email metadata.
       await sessionRef.set({
         'activeSessionId': sessionId,
         'activeSessionUpdatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
+      }, SetOptions(merge: true)).timeout(const Duration(seconds: 4));
 
       await _sessionSub?.cancel();
       _sessionId = sessionId;
@@ -946,10 +934,31 @@ class _SingleDeviceSessionGateState extends State<SingleDeviceSessionGate> {
 
       if (mounted) setState(() { _ready = true; _busy = false; });
     } catch (e) {
-      debugPrint('Single-device session registration failed: $e');
+      debugPrint('Single-device session registration failed; continuing with session monitoring: $e');
+      // A slow/offline Firestore write must not trap a correctly authenticated
+      // user on the login gate. Keep monitoring the existing session document:
+      // if another installation owns the account, the listener still signs out
+      // this installation when that value is received.
+      try {
+        await _sessionSub?.cancel();
+        final sessionRef = FirebaseFirestore.instance
+            .collection('privateUsers').doc(widget.user.uid);
+        _sessionSub = sessionRef.snapshots().listen((snapshot) {
+          final activeId = snapshot.data()?['activeSessionId'];
+          if (activeId is String && activeId.isNotEmpty &&
+              activeId != _sessionId) {
+            unawaited(_signOutBecauseAnotherDeviceLoggedIn());
+          }
+        }, onError: (Object error) {
+          debugPrint('Fallback session listener failed: $error');
+        });
+      } catch (listenError) {
+        debugPrint('Could not start fallback session listener: $listenError');
+      }
       if (mounted) setState(() {
+        _ready = true;
         _busy = false;
-        _error = 'Could not verify this device session. Check your internet connection and try again.';
+        _error = null;
       });
     }
   }
@@ -1228,12 +1237,26 @@ class _LoginScreenState extends State<LoginScreen> {
     try {
       final result = await FirebaseAuth.instance.signInWithEmailAndPassword(email: email, password: password);
       final user = result.user!;
-      final profile = await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid).get();
-      final username = (profile.data()?['username'] ?? user.displayName ?? '').toString().trim().toLowerCase();
-      if (username.isNotEmpty) {
-        await user.updateDisplayName(username);
-        await FirebaseFirestore.instance.collection('users').doc(username).set({'uid': user.uid, 'username': username, 'online': true}, SetOptions(merge: true));
-      }
+      // Authentication should not wait for optional profile synchronization.
+      // Run this in the background so a slow Firestore read/write cannot delay
+      // opening the app after Firebase Auth has succeeded.
+      unawaited(() async {
+        try {
+          final profile = await FirebaseFirestore.instance
+              .collection('publicProfiles').doc(user.uid).get()
+              .timeout(const Duration(seconds: 5));
+          final username = (profile.data()?['username'] ?? user.displayName ?? '').toString().trim().toLowerCase();
+          if (username.isNotEmpty) {
+            await user.updateDisplayName(username);
+            await FirebaseFirestore.instance.collection('users').doc(username).set(
+              {'uid': user.uid, 'username': username, 'online': true},
+              SetOptions(merge: true),
+            ).timeout(const Duration(seconds: 5));
+          }
+        } catch (syncError) {
+          debugPrint('Post-login profile sync deferred: $syncError');
+        }
+      }());
     } on FirebaseAuthException catch (e) {
       if (mounted) setState(() => _message = e.message ?? 'Login failed.');
     } catch (e) {
@@ -1910,31 +1933,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     ));
   }
 
-  Future<void> _enableFullScreenCallAlerts() async {
-    try {
-      final androidNotifications = localNotif
-          .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
-      if (androidNotifications == null) {
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Full-screen call alerts are available on Android only.')),
-        );
-        return;
-      }
-      // Android 14+ may require the user to grant special full-screen intent access.
-      final granted = await androidNotifications.requestFullScreenIntentPermission();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(granted == true
-            ? 'Full-screen call alerts are enabled.'
-            : 'Please allow Hamza Jani full-screen notifications in Android settings.')),
-      );
-    } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not open full-screen alert settings: $e')),
-      );
-    }
-  }
-
   Future<void> _testRingtone() async {
     try {
       await playHamzaRingtone();
@@ -1947,6 +1945,31 @@ class _SettingsScreenState extends State<SettingsScreen> {
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Could not play ringtone: $e')),
+      );
+    }
+  }
+
+  Future<void> _addPersonalHomeScreenIcon() async {
+    try {
+      final picked = await img.ImagePicker().pickImage(
+        source: img.ImageSource.gallery,
+        imageQuality: 90,
+      );
+      if (picked == null) return;
+      final added = await _callAlertChannel.invokeMethod<bool>(
+        'createPersonalShortcut',
+        {'imagePath': picked.path},
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(added == true
+            ? 'Android has been asked to add your personal Hamza Jani icon to the home screen.'
+            : 'Your launcher does not support adding a personal app shortcut.'),
+      ));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not create your personal app icon: $e')),
       );
     }
   }
@@ -1990,8 +2013,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
           : 'Use fingerprint, face unlock, or device screen lock where supported',
       trailing: Switch(value: _biometricEnabled, onChanged: _toggleBiometricLock, activeColor: const Color(0xFFD4AF37)),
     ));
+    if (show('Personal home-screen icon')) primary.add(_tile(
+      Icons.add_to_home_screen,
+      'Personal home-screen icon',
+      subtitle: 'Choose your own picture for a Hamza Jani shortcut on this phone only',
+      onTap: _addPersonalHomeScreenIcon,
+    ));
     if (show('Test ringtone')) primary.add(_tile(Icons.music_note, 'Test ringtone', subtitle: 'Play the incoming ringtone for 8 seconds', onTap: _testRingtone));
-    if (show('Lock-screen call alerts')) primary.add(_tile(Icons.call, 'Lock-screen call alerts', subtitle: 'Allow incoming calls to open full screen when your phone is locked', onTap: _enableFullScreenCallAlerts));
     if (show('Set up notifications')) primary.add(_tile(Icons.notifications_active_outlined, 'Set up notifications & calls', subtitle: 'Check notifications, call alerts, microphone, camera and background access', onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const NotificationCallSetupScreen()))));
     if (show('Account')) primary.add(_tile(Icons.key_outlined, 'Account', onTap: _showAccount));
     if (show('Privacy')) primary.add(_tile(Icons.lock_outline, 'Privacy', onTap: () =>
@@ -2357,14 +2385,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           if (mounted) unawaited(_authenticateToUnlock());
         });
       }
-    } else if (state == AppLifecycleState.detached) {
-      // Android backgrounding is not the same as going offline. The lastSeen
-      // heartbeat expires naturally while the process is suspended.
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      // Presence means the app is actively in use. Mark offline as soon as
+      // Android backgrounds the app; restore online immediately on resume.
       unawaited(_updatePresence(false));
-      if (_biometricLockEnabled) _lockOnNextResume = true;
-    } else if (state == AppLifecycleState.paused) {
-      // Keep the last heartbeat; the two-minute lastSeen window determines
-      // when another device should display this account as offline.
       if (_biometricLockEnabled) _lockOnNextResume = true;
     }
   }
@@ -2884,8 +2909,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _activeIncomingCallId = callId;
     _shownCalls.add(callId);
 
-    // Ignore stale push notifications or calls already answered elsewhere.
+    // A full-screen call notification can cold-start the app while Firebase
+    // Auth is still restoring the saved session. Wait for that first signed-in
+    // event before the participant-protected Firestore verification; otherwise
+    // a valid call can be discarded as permission-denied during app startup.
     try {
+      if (FirebaseAuth.instance.currentUser == null) {
+        await FirebaseAuth.instance.authStateChanges()
+            .firstWhere((user) => user != null)
+            .timeout(const Duration(seconds: 12));
+      }
+      // Ignore stale push notifications or calls already answered elsewhere.
       final call = await _readIncomingCallWithRetry(callId);
       final callData = call.data();
       if (!mounted || !call.exists || callData == null ||
@@ -4058,6 +4092,31 @@ class _ChatScreenState extends State<ChatScreen> {
         );
       }
 
+      // Reuse a fully secured existing chat without writing its parent
+      // document again on every open. Still write when the chat is new,
+      // participant metadata needs repair, or this user deleted the chat.
+      final existingData = existingBeforeOpen.data();
+      final existingRawUids = existingData?['participantUids'];
+      final existingUidSet = existingRawUids is List
+          ? existingRawUids.map((uid) => uid.toString()).toSet()
+          : <String>{};
+      final expectedUidSet = <String>{me.uid, otherUid};
+      final existingFirst = existingData?['participantUid1'];
+      final existingSecond = existingData?['participantUid2'];
+      final deletedBy = (existingData?['deletedByUids'] as List? ?? const [])
+          .map((uid) => uid.toString()).toSet();
+      final canReuseExistingChat = existingBeforeOpen.exists &&
+          existingUidSet.length == 2 &&
+          existingUidSet.containsAll(expectedUidSet) &&
+          expectedUidSet.containsAll(existingUidSet) &&
+          existingFirst is String &&
+          existingSecond is String &&
+          existingFirst != existingSecond &&
+          expectedUidSet.contains(existingFirst) &&
+          expectedUidSet.contains(existingSecond) &&
+          !deletedBy.contains(me.uid);
+
+      if (!canReuseExistingChat) {
       try {
         await chatRef.set({
           'participants': ordered.map((entry) => entry.key).toList(),
@@ -4139,6 +4198,9 @@ class _ChatScreenState extends State<ChatScreen> {
           // Skip the conflicting rewrite and open it without changing data.
           debugPrint('Chat setup: reusing existing secure chat $chatId.');
         }
+      }
+      } else {
+        debugPrint('Chat setup: reusing existing secure chat without a write $chatId.');
       }
 
       debugPrint('Chat setup: Firestore chat $chatId is ready.');
@@ -4404,9 +4466,28 @@ class _ChatScreenState extends State<ChatScreen> {
       if (me == null) throw StateError('Please sign in again.');
       final otherUid = await _otherUidFuture;
       await _ensureChatNotBlocked(otherUid);
-      final chatRef=FirebaseFirestore.instance.collection('chats').doc(chatId);
-      await chatRef.set({'lastMessage':t,'lastSender':widget.myName,'lastSenderUid':me.uid,'updatedAt':FieldValue.serverTimestamp()},SetOptions(merge:true));
-      final messageRef = await chatRef.collection('messages').add({'from':widget.myName,'to':widget.otherName,'senderUid':me.uid,'recipientUid':otherUid,'type':'text','text':t,'url':'','createdAt':FieldValue.serverTimestamp(),if (_replyTo != null) 'replyTo': _replyTo,'replyToId': _replyToId});
+      final chatRef = FirebaseFirestore.instance.collection('chats').doc(chatId);
+      final messageRef = chatRef.collection('messages').doc();
+      final batch = FirebaseFirestore.instance.batch();
+      batch.set(chatRef, {
+        'lastMessage': t,
+        'lastSender': widget.myName,
+        'lastSenderUid': me.uid,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      batch.set(messageRef, {
+        'from': widget.myName,
+        'to': widget.otherName,
+        'senderUid': me.uid,
+        'recipientUid': otherUid,
+        'type': 'text',
+        'text': t,
+        'url': '',
+        'createdAt': FieldValue.serverTimestamp(),
+        if (_replyTo != null) 'replyTo': _replyTo,
+        'replyToId': _replyToId,
+      });
+      await batch.commit();
       unawaited(_notifyNewMessage(chatId, messageRef.id));
       if(mounted) setState(() { _msgCtrl.clear(); _replyTo = null; _replyToId = null; });
     } catch (e) {
