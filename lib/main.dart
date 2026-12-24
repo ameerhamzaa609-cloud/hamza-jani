@@ -949,7 +949,9 @@ class _SingleDeviceSessionGateState extends State<SingleDeviceSessionGate> {
       debugPrint('Single-device session registration failed: $e');
       if (mounted) setState(() {
         _busy = false;
-        _error = 'Could not verify this device session. Check your internet connection and try again.';
+        // Show the actual Firebase/network error so a failed registration can
+        // be diagnosed instead of presenting every failure as an internet issue.
+        _error = 'Device session check failed: $e';
       });
     }
   }
