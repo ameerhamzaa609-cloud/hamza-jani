@@ -2381,14 +2381,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           if (mounted) unawaited(_authenticateToUnlock());
         });
       }
-    } else if (state == AppLifecycleState.detached) {
-      // Android backgrounding is not the same as going offline. The lastSeen
-      // heartbeat expires naturally while the process is suspended.
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      // Presence means the app is actively in use. Mark offline as soon as
+      // Android backgrounds the app; restore online immediately on resume.
       unawaited(_updatePresence(false));
-      if (_biometricLockEnabled) _lockOnNextResume = true;
-    } else if (state == AppLifecycleState.paused) {
-      // Keep the last heartbeat; the two-minute lastSeen window determines
-      // when another device should display this account as offline.
       if (_biometricLockEnabled) _lockOnNextResume = true;
     }
   }
@@ -4465,9 +4462,28 @@ class _ChatScreenState extends State<ChatScreen> {
       if (me == null) throw StateError('Please sign in again.');
       final otherUid = await _otherUidFuture;
       await _ensureChatNotBlocked(otherUid);
-      final chatRef=FirebaseFirestore.instance.collection('chats').doc(chatId);
-      await chatRef.set({'lastMessage':t,'lastSender':widget.myName,'lastSenderUid':me.uid,'updatedAt':FieldValue.serverTimestamp()},SetOptions(merge:true));
-      final messageRef = await chatRef.collection('messages').add({'from':widget.myName,'to':widget.otherName,'senderUid':me.uid,'recipientUid':otherUid,'type':'text','text':t,'url':'','createdAt':FieldValue.serverTimestamp(),if (_replyTo != null) 'replyTo': _replyTo,'replyToId': _replyToId});
+      final chatRef = FirebaseFirestore.instance.collection('chats').doc(chatId);
+      final messageRef = chatRef.collection('messages').doc();
+      final batch = FirebaseFirestore.instance.batch();
+      batch.set(chatRef, {
+        'lastMessage': t,
+        'lastSender': widget.myName,
+        'lastSenderUid': me.uid,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      batch.set(messageRef, {
+        'from': widget.myName,
+        'to': widget.otherName,
+        'senderUid': me.uid,
+        'recipientUid': otherUid,
+        'type': 'text',
+        'text': t,
+        'url': '',
+        'createdAt': FieldValue.serverTimestamp(),
+        if (_replyTo != null) 'replyTo': _replyTo,
+        'replyToId': _replyToId,
+      });
+      await batch.commit();
       unawaited(_notifyNewMessage(chatId, messageRef.id));
       if(mounted) setState(() { _msgCtrl.clear(); _replyTo = null; _replyToId = null; });
     } catch (e) {
