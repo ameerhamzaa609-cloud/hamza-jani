@@ -1,5 +1,4 @@
 import 'package:country_picker/country_picker.dart';
-import 'package:flutter_contacts/flutter_contacts.dart';
 import 'dart:async';
 import 'dart:ui' show DartPluginRegistrant;
 import 'dart:convert';
@@ -86,36 +85,6 @@ Future<void> _notifyCallCancellationWorker(String callId) async {
   } catch (e) {
     debugPrint('Call cancellation push failed: $e');
   }
-}
-
-Future<Map<String, dynamic>> _findContactsWithWorker(List<String> phoneNumbers) async {
-  final configuredUrl = _callPushWorkerUrl.trim();
-  if (configuredUrl.isEmpty) {
-    throw StateError('Contact matching service is not configured.');
-  }
-  final user = FirebaseAuth.instance.currentUser;
-  if (user == null) throw StateError('Please sign in again.');
-  final idToken = await user.getIdToken();
-  if (idToken == null || idToken.isEmpty) {
-    throw StateError('Could not verify your sign-in. Please sign in again.');
-  }
-  final baseUrl = configuredUrl.replaceFirst(RegExp(r'/+$'), '');
-  final response = await http.post(
-    Uri.parse('$baseUrl/find-contacts'),
-    headers: {
-      'Authorization': 'Bearer $idToken',
-      'Content-Type': 'application/json',
-    },
-    body: jsonEncode({'phoneNumbers': phoneNumbers}),
-  ).timeout(const Duration(seconds: 25));
-  if (response.statusCode != 200) {
-    throw StateError('Contact matching failed (${response.statusCode}). Please try again.');
-  }
-  final decoded = jsonDecode(response.body);
-  if (decoded is! Map<String, dynamic>) {
-    throw StateError('Contact matching returned an invalid response.');
-  }
-  return decoded;
 }
 
 const String cloudName = 'ajritqmx';
@@ -2296,11 +2265,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Set<String> _shownCalls = {};
   final Set<String> _shownGroupCallInvites = {};
   String? _activeIncomingCallId;
-  bool _contactsLoading = false;
-  bool _contactsPermissionDenied = false;
-  String? _contactsError;
-  List<Map<String, dynamic>> _matchedContacts = [];
-  List<Map<String, dynamic>> _savedPhoneContacts = [];
   Future<String>? _ownChatUsernameFuture;
   Timer? _presenceHeartbeat;
   StreamSubscription<User?>? _authStatePushSub;
