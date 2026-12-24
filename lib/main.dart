@@ -1910,31 +1910,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     ));
   }
 
-  Future<void> _enableFullScreenCallAlerts() async {
-    try {
-      final androidNotifications = localNotif
-          .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
-      if (androidNotifications == null) {
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Full-screen call alerts are available on Android only.')),
-        );
-        return;
-      }
-      // Android 14+ may require the user to grant special full-screen intent access.
-      final granted = await androidNotifications.requestFullScreenIntentPermission();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(granted == true
-            ? 'Full-screen call alerts are enabled.'
-            : 'Please allow Hamza Jani full-screen notifications in Android settings.')),
-      );
-    } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not open full-screen alert settings: $e')),
-      );
-    }
-  }
-
   Future<void> _testRingtone() async {
     try {
       await playHamzaRingtone();
@@ -2022,7 +1997,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
       onTap: _addPersonalHomeScreenIcon,
     ));
     if (show('Test ringtone')) primary.add(_tile(Icons.music_note, 'Test ringtone', subtitle: 'Play the incoming ringtone for 8 seconds', onTap: _testRingtone));
-    if (show('Lock-screen call alerts')) primary.add(_tile(Icons.call, 'Lock-screen call alerts', subtitle: 'Allow incoming calls to open full screen when your phone is locked', onTap: _enableFullScreenCallAlerts));
     if (show('Set up notifications')) primary.add(_tile(Icons.notifications_active_outlined, 'Set up notifications & calls', subtitle: 'Check notifications, call alerts, microphone, camera and background access', onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const NotificationCallSetupScreen()))));
     if (show('Account')) primary.add(_tile(Icons.key_outlined, 'Account', onTap: _showAccount));
     if (show('Privacy')) primary.add(_tile(Icons.lock_outline, 'Privacy', onTap: () =>
