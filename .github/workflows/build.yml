@@ -1,4 +1,5 @@
 name: Build Hamza Jani Android APK
+# CI validation for notification and call setup feature branches
 
 on:
   workflow_dispatch:
@@ -7,6 +8,7 @@ on:
       - main
       - fix/one-way-video-rendering
       - 'fix/**'
+      - 'feat/**'
   pull_request:
     branches:
       - main
