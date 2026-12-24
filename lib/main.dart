@@ -849,24 +849,8 @@ Future<void> _publishVerifiedEmailProfile(User user) async {
   });
 }
 
-// Publish a verified account before signing out, then reveal the AuthGate's
-// sign-in screen instead of leaving a pushed Settings/verification page open.
+// Signing out must not wait for network refresh or optional profile sync.
 Future<void> _signOutAndReturnToLogin(BuildContext context) async {
-  final user = FirebaseAuth.instance.currentUser;
-  if (user != null) {
-    try {
-      await user.reload();
-      final refreshed = FirebaseAuth.instance.currentUser;
-      if (refreshed != null && refreshed.emailVerified &&
-          !(refreshed.email ?? '').toLowerCase().endsWith('@hamzajani.app')) {
-        await refreshed.getIdToken(true);
-        await _publishVerifiedEmailProfile(refreshed);
-      }
-    } catch (e) {
-      // A directory sync failure must never prevent the user from signing out.
-      debugPrint('Pre-logout profile sync skipped: $e');
-    }
-  }
   await FirebaseAuth.instance.signOut();
   if (context.mounted) {
     Navigator.of(context, rootNavigator: true).popUntil((route) => route.isFirst);
@@ -930,7 +914,7 @@ class _SingleDeviceSessionGateState extends State<SingleDeviceSessionGate> {
       await sessionRef.set({
         'activeSessionId': sessionId,
         'activeSessionUpdatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true)).timeout(const Duration(seconds: 15));
+      }, SetOptions(merge: true)).timeout(const Duration(seconds: 4));
 
       await _sessionSub?.cancel();
       _sessionId = sessionId;
@@ -1249,24 +1233,26 @@ class _LoginScreenState extends State<LoginScreen> {
     try {
       final result = await FirebaseAuth.instance.signInWithEmailAndPassword(email: email, password: password);
       final user = result.user!;
-      // Profile/directory synchronization is secondary to authentication.
-      // Never turn a successful email/password sign-in into a failed login
-      // because a Firestore read or write is slow or temporarily unavailable.
-      try {
-        final profile = await FirebaseFirestore.instance
-            .collection('publicProfiles').doc(user.uid).get()
-            .timeout(const Duration(seconds: 5));
-        final username = (profile.data()?['username'] ?? user.displayName ?? '').toString().trim().toLowerCase();
-        if (username.isNotEmpty) {
-          await user.updateDisplayName(username);
-          await FirebaseFirestore.instance.collection('users').doc(username).set(
-            {'uid': user.uid, 'username': username, 'online': true},
-            SetOptions(merge: true),
-          ).timeout(const Duration(seconds: 5));
+      // Authentication should not wait for optional profile synchronization.
+      // Run this in the background so a slow Firestore read/write cannot delay
+      // opening the app after Firebase Auth has succeeded.
+      unawaited(() async {
+        try {
+          final profile = await FirebaseFirestore.instance
+              .collection('publicProfiles').doc(user.uid).get()
+              .timeout(const Duration(seconds: 5));
+          final username = (profile.data()?['username'] ?? user.displayName ?? '').toString().trim().toLowerCase();
+          if (username.isNotEmpty) {
+            await user.updateDisplayName(username);
+            await FirebaseFirestore.instance.collection('users').doc(username).set(
+              {'uid': user.uid, 'username': username, 'online': true},
+              SetOptions(merge: true),
+            ).timeout(const Duration(seconds: 5));
+          }
+        } catch (syncError) {
+          debugPrint('Post-login profile sync deferred: $syncError');
         }
-      } catch (syncError) {
-        debugPrint('Post-login profile sync deferred: $syncError');
-      }
+      }());
     } on FirebaseAuthException catch (e) {
       if (mounted) setState(() => _message = e.message ?? 'Login failed.');
     } catch (e) {
