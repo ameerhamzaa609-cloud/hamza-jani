@@ -930,7 +930,7 @@ class _SingleDeviceSessionGateState extends State<SingleDeviceSessionGate> {
       await sessionRef.set({
         'activeSessionId': sessionId,
         'activeSessionUpdatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
+      }, SetOptions(merge: true)).timeout(const Duration(seconds: 15));
 
       await _sessionSub?.cancel();
       _sessionId = sessionId;
