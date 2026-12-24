@@ -894,6 +894,9 @@ class _SingleDeviceSessionGateState extends State<SingleDeviceSessionGate> {
   String? _error;
   String? _sessionId;
   bool _signingOut = false;
+  // A different stored ID is only proof of another active device after this
+  // installation's registration has been confirmed by Firestore.
+  bool _sessionRegistrationConfirmed = false;
 
   @override
   void initState() {
@@ -919,14 +922,18 @@ class _SingleDeviceSessionGateState extends State<SingleDeviceSessionGate> {
         'activeSessionId': sessionId,
         'activeSessionUpdatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true)).timeout(const Duration(seconds: 4));
+      _sessionRegistrationConfirmed = true;
 
       await _sessionSub?.cancel();
       _sessionId = sessionId;
       _sessionSub = sessionRef.snapshots().listen((snapshot) {
         final activeId = snapshot.data()?['activeSessionId'];
-        if (activeId is String && activeId.isNotEmpty &&
-            activeId != _sessionId) {
-          unawaited(_signOutBecauseAnotherDeviceLoggedIn());
+        if (activeId is String && activeId.isNotEmpty) {
+          if (activeId == _sessionId) {
+            _sessionRegistrationConfirmed = true;
+          } else if (_sessionRegistrationConfirmed) {
+            unawaited(_signOutBecauseAnotherDeviceLoggedIn());
+          }
         }
       }, onError: (Object error) {
         debugPrint('Single-device session listener failed: $error');
@@ -945,9 +952,15 @@ class _SingleDeviceSessionGateState extends State<SingleDeviceSessionGate> {
             .collection('privateUsers').doc(widget.user.uid);
         _sessionSub = sessionRef.snapshots().listen((snapshot) {
           final activeId = snapshot.data()?['activeSessionId'];
-          if (activeId is String && activeId.isNotEmpty &&
-              activeId != _sessionId) {
-            unawaited(_signOutBecauseAnotherDeviceLoggedIn());
+          if (activeId is String && activeId.isNotEmpty) {
+            if (activeId == _sessionId) {
+              // A timed-out write may still have reached Firestore. Once the
+              // server echoes this installation's ID, later replacements are
+              // genuine sign-ins from another device.
+              _sessionRegistrationConfirmed = true;
+            } else if (_sessionRegistrationConfirmed) {
+              unawaited(_signOutBecauseAnotherDeviceLoggedIn());
+            }
           }
         }, onError: (Object error) {
           debugPrint('Fallback session listener failed: $error');
