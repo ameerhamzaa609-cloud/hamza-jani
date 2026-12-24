@@ -3803,21 +3803,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final me = FirebaseAuth.instance.currentUser;
     if (me == null) throw StateError('Please sign in again.');
     final normalized = username.trim().toLowerCase();
-    Map<String, dynamic>? localMatch;
-    for (final profile in _matchedContacts) {
-      if ((profile['username'] ?? '').toString().trim().toLowerCase() == normalized &&
-          (profile['uid'] ?? '').toString().isNotEmpty) {
-        localMatch = profile;
-        break;
-      }
-    }
-    if (localMatch != null) return localMatch['uid'].toString();
-
     final saved = await FirebaseFirestore.instance
         .collection('savedContacts').doc(me.uid).collection('contacts')
         .where('username', isEqualTo: normalized).limit(1).get();
     if (saved.docs.isEmpty) {
-      throw StateError('Add this person by email or refresh your phone contacts first.');
+      throw StateError('Add this person by username or email first.');
     }
     final uid = (saved.docs.first.data()['uid'] ?? '').toString();
     if (uid.isEmpty || uid == me.uid) {
