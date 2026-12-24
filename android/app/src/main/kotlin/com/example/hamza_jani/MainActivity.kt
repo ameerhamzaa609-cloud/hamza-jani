@@ -118,7 +118,8 @@ class MainActivity : FlutterFragmentActivity() {
         val source = BitmapFactory.decodeFile(imagePath)
             ?: throw IllegalArgumentException("The selected picture could not be opened.")
         val side = 192
-        val scale = maxOf(side.toFloat() / source.width, side.toFloat() / source.height)
+        // Leave a one-pixel border outside the crop so createBitmap always returns a separate bitmap.
+        val scale = maxOf((side + 1).toFloat() / source.width, (side + 1).toFloat() / source.height)
         val scaledWidth = (source.width * scale).toInt().coerceAtLeast(side)
         val scaledHeight = (source.height * scale).toInt().coerceAtLeast(side)
         val scaled = Bitmap.createScaledBitmap(source, scaledWidth, scaledHeight, true)
