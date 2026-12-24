@@ -1951,6 +1951,31 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  Future<void> _addPersonalHomeScreenIcon() async {
+    try {
+      final picked = await img.ImagePicker().pickImage(
+        source: img.ImageSource.gallery,
+        imageQuality: 90,
+      );
+      if (picked == null) return;
+      final added = await _callAlertChannel.invokeMethod<bool>(
+        'createPersonalShortcut',
+        {'imagePath': picked.path},
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(added == true
+            ? 'Android has been asked to add your personal Hamza Jani icon to the home screen.'
+            : 'Your launcher does not support adding a personal app shortcut.'),
+      ));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not create your personal app icon: $e')),
+      );
+    }
+  }
+
   Future<void> _invite() async {
     await Clipboard.setData(ClipboardData(text: 'Join me on Hamza Jani! My username is @${widget.myName}.'));
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(
@@ -1989,6 +2014,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ? 'Ask for device biometrics or screen lock when reopening Hamza Jani'
           : 'Use fingerprint, face unlock, or device screen lock where supported',
       trailing: Switch(value: _biometricEnabled, onChanged: _toggleBiometricLock, activeColor: const Color(0xFFD4AF37)),
+    ));
+    if (show('Personal home-screen icon')) primary.add(_tile(
+      Icons.add_to_home_screen,
+      'Personal home-screen icon',
+      subtitle: 'Choose your own picture for a Hamza Jani shortcut on this phone only',
+      onTap: _addPersonalHomeScreenIcon,
     ));
     if (show('Test ringtone')) primary.add(_tile(Icons.music_note, 'Test ringtone', subtitle: 'Play the incoming ringtone for 8 seconds', onTap: _testRingtone));
     if (show('Lock-screen call alerts')) primary.add(_tile(Icons.call, 'Lock-screen call alerts', subtitle: 'Allow incoming calls to open full screen when your phone is locked', onTap: _enableFullScreenCallAlerts));

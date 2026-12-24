@@ -8,7 +8,11 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.drawable.Icon
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -49,6 +53,22 @@ class MainActivity : FlutterFragmentActivity() {
         )
         callChannel?.setMethodCallHandler { call, result ->
             when (call.method) {
+                "createPersonalShortcut" -> {
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                        result.error("unsupported", "Personal home-screen shortcuts require Android 8.0 or newer.", null)
+                    } else {
+                        try {
+                            val imagePath = call.argument<String>("imagePath")
+                            if (imagePath.isNullOrBlank()) {
+                                result.error("missing_image", "Choose a picture first.", null)
+                            } else {
+                                result.success(createPersonalShortcut(imagePath))
+                            }
+                        } catch (error: Exception) {
+                            result.error("shortcut_failed", error.message, null)
+                        }
+                    }
+                }
                 "canUseFullScreenIntent" -> {
                     val notificationManager = getSystemService(NotificationManager::class.java)
                     result.success(
@@ -88,6 +108,39 @@ class MainActivity : FlutterFragmentActivity() {
                 else -> result.notImplemented()
             }
         }
+    }
+
+    @android.annotation.TargetApi(26)
+    private fun createPersonalShortcut(imagePath: String): Boolean {
+        val manager = getSystemService(ShortcutManager::class.java)
+        if (manager?.isRequestPinShortcutSupported != true) return false
+
+        val source = BitmapFactory.decodeFile(imagePath)
+            ?: throw IllegalArgumentException("The selected picture could not be opened.")
+        val side = 192
+        // Leave a one-pixel border outside the crop so createBitmap always returns a separate bitmap.
+        val scale = maxOf((side + 1).toFloat() / source.width, (side + 1).toFloat() / source.height)
+        val scaledWidth = (source.width * scale).toInt().coerceAtLeast(side)
+        val scaledHeight = (source.height * scale).toInt().coerceAtLeast(side)
+        val scaled = Bitmap.createScaledBitmap(source, scaledWidth, scaledHeight, true)
+        val left = (scaledWidth - side) / 2
+        val top = (scaledHeight - side) / 2
+        val iconBitmap = Bitmap.createBitmap(scaled, left, top, side, side)
+        if (scaled !== source) scaled.recycle()
+        source.recycle()
+
+        val launchIntent = Intent(this, MainActivity::class.java).apply {
+            action = Intent.ACTION_MAIN
+            addCategory(Intent.CATEGORY_LAUNCHER)
+            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
+        val shortcut = ShortcutInfo.Builder(this, "hamza_jani_personal_home_icon")
+            .setShortLabel("Hamza Jani")
+            .setLongLabel("Hamza Jani")
+            .setIcon(Icon.createWithBitmap(iconBitmap))
+            .setIntent(launchIntent)
+            .build()
+        return manager.requestPinShortcut(shortcut, null)
     }
 
     private fun getSetupStatus(): Map<String, Boolean> {
