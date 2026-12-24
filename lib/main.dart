@@ -908,6 +908,10 @@ class _SingleDeviceSessionGateState extends State<SingleDeviceSessionGate> {
       final sessionId = await _getInstallationSessionId();
       final sessionRef = FirebaseFirestore.instance
           .collection('privateUsers').doc(widget.user.uid);
+      // Set the local ID before the network write. If registration times out,
+      // the fallback listener must compare against this installation rather
+      // than null, otherwise any existing session falsely signs us out.
+      _sessionId = sessionId;
 
       // Register this installation as the one active device. Merge preserves
       // existing private data such as the FCM token and email metadata.
