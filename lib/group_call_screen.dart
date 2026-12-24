@@ -393,6 +393,7 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
     try { await peer.renderer.dispose(); } catch (_) {}
   }
 
+  // Temporary CI trigger marker.
   Future<List<Map<String, String>>> _searchGroupInviteUsers(String rawQuery) async {
     final query = rawQuery.trim().toLowerCase().replaceFirst(RegExp(r'^@'), '');
     if (query.isEmpty) return [];
