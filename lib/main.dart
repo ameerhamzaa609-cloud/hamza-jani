@@ -3145,7 +3145,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 }),
                 style: const TextStyle(color: Colors.white),
                 decoration: InputDecoration(
-                  hintText: isChats ? 'Search chats' : 'Search saved contacts by name or username',
+                  hintText: isChats ? 'Search chats' : 'Search friends by name or username',
                   hintStyle: const TextStyle(color: Colors.white54),
                   prefixIcon: const Icon(Icons.search, color: Colors.white54),
                   filled: true, fillColor: const Color(0xFF171717),
@@ -3157,15 +3157,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           if (isContacts)
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
-              child: Row(children: [
-                Expanded(child: OutlinedButton.icon(onPressed: _contactsLoading ? null : _loadDeviceContacts,
-                  icon: const Icon(Icons.sync), label: const Text('Sync phonebook'),
-                  style: OutlinedButton.styleFrom(foregroundColor: gold, side: const BorderSide(color: gold)))),
-                const SizedBox(width: 8),
-                Expanded(child: OutlinedButton.icon(onPressed: _addContact,
-                  icon: const Icon(Icons.person_add_alt_1), label: const Text('Find & add user'),
-                  style: OutlinedButton.styleFrom(foregroundColor: gold, side: const BorderSide(color: gold)))),
-              ]),
+              child: SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: _addContact,
+                  icon: const Icon(Icons.person_add_alt_1),
+                  label: const Text('Find & add friend'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: gold,
+                    side: const BorderSide(color: gold),
+                  ),
+                ),
+              ),
             ),
           Expanded(
             child: _tab == 4
@@ -3298,6 +3301,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         if (uid.isEmpty || uid == user.uid) throw StateError('You cannot add this account.');
         await FirebaseFirestore.instance.collection('savedContacts').doc(user.uid)
             .collection('contacts').doc(uid).set({
+          'contactType': 'friend',
           'uid': uid, 'username': username,
           'name': (profile['displayName'] ?? username).toString(),
           if ((profile['photoUrl'] ?? '').toString().startsWith('https://')) 'photoUrl': profile['photoUrl'],
@@ -3362,293 +3366,176 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     ));
   }
 
-  Future<void> _loadDeviceContacts() async {
-    if (_contactsLoading) return;
-    if (mounted) setState(() {
-      _contactsLoading = true;
-      _contactsError = null;
-    });
-    try {
-      final permission = await FlutterContacts.permissions.request(PermissionType.read);
-      if (permission != PermissionStatus.granted) {
-        if (mounted) setState(() {
-          _contactsPermissionDenied = true;
-          _matchedContacts = [];
-          _savedPhoneContacts = [];
-        });
-        return;
-      }
-
-      final deviceContacts = await FlutterContacts.getAll(
-        properties: {ContactProperty.phone},
-      );
-      final signedInUid = FirebaseAuth.instance.currentUser?.uid;
-      if (signedInUid == null) throw StateError('Please sign in again.');
-
-      // Keep the user's phonebook private in their own account. Contact
-      // discovery is performed by the authenticated Cloudflare Worker; this
-      // device never downloads the complete publicProfiles collection.
-      final savedContacts = FirebaseFirestore.instance
-          .collection('savedContacts').doc(signedInUid).collection('contacts');
-      final desired = <String, Map<String, dynamic>>{};
-      final phoneOwners = <String, String>{};
-      for (final contact in deviceContacts) {
-        final contactName = (contact.displayName ?? '').trim();
-        for (final phone in contact.phones) {
-          final raw = phone.number.trim();
-          final digits = raw.replaceAll(RegExp(r'[^0-9]'), '');
-          if (digits.length < 7 || digits.length > 15) continue;
-          final label = contactName.isNotEmpty ? contactName : raw;
-          desired[digits] = {
-            'name': label,
-            'phoneNumber': raw,
-            'phoneSearch': digits,
-            'createdAt': FieldValue.serverTimestamp(),
-          };
-          phoneOwners.putIfAbsent(digits, () => label);
-        }
-      }
-
-      final existing = await savedContacts.get();
-      final operations = <void Function(WriteBatch)>[];
-      for (final entry in desired.entries) {
-        operations.add((batch) => batch.set(
-          savedContacts.doc(entry.key), entry.value, SetOptions(merge: true)));
-      }
-      for (final doc in existing.docs) {
-        final contactType = (doc.data()['contactType'] ?? '').toString();
-        final isEmailOrMatchedAccount =
-            contactType == 'email' || contactType == 'phone_match';
-        // Refreshing the phone book must never delete manually added email
-        // contacts or their private UID/username mapping.
-        if (!desired.containsKey(doc.id) && !isEmailOrMatchedAccount) {
-          operations.add((batch) => batch.delete(doc.reference));
-        }
-      }
-      for (var start = 0; start < operations.length; start += 450) {
-        final batch = FirebaseFirestore.instance.batch();
-        for (final operation in operations.skip(start).take(450)) {
-          operation(batch);
-        }
-        await batch.commit();
-      }
-
-      final matches = <Map<String, dynamic>>[];
-      final names = <String, String>{};
-      final phoneNumbers = desired.keys.toList(growable: false);
-      for (var start = 0; start < phoneNumbers.length; start += 300) {
-        final payload = await _findContactsWithWorker(
-          phoneNumbers.skip(start).take(300).toList(growable: false),
-        );
-        final returned = payload['matches'] as List<dynamic>? ?? [];
-        for (final item in returned) {
-          if (item is! Map) continue;
-          final profile = Map<String, dynamic>.from(item);
-          final uid = (profile['uid'] ?? '').toString();
-          final matchedPhone = (profile['matchedPhone'] ?? '').toString();
-          if (uid.isEmpty || uid == signedInUid) continue;
-          final localName = phoneOwners[matchedPhone];
-          if (localName == null) continue;
-          matches.add(profile);
-          names[uid] = localName;
-        }
-      }
-      matches.sort((a, b) =>
-          (names[a['uid']] ?? '').toLowerCase().compareTo(
-            (names[b['uid']] ?? '').toLowerCase()));
-
-      // Keep a private UID-to-username mapping in the signed-in user's own
-      // saved contacts. Chat and call setup must not query the protected
-      // publicProfiles collection by username.
-      final identityBatch = FirebaseFirestore.instance.batch();
-      for (final profile in matches) {
-        final uid = (profile['uid'] ?? '').toString();
-        final username = (profile['username'] ?? '').toString().trim().toLowerCase();
-        if (uid.isEmpty || username.isEmpty || uid == signedInUid) continue;
-        identityBatch.set(savedContacts.doc(uid), {
-          'contactType': 'phone_match',
-          'uid': uid,
-          'username': username,
-          'name': names[uid] ?? username,
-          'createdAt': FieldValue.serverTimestamp(),
-        }, SetOptions(merge: true));
-      }
-      await identityBatch.commit();
-
-      if (mounted) setState(() {
-        _contactsPermissionDenied = false;
-        _matchedContacts = matches;
-        _savedPhoneContacts = desired.values.toList()
-          ..sort((a, b) => (a['name'] ?? '').toString().toLowerCase()
-              .compareTo((b['name'] ?? '').toString().toLowerCase()));
-      });
-    } on FirebaseFunctionsException catch (e) {
-      if (mounted) setState(() => _contactsError =
-          e.message ?? 'Secure contact matching is not available yet.');
-    } catch (e) {
-      if (mounted) setState(() => _contactsError = e.toString());
-    } finally {
-      if (mounted) setState(() => _contactsLoading = false);
-    }
-  }
-
   Widget _usersList() {
     final query = _search.trim().toLowerCase();
-    final digitsQuery = query.replaceAll(RegExp(r'[^0-9]'), '');
-    final contacts = _savedPhoneContacts.where((contact) {
-      final name = (contact['name'] ?? '').toString().toLowerCase();
-      final number = (contact['phoneNumber'] ?? '').toString().toLowerCase();
-      final digits = (contact['phoneSearch'] ?? '').toString();
-      return query.isEmpty || name.contains(query) || number.contains(query) ||
-          (digitsQuery.isNotEmpty && digits.contains(digitsQuery));
-    }).toList();
-    final profilesByPhone = <String, Map<String, dynamic>>{
-      for (final profile in _matchedContacts)
-        if ((profile['matchedPhone'] ?? '').toString().isNotEmpty)
-          (profile['matchedPhone'] ?? '').toString(): profile,
-    };
     final signedInUid = FirebaseAuth.instance.currentUser?.uid;
-    final savedContactsStream = signedInUid == null ? null : FirebaseFirestore.instance.collection('savedContacts').doc(signedInUid).collection('contacts').orderBy('name').snapshots();
-    return Column(children: [
-      StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-        stream: savedContactsStream,
-        builder: (context, snapshot) {
-          final docs = snapshot.data?.docs ?? [];
-          final visible = docs.where((doc) {
-            final data = doc.data();
-            final name = (data['name'] ?? '').toString().toLowerCase();
-            final username = (data['username'] ?? '').toString().toLowerCase();
-            return query.isEmpty || name.contains(query) || username.contains(query);
-          }).toList();
-          return Container(margin: const EdgeInsets.fromLTRB(14, 4, 14, 10), padding: const EdgeInsets.symmetric(vertical: 8),
-            decoration: BoxDecoration(color: const Color(0xFF171717), borderRadius: BorderRadius.circular(18)),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Padding(padding: EdgeInsets.symmetric(horizontal: 16, vertical: 6), child: Text('MY CONTACTS', style: TextStyle(color: Color(0xFFD4AF37), fontWeight: FontWeight.bold, letterSpacing: 1))),
-              if (snapshot.hasError) const Padding(padding: EdgeInsets.all(12), child: Text('Could not load saved contacts.'))
-              else if (visible.isEmpty) const Padding(padding: EdgeInsets.fromLTRB(16, 8, 16, 12), child: Text('People you add will appear here.', style: TextStyle(color: Colors.white60)))
-              else
-                SizedBox(
-                  height: visible.length > 4 ? 288 : visible.length * 72.0,
-                  child: ListView.builder(
-                    itemCount: visible.length,
-                    itemBuilder: (context, index) {
-                      final doc = visible[index];
-                      final data = doc.data();
-                      final uid = doc.id;
-                      final username = (data['username'] ?? '').toString();
-                      final name = (data['name'] ?? username).toString();
-                      return ListTile(
-                        dense: true,
-                        leading: CircleAvatar(
-                          backgroundColor: const Color(0xFF332A16),
-                          backgroundImage: (data['photoUrl'] ?? '').toString().startsWith('https://')
-                              ? NetworkImage((data['photoUrl'] ?? '').toString()) : null,
-                          child: (data['photoUrl'] ?? '').toString().startsWith('https://')
-                              ? null : Text(name.isNotEmpty ? name[0].toUpperCase() : '?', style: const TextStyle(color: Color(0xFFD4AF37))),
-                        ),
-                        title: Text(name, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
-                        subtitle: Text('@$username', style: const TextStyle(color: Colors.white60)),
-                        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                          IconButton(
-                            tooltip: 'Message',
-                            icon: const Icon(Icons.chat_bubble_outline, color: Color(0xFFD4AF37)),
-                            onPressed: username.isEmpty ? null : () async {
-                              final myUsername = await _ensureOwnChatUsername();
-                              if (!mounted) return;
-                              await Navigator.push(context, MaterialPageRoute(builder: (_) =>
-                                ChatScreen(myName: myUsername, otherName: username, otherUid: uid)));
-                            },
-                          ),
-                          IconButton(
-                            tooltip: 'Remove contact',
-                            icon: const Icon(Icons.person_remove_outlined, color: Colors.white54),
-                            onPressed: () async {
-                              await doc.reference.delete();
-                              if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(content: Text('Removed @$username from My Contacts.')));
-                            },
-                          ),
-                        ]),
-                      );
-                    },
+    final savedContactsStream = signedInUid == null
+        ? null
+        : FirebaseFirestore.instance
+            .collection('savedContacts')
+            .doc(signedInUid)
+            .collection('contacts')
+            .orderBy('name')
+            .snapshots();
+
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: savedContactsStream,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return const Center(child: Text('Could not load your friends.'));
+        }
+        if (!snapshot.hasData) {
+          return const Center(child: CircularProgressIndicator());
+        }
+
+        final friends = snapshot.data!.docs.where((doc) {
+          final data = doc.data();
+          final uid = (data['uid'] ?? '').toString().trim();
+          final username = (data['username'] ?? '').toString().trim();
+          final contactType = (data['contactType'] ?? '').toString();
+          final name = (data['name'] ?? '').toString().toLowerCase();
+
+          // Only show accounts the user explicitly added. Phonebook matches
+          // and raw device-number records are not friends until added by user.
+          if (uid.isEmpty || username.isEmpty || contactType == 'phone_match') {
+            return false;
+          }
+          return query.isEmpty ||
+              name.contains(query) ||
+              username.toLowerCase().contains(query);
+        }).toList();
+
+        return Column(
+          children: [
+            Container(
+              margin: const EdgeInsets.fromLTRB(14, 8, 14, 10),
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              decoration: BoxDecoration(
+                color: const Color(0xFF171717),
+                borderRadius: BorderRadius.circular(18),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                    child: Text(
+                      'MY FRIENDS',
+                      style: TextStyle(
+                        color: Color(0xFFD4AF37),
+                        fontWeight: FontWeight.bold,
+                        letterSpacing: 1,
+                      ),
+                    ),
                   ),
-                ),
-            ]),
-          );
-        },
-      ),
-      Align(alignment: Alignment.centerRight, child: TextButton.icon(onPressed: _loadDeviceContacts, icon: const Icon(Icons.refresh), label: const Text('Refresh phone contacts'))),
-      Expanded(child: _contactsLoading
-          ? const Center(child: CircularProgressIndicator())
-          : _contactsPermissionDenied
-              ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  const Icon(Icons.contacts_outlined, size: 42, color: Color(0xFFB8860B)),
-                  const SizedBox(height: 10),
-                  const Text('Allow contacts access to sync phone numbers. Your My Contacts list remains available above.', textAlign: TextAlign.center),
-                  const SizedBox(height: 10),
-                  ElevatedButton(onPressed: () => FlutterContacts.permissions.openSettings(), child: const Text('OPEN PHONE SETTINGS')),
-                  TextButton(onPressed: _loadDeviceContacts, child: const Text('TRY AGAIN')),
-                ])))
-              : _contactsError != null
-                  ? Center(child: Padding(padding: const EdgeInsets.all(20), child: Column(mainAxisSize: MainAxisSize.min, children: [
-                      Text('Could not load phone contacts: $_contactsError', textAlign: TextAlign.center),
-                      TextButton(onPressed: _loadDeviceContacts, child: const Text('RETRY')),
-                    ])))
-                  : contacts.isEmpty
-                      ? Center(child: Text(_savedPhoneContacts.isEmpty ? 'No saved phone numbers found on this phone.' : 'No matching saved contacts found.'))
-                      : ListView.builder(
-              itemCount: contacts.length,
-              itemBuilder: (context, index) {
-                final contact = contacts[index];
-                final phone = (contact['phoneSearch'] ?? '').toString();
-                final localName = (contact['name'] ?? phone).toString();
-                final profile = profilesByPhone[phone];
-                final isUser = profile != null;
-                final username = (profile?['username'] ?? '').toString();
-                final matchedUid = (profile?['uid'] ?? '').toString();
-                final displayName = (profile?['displayName'] ?? '').toString();
-                return ListTile(
-                  leading: CircleAvatar(backgroundColor: const Color(0xFF332A16), child: Text(localName.isNotEmpty ? localName[0].toUpperCase() : '?', style: const TextStyle(color: Color(0xFFD4AF37)))),
-                  title: Text(localName, style: const TextStyle(fontWeight: FontWeight.bold)),
-                  subtitle: isUser
-                      ? StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-                          stream: matchedUid.isEmpty ? null : FirebaseFirestore.instance
-                              .collection('publicProfiles').doc(matchedUid).snapshots(),
-                          builder: (context, statusSnapshot) {
-                            final status = statusSnapshot.data?.data();
-                            final lastSeen = status?['lastSeen'];
-                            final online = status != null && status['online'] == true &&
-                                lastSeen is Timestamp &&
-                                DateTime.now().difference(lastSeen.toDate()) <= const Duration(minutes: 2);
-                            return Text(
-                              'Hamza Jani user${displayName.isNotEmpty ? ' • $displayName' : ''} • ${online ? 'Online' : 'Offline'}',
-                              style: const TextStyle(color: Color(0xFFD4AF37)),
-                            );
-                          },
-                        )
-                      : Text(
-                          (contact['phoneNumber'] ?? '').toString() + ' • Not on Hamza Jani',
-                          style: const TextStyle(color: Colors.grey),
-                        ),
-                  trailing: isUser ? Row(mainAxisSize: MainAxisSize.min, children: [
-                    IconButton(
-                      tooltip: 'Message',
-                      icon: const Icon(Icons.chat, color: Color(0xFFD4AF37)),
-                      onPressed: username.isEmpty || matchedUid.isEmpty ? null : () =>
-                          Navigator.push(context, MaterialPageRoute(builder: (_) =>
-                            ChatScreen(myName: myName, otherName: username, otherUid: matchedUid))),
+                  if (friends.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.fromLTRB(16, 8, 16, 16),
+                      child: Text(
+                        'People you add by username or email will appear here.',
+                        style: TextStyle(color: Colors.white60),
+                      ),
+                    )
+                  else
+                    ListView.builder(
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      itemCount: friends.length,
+                      itemBuilder: (context, index) {
+                        final doc = friends[index];
+                        final data = doc.data();
+                        final uid = (data['uid'] ?? doc.id).toString();
+                        final username = (data['username'] ?? '').toString();
+                        final name = (data['name'] ?? username).toString();
+                        final photoUrl = (data['photoUrl'] ?? '').toString();
+
+                        return ListTile(
+                          dense: true,
+                          leading: CircleAvatar(
+                            backgroundColor: const Color(0xFF332A16),
+                            backgroundImage: photoUrl.startsWith('https://')
+                                ? NetworkImage(photoUrl)
+                                : null,
+                            child: photoUrl.startsWith('https://')
+                                ? null
+                                : Text(
+                                    name.isNotEmpty
+                                        ? name[0].toUpperCase()
+                                        : '?',
+                                    style: const TextStyle(
+                                      color: Color(0xFFD4AF37),
+                                    ),
+                                  ),
+                          ),
+                          title: Text(
+                            name,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          subtitle: Text(
+                            '@$username',
+                            style: const TextStyle(color: Colors.white60),
+                          ),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                tooltip: 'Message',
+                                icon: const Icon(
+                                  Icons.chat_bubble_outline,
+                                  color: Color(0xFFD4AF37),
+                                ),
+                                onPressed: username.isEmpty
+                                    ? null
+                                    : () async {
+                                        final myUsername =
+                                            await _ensureOwnChatUsername();
+                                        if (!mounted) return;
+                                        await Navigator.push(
+                                          context,
+                                          MaterialPageRoute(
+                                            builder: (_) => ChatScreen(
+                                              myName: myUsername,
+                                              otherName: username,
+                                              otherUid: uid,
+                                            ),
+                                          ),
+                                        );
+                                      },
+                              ),
+                              IconButton(
+                                tooltip: 'Remove friend',
+                                icon: const Icon(
+                                  Icons.person_remove_outlined,
+                                  color: Colors.white54,
+                                ),
+                                onPressed: () async {
+                                  await doc.reference.delete();
+                                  if (mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          'Removed @$username from My Friends.',
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                },
+                              ),
+                            ],
+                          ),
+                        );
+                      },
                     ),
-                    IconButton(
-                      tooltip: 'Voice call',
-                      icon: const Icon(Icons.call, color: Color(0xFFD4AF37)),
-                      onPressed: username.isEmpty || matchedUid.isEmpty ? null : () =>
-                          _startCall(username, false, targetUid: matchedUid),
-                    ),
-                  ]) : const Icon(Icons.person_outline, color: Colors.grey),
-                );
-              },
-            )),
-    ]);
+                ],
+              ),
+            ),
+          ],
+        );
+      },
+    );
   }
 
   Widget _chatsList() {
