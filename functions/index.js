@@ -72,6 +72,70 @@ exports.notifyIncomingCall = onDocumentCreated(
 
 
 /**
+ * Notify each invited group-call participant independently. The member document
+ * is created by the host only after the parent call and immutable participant
+ * list exist, so the trigger can validate the invite before sending a push.
+ */
+exports.notifyIncomingGroupCall = onDocumentCreated(
+  { document: "groupCalls/{callId}/members/{memberUid}", region: "us-central1" },
+  async (event) => {
+    const member = event.data?.data();
+    const memberUid = event.params.memberUid;
+    if (!member || member.status !== "invited" || member.uid !== memberUid) return;
+
+    const db = getFirestore();
+    const callRef = db.collection("groupCalls").doc(event.params.callId);
+    const callSnapshot = await callRef.get();
+    if (!callSnapshot.exists) return;
+    const call = callSnapshot.data() || {};
+    if (call.hostUid === memberUid ||
+        !Array.isArray(call.participantUids) ||
+        !call.participantUids.includes(memberUid) ||
+        !["ringing", "active"].includes(call.status)) {
+      console.info("Skipping group-call push: invitation is no longer valid.");
+      return;
+    }
+
+    const privateUser = await db.collection("privateUsers").doc(memberUid).get();
+    const token = privateUser.get("fcmToken");
+    if (typeof token !== "string" || !token.trim()) {
+      console.info("No registered FCM token for group-call invitee.");
+      return;
+    }
+
+    const hostIndex = call.participantUids.indexOf(call.hostUid);
+    const hostName = Array.isArray(call.participantNames) &&
+      typeof call.participantNames[hostIndex] === "string"
+      ? call.participantNames[hostIndex] : "Hamza Jani user";
+    try {
+      await getMessaging().send({
+        token,
+        data: {
+          type: "group_call",
+          callId: event.params.callId,
+          hostName,
+          isVideo: String(call.isVideo === true),
+        },
+        android: { priority: "high", ttl: 60 * 1000 },
+        apns: {
+          headers: { "apns-priority": "10", "apns-expiration": "0" },
+          payload: { aps: { sound: "default", "content-available": 1 } },
+        },
+      });
+    } catch (error) {
+      if (error?.code === "messaging/registration-token-not-registered" ||
+          error?.code === "messaging/invalid-registration-token") {
+        await privateUser.ref.set({ fcmToken: null }, { merge: true });
+        return;
+      }
+      console.error("Incoming group-call push failed:", error);
+      throw error;
+    }
+  }
+);
+
+
+/**
  * Match a caller's own address-book numbers without exposing the public
  * profile directory or phone numbers belonging to other users.
  *
