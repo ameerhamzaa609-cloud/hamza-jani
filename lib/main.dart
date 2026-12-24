@@ -3324,6 +3324,54 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _addChatFriend(String friendUid, String fallbackName) async {
+    final me = FirebaseAuth.instance.currentUser;
+    if (me == null) throw StateError('Please sign in again.');
+    if (friendUid.isEmpty || friendUid == me.uid) {
+      throw StateError('This account cannot be added as a friend.');
+    }
+
+    final contactRef = FirebaseFirestore.instance
+        .collection('savedContacts')
+        .doc(me.uid)
+        .collection('contacts')
+        .doc(friendUid);
+    final existing = await contactRef.get();
+    if (existing.exists) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('This person is already in My Friends.')),
+        );
+      }
+      return;
+    }
+
+    final profileDoc = await FirebaseFirestore.instance
+        .collection('publicProfiles')
+        .doc(friendUid)
+        .get();
+    final profile = profileDoc.data() ?? <String, dynamic>{};
+    final username = (profile['username'] ?? '').toString().trim().toLowerCase();
+    if (username.isEmpty) {
+      throw StateError('Could not find this user’s username. Please try again.');
+    }
+    final photoUrl = (profile['photoUrl'] ?? profile['photoURL'] ?? '').toString();
+    await contactRef.set({
+      'contactType': 'friend',
+      'uid': friendUid,
+      'username': username,
+      'name': (profile['displayName'] ?? fallbackName).toString(),
+      if (photoUrl.startsWith('https://')) 'photoUrl': photoUrl,
+      'createdAt': FieldValue.serverTimestamp(),
+    });
+
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Added @$username to My Friends.')),
+      );
+    }
+  }
+
   Future<void> _openSettings() async {
     await Navigator.push(context, MaterialPageRoute(
       builder: (_) => SettingsScreen(myName: myName),
@@ -3656,6 +3704,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       case 'unblock':
                         await doc.reference.update({'blockedByUids': FieldValue.arrayRemove([uid])});
                         break;
+                      case 'add_friend':
+                        await _addChatFriend(otherUid, other);
+                        break;
                       case 'favorite':
                         await doc.reference.update({'favoriteByUids': FieldValue.arrayUnion([uid])});
                         break;
@@ -3699,6 +3750,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     child: Text(blockedByMe ? 'Unblock' : 'Block')),
                   if (blockedByOther && !blockedByMe)
                     const PopupMenuItem<String>(enabled: false, child: Text('This contact has blocked you')),
+                  const PopupMenuItem(value: 'add_friend',
+                    child: Row(
+                      children: [
+                        Icon(Icons.person_add_alt_1, size: 19),
+                        SizedBox(width: 10),
+                        Text('Add to My Friends'),
+                      ],
+                    )),
                   PopupMenuItem(value: favoriteForMe ? 'unfavorite' : 'favorite',
                     child: Text(favoriteForMe ? 'Remove from favorites' : 'Add to favorites')),
                   const PopupMenuDivider(),
