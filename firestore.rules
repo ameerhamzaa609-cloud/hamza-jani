@@ -304,8 +304,17 @@ service cloud.firestore {
             && data.participantUids[1] in parentGroup().participantUids;
         }
         allow read: if isPairMember(resource.data);
+        // The offerer creates the pair session with its offer in the
+        // first write. Allow the initial offer/answer fields as well as the
+        // participant pair, while keeping the document limited to signaling.
         allow create: if isPairMember(request.resource.data)
-          && request.resource.data.keys().hasOnly(['participantUids']);
+          && request.resource.data.keys().hasOnly([
+            'participantUids', 'offer', 'answer'
+          ])
+          && (!('offer' in request.resource.data)
+            || request.resource.data.offer is map)
+          && (!('answer' in request.resource.data)
+            || request.resource.data.answer is map);
         allow update: if isPairMember(resource.data)
           && request.resource.data.participantUids == resource.data.participantUids
           && request.resource.data.diff(resource.data).affectedKeys()
