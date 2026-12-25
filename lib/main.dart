@@ -3900,10 +3900,29 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 : d['caller'] == myName;
             final other = isOutgoing ? d['callee'] : d['caller'];
             final otherUid = isOutgoing ? calleeUid : callerUid;
+            final status = (d['status'] ?? '').toString().toLowerCase();
+            final missedForMe = status == 'missed' && !isOutgoing;
             return ListTile(
-              leading: Icon(d['isVideo'] == true ? Icons.videocam : Icons.call, color: const Color(0xFFD4AF37)),
+              leading: Icon(
+                d['isVideo'] == true ? Icons.videocam : Icons.call,
+                color: missedForMe ? Colors.red : const Color(0xFFD4AF37),
+              ),
               title: Text(other.toString()),
-              subtitle: Text('${d['caller']} → ${d['callee']} • ${d['status'] ?? ''}'),
+              subtitle: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (missedForMe)
+                    const Text(
+                      'MISSED CALL',
+                      style: TextStyle(
+                        color: Colors.red,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  Text('${d['caller']} → ${d['callee']} • ${d['status'] ?? ''}'),
+                ],
+              ),
               trailing: IconButton(
                 icon: const Icon(Icons.call),
                 onPressed: () => _startCall(
@@ -6923,9 +6942,18 @@ class _CallScreenState extends State<CallScreen> {
       debugPrint('Stopping ringtone during hang-up failed: $e');
     }
     try {
-      await FirebaseFirestore.instance.collection('calls').doc(widget.callId)
-          .set({'status': 'ended', 'endedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true))
-          .timeout(const Duration(seconds: 3));
+      final callRef = FirebaseFirestore.instance.collection('calls').doc(widget.callId);
+      final currentCall = await callRef.get().timeout(const Duration(seconds: 3));
+      final currentStatus = (currentCall.data()?['status'] ?? '').toString();
+      // If the caller hangs up before the recipient answers, preserve it as
+      // a missed call for the recipient instead of recording a normal end.
+      final finalStatus = widget.isCaller && currentStatus == 'calling'
+          ? 'missed'
+          : 'ended';
+      await callRef.set({
+        'status': finalStatus,
+        'endedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true)).timeout(const Duration(seconds: 3));
       unawaited(_notifyCallCancellationWorker(widget.callId));
     } catch (e) {
       // Always leave the call screen locally, even if Firestore is offline.
