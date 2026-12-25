@@ -7103,7 +7103,9 @@ class _CallScreenState extends State<CallScreen> {
   }
   @override
   void dispose() {
-    _disableCallScreenWakeLock();
+    // GroupCallScreen owns the wake lock after the route transition.
+    // Do not let the outgoing one-to-one screen disable it during replacement.
+    if (!_upgradingToGroup) _disableCallScreenWakeLock();
     _callTimeout?.cancel();
     _mediaTimeout?.cancel();
     _iceRestartTimer?.cancel();
