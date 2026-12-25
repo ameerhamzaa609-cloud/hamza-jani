@@ -21,6 +21,15 @@ async function main() {
     await env.withSecurityRulesDisabled(async (ctx) => {
       const db = ctx.firestore();
       await setDoc(doc(db, 'users/alice'), { uid: 'alice', username: 'alice' });
+      // Simulate a public profile created by an older app version.
+      await setDoc(doc(db, 'publicProfiles/alice'), {
+        uid: 'alice',
+        username: 'user_alice12',
+        displayName: 'Alice',
+        coverPhotoUrl: 'https://example.com/alice-cover.jpg',
+        discoverableByPhone: false,
+        legacyAbout: 'Older profile field',
+      });
       await setDoc(doc(db, 'emailDirectory/bob@example.com'), {
         uid: 'bob',
         email: 'bob@example.com',
@@ -124,6 +133,14 @@ async function main() {
     if (alicePublicProfile.data().coverPhotoUrl !== 'https://example.com/alice-cover.jpg') {
       throw new Error('Public profile cover photo was not readable.');
     }
+    // Cover photo updates remain possible when a profile has legacy fields
+    // that are not part of the current public-profile schema.
+    await assertSucceeds(updateDoc(doc(alice, 'publicProfiles/alice'), {
+      coverPhotoUrl: 'https://example.com/alice-cover-updated.jpg',
+    }));
+    await assertFails(updateDoc(doc(bob, 'publicProfiles/alice'), {
+      coverPhotoUrl: 'https://example.com/not-alice.jpg',
+    }));
     // Presence heartbeats may update online and lastSeen, but only by the owner.
     await assertSucceeds(updateDoc(doc(alice, 'publicProfiles/alice'), {
       online: true,
