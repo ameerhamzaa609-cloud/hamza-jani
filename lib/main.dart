@@ -2166,8 +2166,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     unawaited(_updatePresence(true));
+    // A 60-second heartbeat reduces repeated Firestore writes while keeping
+    // the existing two-minute online window and lifecycle updates unchanged.
     _presenceHeartbeat = Timer.periodic(
-      const Duration(seconds: 45),
+      const Duration(seconds: 60),
       (_) => unawaited(_updatePresence(true)),
     );
     _setupPush();
