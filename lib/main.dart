@@ -4131,33 +4131,35 @@ class _ChatScreenState extends State<ChatScreen> {
       ]..sort((a, b) => a.key.compareTo(b.key));
       final chatRef = FirebaseFirestore.instance.collection('chats').doc(chatId);
 
-      try {
+      // Read first so opening an already-secured chat does not consume a
+      // Firestore write every time. This is especially important when the
+      // project's daily write allowance is limited.
+      final existing = await chatRef.get().timeout(
+        const Duration(seconds: 10),
+        onTimeout: () => throw TimeoutException(
+          'Firebase could not verify this chat within 10 seconds. Check the connection and Firestore access, then try again.',
+        ),
+      );
+
+      if (!existing.exists) {
+        // Only a genuinely new chat needs the initial participant write.
         await chatRef.set({
           'participants': ordered.map((entry) => entry.key).toList(),
           'participantUids': ordered.map((entry) => entry.value).toList(),
           'participantUid1': ordered[0].value,
           'participantUid2': ordered[1].value,
           'updatedAt': FieldValue.serverTimestamp(),
-        }, SetOptions(merge: true)).timeout(
+        }).timeout(
           const Duration(seconds: 15),
           onTimeout: () => throw TimeoutException(
-            'Firebase did not confirm secure-chat setup within 15 seconds. Check the connection and Firestore access, then try again.',
+            'Firebase did not confirm new-chat setup within 15 seconds. Check the connection and Firestore access, then try again.',
           ),
         );
-      } on FirebaseException catch (writeError) {
-        // A legacy chat may already exist with participant arrays in the
-        // opposite order. The rules correctly reject changing those arrays.
-        // Read it only after the attempted create/update is rejected, so a
-        // brand-new chat does not need permission to read a missing document.
-        if (writeError.code != 'permission-denied') rethrow;
-        final existing = await chatRef.get().timeout(
-          const Duration(seconds: 10),
-          onTimeout: () => throw TimeoutException(
-            'Firebase could not verify the existing chat within 10 seconds. Check the connection and Firestore access, then try again.',
-          ),
-        );
+      } else {
         final data = existing.data();
-        if (!existing.exists || data == null) rethrow;
+        if (data == null) {
+          throw StateError('Firebase returned an empty chat record.');
+        }
 
         final rawUids = data['participantUids'];
         if (rawUids is! List || rawUids.length != 2) {
@@ -4187,8 +4189,8 @@ class _ChatScreenState extends State<ChatScreen> {
           );
         }
 
-        // Backfill only absent scalar fields. Never change the existing
-        // participant arrays or an already-established UID order.
+        // Backfill only absent scalar fields. Do not rewrite the participant
+        // arrays or touch updatedAt when the existing chat is already secure.
         if (!firstValid || !secondValid) {
           final resolvedFirst = firstValid
               ? first
@@ -4207,9 +4209,7 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
           );
         } else {
-          // The existing chat is already secured for these two accounts.
-          // Skip the conflicting rewrite and open it without changing data.
-          debugPrint('Chat setup: reusing existing secure chat $chatId.');
+          debugPrint('Chat setup: reusing existing secure chat $chatId without a write.');
         }
       }
 
