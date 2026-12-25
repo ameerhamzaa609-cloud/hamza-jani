@@ -532,7 +532,7 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
           final startedAt = groupData['startedAt'];
           final started = startedAt is Timestamp ? startedAt.toDate() : (_groupStartedAt ?? DateTime.now());
           final durationSeconds = DateTime.now().difference(started).inSeconds.clamp(0, 2147483647).toInt();
-          await _group.update({'status': 'ended', 'endedAt': FieldValue.serverTimestamp()});
+          await _group.update({'status': 'ended', 'endedAt': FieldValue.serverTimestamp(), 'durationSeconds': durationSeconds});
           final sourceCallId = (groupData['sourceCallId'] ?? '').toString();
           if (sourceCallId.isNotEmpty) {
             await _db.collection('calls').doc(sourceCallId).set({
