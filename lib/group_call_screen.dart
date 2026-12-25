@@ -592,7 +592,7 @@ class _GroupCallScreenState extends State<GroupCallScreen> with WidgetsBindingOb
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
-        title: Text('Group call (${_participantUids.length}/6)'),
+        title: Text('Group call (${1 + _peers.length}/6'),
         actions: [
           IconButton(
             tooltip: 'Add participant',
@@ -615,21 +615,24 @@ class _GroupCallScreenState extends State<GroupCallScreen> with WidgetsBindingOb
                 ? const Center(child: CircularProgressIndicator(color: _groupGold))
                 : LayoutBuilder(
                     builder: (context, constraints) {
+                      // Show only this user and members whose status is
+                      // joined (remote peers are created by the joined-members
+                      // listener). Invited users do not get an empty tile.
                       final isWide = constraints.maxWidth > constraints.maxHeight;
-                      final columns = tiles.length <= 1
-                          ? 1
-                          : tiles.length == 2
-                              ? 2
-                              : (isWide ? 3 : 2);
+                      final columns = isWide ? 3 : 2;
+                      final rows = (tiles.length / columns).ceil().clamp(1, 3);
+                      final tileAspectRatio =
+                          (constraints.maxWidth * rows / (constraints.maxHeight * columns))
+                              .clamp(0.55, 1.8);
                       return GridView.count(
                         padding: const EdgeInsets.all(8),
                         crossAxisCount: columns,
                         mainAxisSpacing: 8,
                         crossAxisSpacing: 8,
-                        childAspectRatio: isWide ? 1.35 : 0.9,
+                        childAspectRatio: tileAspectRatio,
                         physics: const NeverScrollableScrollPhysics(),
                         shrinkWrap: true,
-                        children: tiles,
+                        children: tiles.take(6).toList(),
                       );
                     },
                   ),
