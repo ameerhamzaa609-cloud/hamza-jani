@@ -4826,11 +4826,7 @@ class _ChatScreenState extends State<ChatScreen> {
         title: FutureBuilder<String>(
           future: _otherUidFuture,
           builder: (context, uidSnapshot) {
-            if (!uidSnapshot.hasData) {
-              final fallback = widget.otherName.trim();
-              return Text(fallback.isNotEmpty && fallback != widget.otherUid
-                  ? fallback : 'Loading name…');
-            }
+            if (!uidSnapshot.hasData) return Text(widget.otherName);
             return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
               stream: FirebaseFirestore.instance.collection('publicProfiles')
                   .doc(uidSnapshot.data!).snapshots(),
@@ -4840,16 +4836,10 @@ class _ChatScreenState extends State<ChatScreen> {
                 final online = profile != null && profile['online'] == true &&
                     lastSeen is Timestamp &&
                     DateTime.now().difference(lastSeen.toDate()) <= const Duration(minutes: 2);
-                final profileName = (profile?['username'] ?? profile?['displayName'] ?? '')
-                    .toString().trim();
-                final fallbackName = widget.otherName.trim();
-                final displayName = profileName.isNotEmpty && profileName != uidSnapshot.data
-                    ? profileName
-                    : (fallbackName.isNotEmpty && fallbackName != uidSnapshot.data
-                        ? fallbackName
-                        : (profileSnapshot.connectionState == ConnectionState.waiting
-                            ? 'Loading name…'
-                            : 'Unknown user'));
+                final displayName = ((profile?['displayName'] ?? '').toString().trim().isNotEmpty &&
+                        (profile?['displayName'] ?? '').toString().trim() != uidSnapshot.data)
+                    ? (profile?['displayName'] ?? widget.otherName).toString()
+                    : widget.otherName;
                 return InkWell(
                   borderRadius: BorderRadius.circular(8),
                   onTap: () => Navigator.push(context, MaterialPageRoute(
