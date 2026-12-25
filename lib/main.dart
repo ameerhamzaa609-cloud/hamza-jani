@@ -915,8 +915,11 @@ class _SingleDeviceSessionGateState extends State<SingleDeviceSessionGate> {
   String? _error;
   String? _sessionId;
   bool _signingOut = false;
+  bool _sessionRegistrationConfirmed = false;
+
   // Only treat a different session as another device after this installation
-  // has been confirmed by F  Future<void> _activateThisInstallation() async {
+  // has been confirmed by Firestore.
+  Future<void> _activateThisInstallation() async {
     if (_busy || _signingOut) return;
     setState(() { _busy = true; _error = null; });
     try {
