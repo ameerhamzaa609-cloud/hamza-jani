@@ -3728,6 +3728,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Widget _chatsList() {
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return const Center(child: Text('Please sign in again.'));
+    String safeChatListName(Map<String, dynamic> profile, String storedName, String otherUid) {
+      final username = (profile['username'] ?? '').toString().trim();
+      final displayName = (profile['displayName'] ?? '').toString().trim();
+      final candidates = <String>[username, displayName, storedName.trim()];
+      for (final candidate in candidates) {
+        final looksLikeUid = candidate.length >= 20 && RegExp(r'^[A-Za-z0-9_-]{20,}').hasMatch(candidate);
+        if (candidate.isEmpty || candidate == otherUid || looksLikeUid) continue;
+        return candidate;
+      }
+      return 'Contact';
+    }
     return StreamBuilder<QuerySnapshot>(
       stream: FirebaseFirestore.instance.collection('chats')
           .where(Filter.or(
@@ -3795,7 +3806,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     radius: 29,
                     backgroundColor: const Color(0xFF332A16),
                     backgroundImage: photo.startsWith('http') ? NetworkImage(photo) : null,
-                    child: photo.startsWith('http') ? null : Text(other.isNotEmpty ? other[0].toUpperCase() : '?',
+                    child: photo.startsWith('http') ? null : Text(safeChatListName(p, other, otherUid)[0].toUpperCase(),
                       style: const TextStyle(color: Color(0xFFD4AF37), fontSize: 21, fontWeight: FontWeight.bold)),
                   );
                 },
@@ -3805,9 +3816,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   future: profileFuture,
                   builder: (context, profile) {
                     final p = profile.data?.data() ?? <String, dynamic>{};
-                    final displayName = (p['displayName'] ?? '').toString().trim();
-                    final safeName = displayName.isNotEmpty && displayName != otherUid
-                        ? displayName : other;
+                    final safeName = safeChatListName(p, other, otherUid);
                     return Text(safeName, maxLines: 1, overflow: TextOverflow.ellipsis,
                       style: TextStyle(color: Colors.white, fontWeight: unread > 0 ? FontWeight.w800 : FontWeight.w600, fontSize: 16));
                   },
@@ -3833,8 +3842,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   final ownUsername = await _ensureOwnChatUsername();
                   if (otherUid.isEmpty) throw StateError('This chat has no linked user account. Search and add this user again.');
                   if (!context.mounted) return;
+                  final otherProfile = await FirebaseFirestore.instance
+                      .collection('publicProfiles').doc(otherUid).get();
+                  final resolvedOtherName = safeChatListName(
+                    otherProfile.data() ?? <String, dynamic>{}, other, otherUid);
+                  if (!context.mounted) return;
                   await Navigator.push(context, MaterialPageRoute(builder: (_) =>
-                    ChatScreen(myName: ownUsername, otherName: other, otherUid: otherUid)));
+                    ChatScreen(myName: ownUsername, otherName: resolvedOtherName, otherUid: otherUid)));
                 } catch (e) {
                   if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(content: Text('Could not open chat: $e')));
