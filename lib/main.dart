@@ -915,35 +915,36 @@ class _SingleDeviceSessionGateState extends State<SingleDeviceSessionGate> {
   String? _error;
   String? _sessionId;
   bool _signingOut = false;
-
-  @override
-  void initState() {
-    super.initState();
-    unawaited(_activateThisInstallation());
-  }
-
-  Future<void> _activateThisInstallation() async {
+  // Only treat a different session as another device after this installation
+  // has been confirmed by F  Future<void> _activateThisInstallation() async {
     if (_busy || _signingOut) return;
     setState(() { _busy = true; _error = null; });
     try {
       final sessionId = await _getInstallationSessionId();
       final sessionRef = FirebaseFirestore.instance
           .collection('privateUsers').doc(widget.user.uid);
+      // Set the local ID before the network write. If registration times out,
+      // the fallback listener must compare against this installation rather
+      // than null, otherwise an existing session could falsely sign us out.
+      _sessionId = sessionId;
 
       // Register this installation as the one active device. Merge preserves
       // existing private data such as the FCM token and email metadata.
       await sessionRef.set({
         'activeSessionId': sessionId,
         'activeSessionUpdatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
+      }, SetOptions(merge: true)).timeout(const Duration(seconds: 4));
+      _sessionRegistrationConfirmed = true;
 
       await _sessionSub?.cancel();
-      _sessionId = sessionId;
       _sessionSub = sessionRef.snapshots().listen((snapshot) {
         final activeId = snapshot.data()?['activeSessionId'];
-        if (activeId is String && activeId.isNotEmpty &&
-            activeId != _sessionId) {
-          unawaited(_signOutBecauseAnotherDeviceLoggedIn());
+        if (activeId is String && activeId.isNotEmpty) {
+          if (activeId == _sessionId) {
+            _sessionRegistrationConfirmed = true;
+          } else if (_sessionRegistrationConfirmed) {
+            unawaited(_signOutBecauseAnotherDeviceLoggedIn());
+          }
         }
       }, onError: (Object error) {
         debugPrint('Single-device session listener failed: $error');
@@ -951,10 +952,37 @@ class _SingleDeviceSessionGateState extends State<SingleDeviceSessionGate> {
 
       if (mounted) setState(() { _ready = true; _busy = false; });
     } catch (e) {
-      debugPrint('Single-device session registration failed: $e');
+      debugPrint('Single-device session registration failed; continuing with session monitoring: $e');
+      // A slow/offline Firestore write must not trap a correctly authenticated
+      // user on the login gate. Keep monitoring the existing session document:
+      // if another installation owns the account, the listener can still sign
+      // out this installation after its own registration is confirmed.
+      try {
+        await _sessionSub?.cancel();
+        final sessionRef = FirebaseFirestore.instance
+            .collection('privateUsers').doc(widget.user.uid);
+        _sessionSub = sessionRef.snapshots().listen((snapshot) {
+          final activeId = snapshot.data()?['activeSessionId'];
+          if (activeId is String && activeId.isNotEmpty) {
+            if (activeId == _sessionId) {
+              // A timed-out write may still have reached Firestore. Once the
+              // server echoes this installation's ID, later replacements are
+              // genuine sign-ins from another device.
+              _sessionRegistrationConfirmed = true;
+            } else if (_sessionRegistrationConfirmed) {
+              unawaited(_signOutBecauseAnotherDeviceLoggedIn());
+            }
+          }
+        }, onError: (Object error) {
+          debugPrint('Fallback session listener failed: $error');
+        });
+      } catch (listenError) {
+        debugPrint('Could not start fallback session listener: $listenError');
+      }
       if (mounted) setState(() {
+        _ready = true;
         _busy = false;
-        _error = 'Could not verify this device session. Check your internet connection and try again.';
+        _error = null;
       });
     }
   }
