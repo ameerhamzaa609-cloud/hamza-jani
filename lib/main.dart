@@ -3733,7 +3733,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       final displayName = (profile['displayName'] ?? '').toString().trim();
       final candidates = <String>[username, displayName, storedName.trim()];
       for (final candidate in candidates) {
-        final looksLikeUid = candidate.length >= 20 && RegExp(r'^[A-Za-z0-9_-]+
+        final looksLikeUid = candidate.length >= 20 && RegExp(r'^[A-Za-z0-9_-]{20,}').hasMatch(candidate);
+        if (candidate.isEmpty || candidate == otherUid || looksLikeUid) continue;
+        return candidate;
+      }
+      return 'Contact';
+    }
     return StreamBuilder<QuerySnapshot>(
       stream: FirebaseFirestore.instance.collection('chats')
           .where(Filter.or(
