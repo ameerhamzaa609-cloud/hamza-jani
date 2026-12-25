@@ -137,6 +137,7 @@ class _GroupCallScreenState extends State<GroupCallScreen> with WidgetsBindingOb
   bool _starting = true;
   bool _ending = false;
   bool _isVideo = false;
+  Timer? _wakeLockRefresh;
   String _status = 'Preparing group call...';
   List<String> _participantUids = [];
 
@@ -151,12 +152,16 @@ class _GroupCallScreenState extends State<GroupCallScreen> with WidgetsBindingOb
     // Keep the display awake for the entire group call, including after
     // Android pauses and resumes the app.
     unawaited(WakelockPlus.enable());
+    // Reassert the display wake lock throughout long group calls.
+    _wakeLockRefresh = Timer.periodic(const Duration(seconds: 20), (_) {
+      if (!_ending) unawaited(WakelockPlus.enable());
+    });
     unawaited(_start());
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && !_ending) {
+    if (!_ending && state != AppLifecycleState.detached) {
       unawaited(WakelockPlus.enable());
     }
   }
@@ -486,6 +491,23 @@ class _GroupCallScreenState extends State<GroupCallScreen> with WidgetsBindingOb
                             children: filtered.map((item) => ListTile(
                               leading: const CircleAvatar(child: Icon(Icons.person)),
                               title: Text(item['name']!, style: const TextStyle(color: Colors.white)),
+                              subtitle: FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                                future: _db.collection('publicProfiles').doc(item['uid']).get(),
+                                builder: (context, snapshot) {
+                                  final profile = snapshot.data?.data();
+                                  final lastSeen = profile?['lastSeen'];
+                                  final online = profile?['online'] == true &&
+                                      lastSeen is Timestamp &&
+                                      DateTime.now().difference(lastSeen.toDate()) <= const Duration(minutes: 2);
+                                  return Text(
+                                    online ? 'Online' : 'Offline',
+                                    style: TextStyle(
+                                      color: online ? Colors.greenAccent : Colors.white54,
+                                      fontSize: 12,
+                                    ),
+                                  );
+                                },
+                              ),
                               onTap: () => Navigator.pop(sheetContext, {
                                 'uid': item['uid']!, 'name': item['name']!,
                               }),
@@ -524,8 +546,18 @@ class _GroupCallScreenState extends State<GroupCallScreen> with WidgetsBindingOb
           'status': 'invited',
         });
       }
-      await _sendGroupInvite(widget.groupCallId, selected['uid']!, FirebaseAuth.instance.currentUser!);
-      _toast('Invitation sent to ${selected['name']}.');
+      try {
+        await _sendGroupInvite(widget.groupCallId, selected['uid']!, FirebaseAuth.instance.currentUser!);
+        _toast('Invitation sent to ${selected['name']}.');
+      } on StateError catch (e) {
+        // The Firestore invitation is already saved. A missing push token means
+        // the person is offline; they will see the pending invite on next login.
+        if (e.message.contains('404') || e.message.contains('no registered push token')) {
+          _toast('Invitation saved for ${selected['name']}. They can join when online.');
+        } else {
+          rethrow;
+        }
+      }
     } catch (e) {
       _toast('Could not add participant: $e');
     }
@@ -586,6 +618,7 @@ class _GroupCallScreenState extends State<GroupCallScreen> with WidgetsBindingOb
   void dispose() {
     _ending = true;
     WidgetsBinding.instance.removeObserver(this);
+    _wakeLockRefresh?.cancel();
     unawaited(_groupSub?.cancel());
     unawaited(_membersSub?.cancel());
     for (final uid in _peers.keys.toList()) {
