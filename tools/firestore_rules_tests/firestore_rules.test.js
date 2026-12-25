@@ -124,6 +124,17 @@ async function main() {
     if (alicePublicProfile.data().coverPhotoUrl !== 'https://example.com/alice-cover.jpg') {
       throw new Error('Public profile cover photo was not readable.');
     }
+    // Cover photo updates remain possible when a profile has legacy fields
+    // that are not part of the current public-profile schema.
+    await updateDoc(doc(alice, 'publicProfiles/alice'), {
+      legacyAbout: 'Older profile field',
+    });
+    await assertSucceeds(updateDoc(doc(alice, 'publicProfiles/alice'), {
+      coverPhotoUrl: 'https://example.com/alice-cover-updated.jpg',
+    }));
+    await assertFails(updateDoc(doc(bob, 'publicProfiles/alice'), {
+      coverPhotoUrl: 'https://example.com/not-alice.jpg',
+    }));
     // Presence heartbeats may update online and lastSeen, but only by the owner.
     await assertSucceeds(updateDoc(doc(alice, 'publicProfiles/alice'), {
       online: true,
