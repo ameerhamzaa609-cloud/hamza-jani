@@ -11,6 +11,13 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 const String _groupPushWorkerUrl = String.fromEnvironment('CALL_PUSH_WORKER_URL');
 const Color _groupGold = Color(0xFFD4AF37);
 
+String _formatGroupDuration(Duration duration) {
+  final hours = duration.inHours;
+  final minutes = duration.inMinutes.remainder(60).toString().padLeft(2, '0');
+  final seconds = duration.inSeconds.remainder(60).toString().padLeft(2, '0');
+  return hours > 0 ? '${hours.toString().padLeft(2, '0')}:$minutes:$seconds' : '$minutes:$seconds';
+}
+
 /// A separate mesh-based call screen. The existing one-to-one CallScreen is
 /// deliberately not reused or modified by this implementation.
 class GroupCallScreen extends StatefulWidget {
@@ -48,6 +55,7 @@ class GroupCallScreen extends StatefulWidget {
       'participantUids': uids,
       'participantNames': names,
       'isVideo': isVideo,
+      'sourceCallId': callId,
       'status': 'ringing',
       'createdAt': FieldValue.serverTimestamp(),
       'invitesReadyAt': FieldValue.serverTimestamp(),
@@ -134,6 +142,9 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
   bool _ending = false;
   bool _isVideo = false;
   String _status = 'Preparing group call...';
+  Timer? _durationTimer;
+  DateTime? _groupStartedAt;
+  Duration _groupDuration = Duration.zero;
   List<String> _participantUids = [];
 
   String get _uid => FirebaseAuth.instance.currentUser!.uid;
@@ -182,6 +193,13 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
       final data = groupDoc.data();
       if (!groupDoc.exists || data == null) throw StateError('This group call no longer exists.');
       _isVideo = data['isVideo'] == true;
+      final startedAt = data['startedAt'];
+      _groupStartedAt = startedAt is Timestamp ? startedAt.toDate() : DateTime.now();
+      _durationTimer?.cancel();
+      _durationTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (!mounted || _groupStartedAt == null) return;
+        setState(() => _groupDuration = DateTime.now().difference(_groupStartedAt!));
+      });
       _participantUids = List<String>.from(data['participantUids'] ?? const []);
       if (!_participantUids.contains(_uid)) throw StateError('You are not invited to this call.');
       final memberRef = _group.collection('members').doc(_uid);
@@ -510,7 +528,18 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
         }, SetOptions(merge: true));
         final doc = await _group.get();
         if (doc.data()?['hostUid'] == user.uid) {
-          await _group.update({'status': 'ended', 'endedAt': FieldValue.serverTimestamp()});
+          final groupData = doc.data() ?? <String, dynamic>{};
+          final startedAt = groupData['startedAt'];
+          final started = startedAt is Timestamp ? startedAt.toDate() : (_groupStartedAt ?? DateTime.now());
+          final durationSeconds = DateTime.now().difference(started).inSeconds.clamp(0, 2147483647).toInt();
+          await _group.update({'status': 'ended', 'endedAt': FieldValue.serverTimestamp(), 'durationSeconds': durationSeconds});
+          final sourceCallId = (groupData['sourceCallId'] ?? '').toString();
+          if (sourceCallId.isNotEmpty) {
+            await _db.collection('calls').doc(sourceCallId).set({
+              'groupDurationSeconds': durationSeconds,
+              'groupEndedAt': FieldValue.serverTimestamp(),
+            }, SetOptions(merge: true));
+          }
         }
       }
     } catch (e) {
@@ -527,6 +556,7 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
 
   @override
   void dispose() {
+    _durationTimer?.cancel();
     _ending = true;
     unawaited(_groupSub?.cancel());
     unawaited(_membersSub?.cancel());
@@ -580,7 +610,14 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
-        title: Text('Group call (${_participantUids.length}/6)'),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('Group call (${_participantUids.length}/6)'),
+            Text(_formatGroupDuration(_groupDuration), style: const TextStyle(color: _groupGold, fontSize: 12, fontWeight: FontWeight.bold)),
+          ],
+        ),
         actions: [
           IconButton(
             tooltip: 'Add participant',

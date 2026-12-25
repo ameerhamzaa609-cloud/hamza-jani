@@ -28,6 +28,13 @@ import 'package:local_auth/local_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 
+String _formatCallDuration(Duration duration) {
+  final hours = duration.inHours;
+  final minutes = duration.inMinutes.remainder(60).toString().padLeft(2, '0');
+  final seconds = duration.inSeconds.remainder(60).toString().padLeft(2, '0');
+  return hours > 0 ? '${hours.toString().padLeft(2, '0')}:$minutes:$seconds' : '$minutes:$seconds';
+}
+
 // ===== HAMZA JANI - CLOUDINARY =====
 // ===== EVENT-DRIVEN BACKGROUND CALL PUSH =====
 const String _callPushWorkerUrl = String.fromEnvironment('CALL_PUSH_WORKER_URL');
@@ -3849,10 +3856,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Widget _historyList() {
+    final currentUid = FirebaseAuth.instance.currentUser?.uid ?? '';
     return StreamBuilder<QuerySnapshot>(
       stream: FirebaseFirestore.instance.collection('calls').where(Filter.or(
-        Filter('participantUid1', isEqualTo: FirebaseAuth.instance.currentUser?.uid),
-        Filter('participantUid2', isEqualTo: FirebaseAuth.instance.currentUser?.uid),
+        Filter('participantUid1', isEqualTo: currentUid),
+        Filter('participantUid2', isEqualTo: currentUid),
       )).limit(100).snapshots(),
       builder: (c, s) {
         if (s.hasError) {
@@ -3875,9 +3883,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         if (s.connectionState == ConnectionState.waiting && !s.hasData) {
           return const Center(child: CircularProgressIndicator());
         }
-        if (!s.hasData) return const Center(child: Text('No call history yet'));
-        if (s.data!.docs.isEmpty) return const Center(child: Text('No call history yet'));
-        final historyDocs = List<QueryDocumentSnapshot>.from(s.data!.docs);
+        final historyDocs = List<QueryDocumentSnapshot>.from(s.data?.docs ?? const []);
         historyDocs.sort((a, b) {
           final aData = a.data() as Map<String, dynamic>;
           final bData = b.data() as Map<String, dynamic>;
@@ -3888,31 +3894,101 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           if (bTime == null) return -1;
           return bTime.compareTo(aTime);
         });
-        return ListView.builder(
-          itemCount: historyDocs.length,
-          itemBuilder: (c, i) {
-            final d = historyDocs[i];
-            final currentUid = FirebaseAuth.instance.currentUser?.uid ?? '';
-            final callerUid = (d['callerUid'] ?? '').toString();
-            final calleeUid = (d['calleeUid'] ?? '').toString();
-            final isOutgoing = callerUid.isNotEmpty
-                ? callerUid == currentUid
-                : d['caller'] == myName;
-            final other = isOutgoing ? d['callee'] : d['caller'];
-            final otherUid = isOutgoing ? calleeUid : callerUid;
-            return ListTile(
-              leading: Icon(d['isVideo'] == true ? Icons.videocam : Icons.call, color: const Color(0xFFD4AF37)),
-              title: Text(other.toString()),
-              subtitle: Text('${d['caller']} → ${d['callee']} • ${d['status'] ?? ''}'),
-              trailing: IconButton(
-                icon: const Icon(Icons.call),
-                onPressed: () => _startCall(
-                  other.toString(),
-                  d['isVideo'] == true,
-                  targetUid: otherUid.isNotEmpty ? otherUid : null,
+        return StreamBuilder<QuerySnapshot>(
+          stream: FirebaseFirestore.instance.collection('groupCalls')
+              .where('participantUids', arrayContains: currentUid).limit(100).snapshots(),
+          builder: (context, groupSnapshot) {
+            final rows = <Widget>[];
+            for (final d in historyDocs) {
+              final callerUid = (d['callerUid'] ?? '').toString();
+              final calleeUid = (d['calleeUid'] ?? '').toString();
+              final isOutgoing = callerUid.isNotEmpty
+                  ? callerUid == currentUid
+                  : d['caller'] == myName;
+              final other = isOutgoing ? d['callee'] : d['caller'];
+              final otherUid = isOutgoing ? calleeUid : callerUid;
+              final status = (d['status'] ?? '').toString().toLowerCase();
+              final missedForMe = status == 'missed' && !isOutgoing;
+              final callData = d.data() as Map<String, dynamic>;
+              final connectedAt = callData['connectedAt'];
+              final endedAt = callData['endedAt'];
+              final callDuration = connectedAt is Timestamp
+                  ? _formatCallDuration(Duration(seconds: ((endedAt is Timestamp ? endedAt.toDate() : DateTime.now()).difference(connectedAt.toDate()).inSeconds).clamp(0, 2147483647).toInt()))
+                  : '00:00';
+              rows.add(ListTile(
+                leading: Icon(
+                  d['isVideo'] == true ? Icons.videocam : Icons.call,
+                  color: missedForMe ? Colors.red : const Color(0xFFD4AF37),
                 ),
-              ),
-            );
+                title: Text(other.toString()),
+                subtitle: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (missedForMe)
+                      const Text('MISSED CALL', style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
+                    Text('${d['caller']} → ${d['callee']} • ${d['status'] ?? ''}'),
+                    Text('Duration: $callDuration'),
+                    if (callData['groupDurationSeconds'] is num)
+                      Text('Group duration: ${_formatCallDuration(Duration(seconds: (callData['groupDurationSeconds'] as num).toInt()))}'),
+                  ],
+                ),
+                trailing: IconButton(
+                  icon: const Icon(Icons.call),
+                  onPressed: () => _startCall(
+                    other.toString(),
+                    d['isVideo'] == true,
+                    targetUid: otherUid.isNotEmpty ? otherUid : null,
+                  ),
+                ),
+              ));
+            }
+            if (groupSnapshot.hasData) {
+              final groupDocs = groupSnapshot.data!.docs.where((doc) {
+                final data = doc.data() as Map<String, dynamic>;
+                return data['status'] == 'ended';
+              }).toList();
+              groupDocs.sort((a, b) {
+                final aData = a.data() as Map<String, dynamic>;
+                final bData = b.data() as Map<String, dynamic>;
+                final aTime = aData['endedAt'] as Timestamp?;
+                final bTime = bData['endedAt'] as Timestamp?;
+                if (aTime == null && bTime == null) return 0;
+                if (aTime == null) return 1;
+                if (bTime == null) return -1;
+                return bTime.compareTo(aTime);
+              });
+              for (final doc in groupDocs) {
+                final data = doc.data() as Map<String, dynamic>;
+                final names = List<String>.from(data['participantNames'] ?? const []);
+                final storedSeconds = data['durationSeconds'];
+                final startedAt = data['startedAt'];
+                final endedAt = data['endedAt'];
+                final duration = storedSeconds is num
+                    ? Duration(seconds: storedSeconds.toInt())
+                    : startedAt is Timestamp && endedAt is Timestamp
+                        ? endedAt.toDate().difference(startedAt.toDate())
+                        : Duration.zero;
+                rows.add(ListTile(
+                  leading: const Icon(Icons.groups, color: Color(0xFFD4AF37)),
+                  title: Text('Group call (${names.length} participants)'),
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (names.isNotEmpty) Text(names.join(', ')),
+                      const Text('ENDED'),
+                      Text('Duration: ${_formatCallDuration(duration.isNegative ? Duration.zero : duration)}'),
+                    ],
+                  ),
+                ));
+              }
+            }
+            if (groupSnapshot.hasError && rows.isEmpty) {
+              return const Center(child: Text('Call history could not be loaded.'));
+            }
+            if (rows.isEmpty) return const Center(child: Text('No call history yet'));
+            return ListView(children: rows);
           },
         );
       },
@@ -6251,6 +6327,9 @@ class _CallScreenState extends State<CallScreen> {
   StreamSubscription? _callSub; StreamSubscription? _candSub;
   Timer? _callTimeout;
   Timer? _mediaTimeout;
+  Timer? _durationTimer;
+  DateTime? _callStartedAt;
+  Duration _callDuration = Duration.zero;
   bool _remoteMediaReceived = false;
   bool _remoteDescriptionReady = false;
   bool _handlingOffer = false;
@@ -6411,6 +6490,14 @@ class _CallScreenState extends State<CallScreen> {
           _connected = true;
           _callStatus = _remoteMediaReceived ? 'Connected' : 'Network connected; waiting for media...';
         });
+        if (_callStartedAt == null) {
+          _callStartedAt = DateTime.now();
+          _durationTimer?.cancel();
+          _durationTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+            if (!mounted || _callStartedAt == null) return;
+            setState(() => _callDuration = DateTime.now().difference(_callStartedAt!));
+          });
+        }
         unawaited(FirebaseFirestore.instance.collection('calls').doc(widget.callId)
             .set({'status': 'connected', 'connectedAt': FieldValue.serverTimestamp()},
                 SetOptions(merge: true))
@@ -6923,9 +7010,18 @@ class _CallScreenState extends State<CallScreen> {
       debugPrint('Stopping ringtone during hang-up failed: $e');
     }
     try {
-      await FirebaseFirestore.instance.collection('calls').doc(widget.callId)
-          .set({'status': 'ended', 'endedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true))
-          .timeout(const Duration(seconds: 3));
+      final callRef = FirebaseFirestore.instance.collection('calls').doc(widget.callId);
+      final currentCall = await callRef.get().timeout(const Duration(seconds: 3));
+      final currentStatus = (currentCall.data()?['status'] ?? '').toString();
+      // If the caller hangs up before the recipient answers, preserve it as
+      // a missed call for the recipient instead of recording a normal end.
+      final finalStatus = widget.isCaller && currentStatus == 'calling'
+          ? 'missed'
+          : 'ended';
+      await callRef.set({
+        'status': finalStatus,
+        'endedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true)).timeout(const Duration(seconds: 3));
       unawaited(_notifyCallCancellationWorker(widget.callId));
     } catch (e) {
       // Always leave the call screen locally, even if Firestore is offline.
@@ -7013,6 +7109,7 @@ class _CallScreenState extends State<CallScreen> {
   Future<void> _cleanupCallScreen() async {
     _callTimeout?.cancel();
     _mediaTimeout?.cancel();
+    _durationTimer?.cancel();
     try { await stopRingtone().timeout(const Duration(seconds: 2)); }
     catch (e) { debugPrint('Ringtone cleanup failed: $e'); }
     final callSub = _callSub;
@@ -7041,6 +7138,7 @@ class _CallScreenState extends State<CallScreen> {
     _disableCallScreenWakeLock();
     _callTimeout?.cancel();
     _mediaTimeout?.cancel();
+    _durationTimer?.cancel();
     _iceRestartTimer?.cancel();
     _callSub?.cancel(); _candSub?.cancel();
     _pc?.close(); _localStream?.dispose(); _local.dispose(); _remote.dispose();
@@ -7071,6 +7169,7 @@ class _CallScreenState extends State<CallScreen> {
                   const SizedBox(height: 16),
                   Text(widget.otherName, style: const TextStyle(color: Colors.white, fontSize: 24)),
                   Text(_callStatus, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70)),
+                  Text(_formatCallDuration(_callDuration), style: const TextStyle(color: Color(0xFFD4AF37), fontSize: 18, fontWeight: FontWeight.bold)),
                 ])),
               ),
             if (widget.isVideo)
@@ -7108,7 +7207,10 @@ class _CallScreenState extends State<CallScreen> {
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                 decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(8)),
-                child: Text(_callStatus, style: const TextStyle(color: Colors.white, fontSize: 12)),
+                child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(_callStatus, style: const TextStyle(color: Colors.white, fontSize: 12)),
+                  Text('Duration: ${_formatCallDuration(_callDuration)}', style: const TextStyle(color: Color(0xFFD4AF37), fontSize: 12, fontWeight: FontWeight.bold)),
+                ]),
               ),
             ),
             if (_showInCallChat)
