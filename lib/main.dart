@@ -5691,16 +5691,6 @@ class ProfileHubScreen extends StatelessWidget {
           children: [
             Row(children: [
               const Spacer(),
-              OutlinedButton.icon(
-                onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => SettingsScreen(myName: myName))),
-                icon: const Icon(Icons.add_circle_outline, color: Color(0xFF25D366)),
-                label: const Text('Account', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                style: OutlinedButton.styleFrom(
-                  backgroundColor: cardColor, side: const BorderSide(color: Color(0xFF333333)),
-                  shape: const StadiumBorder(), padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-                ),
-              ),
-              const SizedBox(width: 10),
               IconButton(
                 tooltip: 'Settings',
                 onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => SettingsScreen(myName: myName))),
