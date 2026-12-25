@@ -55,6 +55,7 @@ class GroupCallScreen extends StatefulWidget {
       'participantUids': uids,
       'participantNames': names,
       'isVideo': isVideo,
+      'sourceCallId': callId,
       'status': 'ringing',
       'createdAt': FieldValue.serverTimestamp(),
       'invitesReadyAt': FieldValue.serverTimestamp(),
@@ -527,7 +528,18 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
         }, SetOptions(merge: true));
         final doc = await _group.get();
         if (doc.data()?['hostUid'] == user.uid) {
+          final groupData = doc.data() ?? <String, dynamic>{};
+          final startedAt = groupData['startedAt'];
+          final started = startedAt is Timestamp ? startedAt.toDate() : (_groupStartedAt ?? DateTime.now());
+          final durationSeconds = DateTime.now().difference(started).inSeconds.clamp(0, 2147483647).toInt();
           await _group.update({'status': 'ended', 'endedAt': FieldValue.serverTimestamp()});
+          final sourceCallId = (groupData['sourceCallId'] ?? '').toString();
+          if (sourceCallId.isNotEmpty) {
+            await _db.collection('calls').doc(sourceCallId).set({
+              'groupDurationSeconds': durationSeconds,
+              'groupEndedAt': FieldValue.serverTimestamp(),
+            }, SetOptions(merge: true));
+          }
         }
       }
     } catch (e) {
