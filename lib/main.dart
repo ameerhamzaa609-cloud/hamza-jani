@@ -361,13 +361,16 @@ Future<void> _firebaseBgHandler(RemoteMessage msg) async {
       final call = await _readIncomingCallWithRetry(callId);
       final callData = call.data();
       if (!call.exists || callData == null ||
-          callData['status'] != 'calling' || !_isFreshIncomingCall(callData)) {
+          !['calling', 'ringing'].contains(callData['status']) || !_isFreshIncomingCall(callData)) {
         await localNotif.cancel(_callNotificationId(callId));
         return;
       }
-      // Start the same repeating in-app ringtone from the FCM background
-      // isolate as soon as a live incoming call is verified. The call_cancel
-      // push above stops it when the caller hangs up.
+      // Acknowledge only after this device has received and verified the call.
+      // The caller starts ringback after observing this status change.
+      if (callData['status'] != 'ringing') {
+        await FirebaseFirestore.instance.collection('calls').doc(callId).set(
+          {'status': 'ringing'}, SetOptions(merge: true));
+      }
       await playHamzaRingtone();
     } catch (e) {
       // Fail closed: never replay an old call when its current state cannot be verified.
@@ -2629,7 +2632,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         .snapshots().listen((snap) {
       final incoming = snap.docs.where((doc) {
         final data = doc.data();
-        return data['calleeUid'] == uid && data['status'] == 'calling';
+        return data['calleeUid'] == uid && ['calling', 'ringing'].contains(data['status']);
       }).toList();
 
       // If the caller went offline or closed the app before the call timed
@@ -2787,7 +2790,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       final call = await _readIncomingCallWithRetry(callId);
       final callData = call.data();
       if (!mounted || !call.exists || callData == null ||
-          callData['status'] != 'calling' || !_isFreshIncomingCall(callData)) {
+          !['calling', 'ringing'].contains(callData['status']) || !_isFreshIncomingCall(callData)) {
         _shownCalls.remove(callId);
         if (_activeIncomingCallId == callId) _activeIncomingCallId = null;
         try { await localNotif.cancel(_callNotificationId(callId)); } catch (_) {}
@@ -2813,6 +2816,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         caller = 'Hamza Jani user';
       }
       isVideo = data['isVideo'] == true;
+      if (data['status'] != 'ringing') {
+        await FirebaseFirestore.instance.collection('calls').doc(callId).set(
+          {'status': 'ringing'}, SetOptions(merge: true));
+      }
     } catch (e) {
       debugPrint('Checking incoming call failed: $e');
       _shownCalls.remove(callId);
@@ -4021,7 +4028,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       );
       debugPrint('Call setup: Firestore call $callId created successfully.');
       unawaited(_notifyIncomingCallWorker(callId, me));
-      unawaited(playOutgoingRingback());
       if (!mounted) { await stopRingtone(); return; }
       await Navigator.push(context, MaterialPageRoute(builder: (_) => CallScreen(
         callId: callId, myName: myName, otherName: other,
@@ -4455,7 +4461,6 @@ class _ChatScreenState extends State<ChatScreen> {
       debugPrint('Chat call setup: Firestore call $callId created successfully.');
       if (mounted) ScaffoldMessenger.of(context).clearSnackBars();
       unawaited(_notifyIncomingCallWorker(callId, me));
-      unawaited(playOutgoingRingback());
       if (!mounted) { await stopRingtone(); return; }
       await Navigator.push(context, MaterialPageRoute(builder: (_) => CallScreen(
         callId: callId,
@@ -6311,6 +6316,7 @@ class _CallScreenState extends State<CallScreen> {
   Timer? _callTimeout;
   Timer? _mediaTimeout;
   bool _remoteMediaReceived = false;
+  bool _outgoingRingbackStarted = false;
   bool _remoteDescriptionReady = false;
   bool _handlingOffer = false;
   bool _handlingAnswer = false;
@@ -6498,6 +6504,10 @@ class _CallScreenState extends State<CallScreen> {
     _callSub = FirebaseFirestore.instance.collection('calls').doc(widget.callId).snapshots().listen((doc) async {
       if (!doc.exists) return;
       var d = doc.data()!;
+      if (widget.isCaller && d['status'] == 'ringing' && !_outgoingRingbackStarted) {
+        _outgoingRingbackStarted = true;
+        unawaited(playOutgoingRingback());
+      }
       if (widget.isCaller && ['accepted','connected','ended','missed','rejected'].contains(d['status'])) unawaited(stopRingtone());
       final upgradedGroupId = d['groupCallId']?.toString();
       if (upgradedGroupId != null && upgradedGroupId.isNotEmpty &&
