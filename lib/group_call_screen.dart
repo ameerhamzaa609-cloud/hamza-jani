@@ -120,7 +120,7 @@ class _GroupPeer {
   _GroupPeer(this.name);
 }
 
-class _GroupCallScreenState extends State<GroupCallScreen> {
+class _GroupCallScreenState extends State<GroupCallScreen> with WidgetsBindingObserver {
   final _db = FirebaseFirestore.instance;
   final Map<String, _GroupPeer> _peers = {};
   StreamSubscription? _groupSub;
@@ -143,7 +143,18 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    // Keep the display awake for the entire group call, including after
+    // Android pauses and resumes the app.
+    unawaited(WakelockPlus.enable());
     unawaited(_start());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && !_ending) {
+      unawaited(WakelockPlus.enable());
+    }
   }
 
   Future<List<Map<String, dynamic>>> _iceServers() async {
@@ -528,6 +539,7 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
   @override
   void dispose() {
     _ending = true;
+    WidgetsBinding.instance.removeObserver(this);
     unawaited(_groupSub?.cancel());
     unawaited(_membersSub?.cancel());
     for (final uid in _peers.keys.toList()) {
@@ -601,12 +613,25 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
             Expanded(
               child: _starting
                 ? const Center(child: CircularProgressIndicator(color: _groupGold))
-                : GridView.count(
-                    padding: const EdgeInsets.all(10),
-                    crossAxisCount: tiles.length <= 2 ? 1 : 2,
-                    mainAxisSpacing: 8,
-                    crossAxisSpacing: 8,
-                    children: tiles,
+                : LayoutBuilder(
+                    builder: (context, constraints) {
+                      final isWide = constraints.maxWidth > constraints.maxHeight;
+                      final columns = tiles.length <= 1
+                          ? 1
+                          : tiles.length == 2
+                              ? 2
+                              : (isWide ? 3 : 2);
+                      return GridView.count(
+                        padding: const EdgeInsets.all(8),
+                        crossAxisCount: columns,
+                        mainAxisSpacing: 8,
+                        crossAxisSpacing: 8,
+                        childAspectRatio: isWide ? 1.35 : 0.9,
+                        physics: const NeverScrollableScrollPhysics(),
+                        shrinkWrap: true,
+                        children: tiles,
+                      );
+                    },
                   ),
             ),
             Padding(
