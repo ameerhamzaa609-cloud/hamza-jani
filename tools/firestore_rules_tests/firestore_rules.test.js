@@ -21,6 +21,15 @@ async function main() {
     await env.withSecurityRulesDisabled(async (ctx) => {
       const db = ctx.firestore();
       await setDoc(doc(db, 'users/alice'), { uid: 'alice', username: 'alice' });
+      // Simulate a public profile created by an older app version.
+      await setDoc(doc(db, 'publicProfiles/alice'), {
+        uid: 'alice',
+        username: 'user_alice12',
+        displayName: 'Alice',
+        coverPhotoUrl: 'https://example.com/alice-cover.jpg',
+        discoverableByPhone: false,
+        legacyAbout: 'Older profile field',
+      });
       await setDoc(doc(db, 'emailDirectory/bob@example.com'), {
         uid: 'bob',
         email: 'bob@example.com',
@@ -126,9 +135,6 @@ async function main() {
     }
     // Cover photo updates remain possible when a profile has legacy fields
     // that are not part of the current public-profile schema.
-    await updateDoc(doc(alice, 'publicProfiles/alice'), {
-      legacyAbout: 'Older profile field',
-    });
     await assertSucceeds(updateDoc(doc(alice, 'publicProfiles/alice'), {
       coverPhotoUrl: 'https://example.com/alice-cover-updated.jpg',
     }));
