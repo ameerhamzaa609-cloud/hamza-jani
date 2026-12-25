@@ -365,6 +365,10 @@ Future<void> _firebaseBgHandler(RemoteMessage msg) async {
         await localNotif.cancel(_callNotificationId(callId));
         return;
       }
+      // Start the same repeating in-app ringtone from the FCM background
+      // isolate as soon as a live incoming call is verified. The call_cancel
+      // push above stops it when the caller hangs up.
+      await playHamzaRingtone();
     } catch (e) {
       // Fail closed: never replay an old call when its current state cannot be verified.
       debugPrint('Skipping unverified incoming-call push: $e');
@@ -411,7 +415,7 @@ Future<void> _firebaseBgHandler(RemoteMessage msg) async {
       .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
       ?.createNotificationChannel(channel);
   const callsChannel = AndroidNotificationChannel(
-    'hamza_calls_fullscreen_v2',
+    'hamza_calls_fullscreen_v3',
     'Hamza Jani Calls',
     description: 'Incoming calls',
     importance: Importance.max,
@@ -439,7 +443,7 @@ Future<void> _firebaseBgHandler(RemoteMessage msg) async {
     body,
     NotificationDetails(
       android: AndroidNotificationDetails(
-        (isCall || isGroupCall) ? 'hamza_calls_fullscreen_v2' : 'hamza_messages_v2',
+        (isCall || isGroupCall) ? 'hamza_calls_fullscreen_v3' : 'hamza_messages_v2',
         (isCall || isGroupCall) ? 'Hamza Jani Calls' : 'Hamza Jani Messages',
         importance: (isCall || isGroupCall) ? Importance.max : Importance.high,
         priority: (isCall || isGroupCall) ? Priority.max : Priority.high,
@@ -517,7 +521,7 @@ class _HamzaJaniAppState extends State<HamzaJaniApp> {
           const InitializationSettings(android: androidInit),
         );
         const channel = AndroidNotificationChannel(
-          'hamza_calls_fullscreen_v2',
+          'hamza_calls_fullscreen_v3',
           'Hamza Jani Calls',
           description: 'Incoming calls',
           importance: Importance.max,
@@ -2872,7 +2876,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           '$caller is calling you...',
           const NotificationDetails(
             android: AndroidNotificationDetails(
-              'hamza_calls_fullscreen_v2',
+              'hamza_calls_fullscreen_v3',
               'Hamza Jani Calls',
               importance: Importance.max,
               priority: Priority.max,
