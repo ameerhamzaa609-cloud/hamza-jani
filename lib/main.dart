@@ -3909,10 +3909,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             final otherUid = isOutgoing ? calleeUid : callerUid;
             final status = (d['status'] ?? '').toString().toLowerCase();
             final missedForMe = status == 'missed' && !isOutgoing;
-            final connectedAt = d.data().toString().isNotEmpty ? (d.data() as Map<String, dynamic>)['connectedAt'] : null;
-            final endedAt = (d.data() as Map<String, dynamic>)['endedAt'];
+            final callData = d.data() as Map<String, dynamic>;
+            final connectedAt = callData['connectedAt'];
+            final endedAt = callData['endedAt'];
             final callDuration = connectedAt is Timestamp
-                ? _formatCallDuration(Duration(seconds: ((endedAt is Timestamp ? endedAt.toDate() : DateTime.now()).difference(connectedAt.toDate()).inSeconds).clamp(0, 2147483647)))
+                ? _formatCallDuration(Duration(seconds: ((endedAt is Timestamp ? endedAt.toDate() : DateTime.now()).difference(connectedAt.toDate()).inSeconds).clamp(0, 2147483647).toInt()))
                 : '00:00';
             return ListTile(
               leading: Icon(
@@ -3934,6 +3935,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     ),
                   Text('${d['caller']} → ${d['callee']} • ${d['status'] ?? ''}'),
                   Text('Duration: $callDuration'),
+                  if (callData['groupDurationSeconds'] is num)
+                    Text('Group duration: ${_formatCallDuration(Duration(seconds: (callData['groupDurationSeconds'] as num).toInt()))}'),
                 ],
               ),
               trailing: IconButton(
