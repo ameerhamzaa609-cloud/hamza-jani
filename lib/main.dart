@@ -2153,6 +2153,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final _searchCtrl = TextEditingController();
   String _search = '';
   StreamSubscription? _incomingSub;
+  StreamSubscription? _groupInvitesSub;
   Set<String> _shownCalls = {};
   final Set<String> _shownGroupCallInvites = {};
   String? _activeIncomingCallId;
@@ -2194,6 +2195,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (user != null) unawaited(_saveFcmTokenForCurrentUser());
     });
     _listenIncoming();
+    _listenPendingGroupInvites();
     unawaited(_loadBiometricLock());
     unawaited(_ensureEmailDirectoryEntry());
     // Warm the signed-in username lookup while the home screen is visible.
@@ -2620,6 +2622,32 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
+  void _listenPendingGroupInvites() {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
+    // Firestore invitations remain available even when the recipient had no
+    // FCM token while offline. Check them again whenever this account connects.
+    _groupInvitesSub = FirebaseFirestore.instance.collection('groupCalls')
+        .where('participantUids', arrayContains: uid)
+        .snapshots()
+        .listen((snapshot) async {
+      for (final groupDoc in snapshot.docs) {
+        final data = groupDoc.data();
+        if (!['ringing', 'active'].contains(data['status']) ||
+            _shownGroupCallInvites.contains(groupDoc.id)) continue;
+        try {
+          final member = await groupDoc.reference.collection('members').doc(uid).get();
+          if (!member.exists || member.data()?['status'] != 'invited') continue;
+          await _showIncomingGroupCall(groupDoc.id, 'A group-call host');
+        } catch (e) {
+          debugPrint('Pending group-call invitation check failed: $e');
+        }
+      }
+    }, onError: (Object error) {
+      debugPrint('Pending group-call listener failed: $error');
+    });
+  }
+
   void _listenIncoming() {
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return;
@@ -2908,6 +2936,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _presenceHeartbeat?.cancel();
     unawaited(_updatePresence(false));
     _incomingSub?.cancel();
+    _groupInvitesSub?.cancel();
     _authStatePushSub?.cancel();
     _fcmTokenRefreshSub?.cancel();
     _searchCtrl.dispose();
