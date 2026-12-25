@@ -4429,16 +4429,6 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _startChatCall(bool isVideo) async {
     final callId = '${widget.myName}_to_${widget.otherName}_${DateTime.now().millisecondsSinceEpoch}';
-    // Give immediate feedback so a slow UID lookup or Firestore request never
-    // makes the chat call buttons appear unresponsive.
-    if (mounted) {
-      ScaffoldMessenger.of(context)
-        ..clearSnackBars()
-        ..showSnackBar(SnackBar(
-          content: Text(isVideo ? 'Starting video call…' : 'Starting voice call…'),
-          duration: const Duration(seconds: 20),
-        ));
-    }
     try {
       final me = FirebaseAuth.instance.currentUser;
       if (me == null) throw StateError('Please sign in again.');
