@@ -434,22 +434,64 @@ class _GroupCallScreenState extends State<GroupCallScreen> with WidgetsBindingOb
       _toast('No saved contacts available to add.');
       return;
     }
+    String searchText = '';
     final selected = await showModalBottomSheet<Map<String, String>>(
       context: context,
+      isScrollControlled: true,
       backgroundColor: const Color(0xFF171717),
       builder: (sheetContext) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          children: [
-            const ListTile(title: Text('Add participant', style: TextStyle(color: _groupGold))),
-            ...available.map((item) => ListTile(
-              leading: const CircleAvatar(child: Icon(Icons.person)),
-              title: Text(item['name']!),
-              onTap: () => Navigator.pop(sheetContext, {
-                'uid': item['uid']!, 'name': item['name']!,
-              }),
-            )),
-          ],
+        child: StatefulBuilder(
+          builder: (sheetContext, setSheetState) {
+            final filtered = available.where((item) {
+              final name = item['name']!.toLowerCase();
+              return name.contains(searchText.trim().toLowerCase());
+            }).toList();
+            return SizedBox(
+              height: MediaQuery.of(sheetContext).size.height * 0.72,
+              child: Column(
+                children: [
+                  const ListTile(
+                    title: Text('Add participant', style: TextStyle(color: _groupGold)),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                    child: TextField(
+                      autofocus: false,
+                      onChanged: (value) => setSheetState(() => searchText = value),
+                      style: const TextStyle(color: Colors.white),
+                      decoration: InputDecoration(
+                        hintText: 'Search by name...',
+                        hintStyle: const TextStyle(color: Colors.white54),
+                        prefixIcon: const Icon(Icons.search, color: _groupGold),
+                        filled: true,
+                        fillColor: const Color(0xFF292929),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: BorderSide.none,
+                        ),
+                        contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: filtered.isEmpty
+                        ? const Center(
+                            child: Text('No matching contacts', style: TextStyle(color: Colors.white70)),
+                          )
+                        : ListView(
+                            children: filtered.map((item) => ListTile(
+                              leading: const CircleAvatar(child: Icon(Icons.person)),
+                              title: Text(item['name']!, style: const TextStyle(color: Colors.white)),
+                              onTap: () => Navigator.pop(sheetContext, {
+                                'uid': item['uid']!, 'name': item['name']!,
+                              }),
+                            )).toList(),
+                          ),
+                  ),
+                ],
+              ),
+            );
+          },
         ),
       ),
     );
