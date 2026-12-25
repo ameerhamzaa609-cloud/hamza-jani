@@ -104,7 +104,11 @@ Future<void> _sendGroupInvite(String groupCallId, String inviteeUid, User caller
     body: jsonEncode({'groupCallId': groupCallId, 'inviteeUid': inviteeUid}),
   ).timeout(const Duration(seconds: 9));
   if (response.statusCode != 200) {
-    throw StateError('Notification service returned ${response.statusCode}.');
+    final detail = response.body.trim();
+    throw StateError(
+      'Notification service returned ${response.statusCode}'
+      '${detail.isEmpty ? '.' : ': $detail'}',
+    );
   }
 }
 
