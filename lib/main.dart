@@ -2117,6 +2117,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Future<List<Map<String, dynamic>>>? _emailSearchFuture;
   String? _emailSearchValue;
   Future<String>? _ownChatUsernameFuture;
+  final Map<String, Future<DocumentSnapshot<Map<String, dynamic>>>> _chatListProfileFutures = {};
   Timer? _presenceHeartbeat;
   StreamSubscription<User?>? _authStatePushSub;
   StreamSubscription<String>? _fcmTokenRefreshSub;
@@ -3986,7 +3987,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           final otherUid = uids.firstWhere((value) => value != uid, orElse: () => '');
           final profileFuture = otherUid.isEmpty
               ? null
-              : FirebaseFirestore.instance.collection('publicProfiles').doc(otherUid).get();
+              : _chatListProfileFutures.putIfAbsent(
+                  otherUid,
+                  () => FirebaseFirestore.instance.collection('publicProfiles').doc(otherUid).get(),
+                );
           return Column(children: [
             ListTile(
               contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
