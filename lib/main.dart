@@ -917,6 +917,16 @@ class _SingleDeviceSessionGateState extends State<SingleDeviceSessionGate> {
   bool _signingOut = false;
   bool _sessionRegistrationConfirmed = false;
 
+  @override
+  void initState() {
+    super.initState();
+    // Start session registration automatically; never leave authenticated users
+    // on the Retry / Log Out screen waiting for a manual action.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_activateThisInstallation());
+    });
+  }
+
   // Only treat a different session as another device after this installation
   // has been confirmed by Firestore.
   Future<void> _activateThisInstallation() async {
