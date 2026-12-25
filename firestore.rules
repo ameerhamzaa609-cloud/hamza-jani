@@ -57,7 +57,7 @@ service cloud.firestore {
 
     match /publicProfiles/{uid} {
       allow read: if signedIn();
-      allow create, update: if signedIn()
+      allow create: if signedIn()
         && uid == request.auth.uid
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.keys().hasOnly([
@@ -75,9 +75,42 @@ service cloud.firestore {
           || (
             !('phoneNumber' in request.resource.data)
             && !('phoneSearch' in request.resource.data)
-            && !request.resource.data.username.matches('^\\+[1-9][0-9]{7,14}.*')
+            && !request.resource.data.username.matches('^\\\\+[1-9][0-9]{7,14}.*')
           )
         );
+      // A cover-photo change only touches this one field. Allow it even when
+      // an older profile document contains unrelated legacy fields; do not
+      // require the entire existing document to match the current schema.
+      allow update: if (
+        signedIn()
+        && uid == request.auth.uid
+        && resource.data.uid == request.auth.uid
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['coverPhotoUrl'])
+        && request.resource.data.coverPhotoUrl is string
+      ) || (
+        signedIn()
+        && uid == request.auth.uid
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.keys().hasOnly([
+          'uid', 'username', 'displayName', 'displayNameLower', 'photoUrl', 'coverPhotoUrl', 'online', 'lastSeen',
+          'discoverableByPhone', 'phoneNumber', 'phoneSearch'
+        ])
+        && (!('coverPhotoUrl' in request.resource.data)
+          || request.resource.data.coverPhotoUrl is string)
+        && (!('online' in request.resource.data)
+          || request.resource.data.online is bool)
+        && (!('lastSeen' in request.resource.data)
+          || request.resource.data.lastSeen is timestamp)
+        && (
+          request.resource.data.discoverableByPhone == true
+          || (
+            !('phoneNumber' in request.resource.data)
+            && !('phoneSearch' in request.resource.data)
+            && !request.resource.data.username.matches('^\\\\+[1-9][0-9]{7,14}.*')
+          )
+        )
+      );
       allow delete: if signedIn() && uid == request.auth.uid;
     }
 
