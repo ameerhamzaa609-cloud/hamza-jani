@@ -444,6 +444,7 @@ class _GroupCallScreenState extends State<GroupCallScreen> with WidgetsBindingOb
       return;
     }
     String searchText = '';
+    final presenceFutures = <String, Future<DocumentSnapshot<Map<String, dynamic>>>>{};
     final selected = await showModalBottomSheet<Map<String, String>>(
       context: context,
       isScrollControlled: true,
@@ -492,7 +493,10 @@ class _GroupCallScreenState extends State<GroupCallScreen> with WidgetsBindingOb
                               leading: const CircleAvatar(child: Icon(Icons.person)),
                               title: Text(item['name']!, style: const TextStyle(color: Colors.white)),
                               subtitle: FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-                                future: _db.collection('publicProfiles').doc(item['uid']).get(),
+                                future: presenceFutures.putIfAbsent(
+                                  item['uid']!,
+                                  () => _db.collection('publicProfiles').doc(item['uid']).get(),
+                                ),
                                 builder: (context, snapshot) {
                                   final profile = snapshot.data?.data();
                                   final lastSeen = profile?['lastSeen'];
