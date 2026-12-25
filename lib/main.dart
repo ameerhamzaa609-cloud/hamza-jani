@@ -3728,6 +3728,140 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Widget _chatsList() {
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return const Center(child: Text('Please sign in again.'));
+    String safeChatListName(Map<String, dynamic> profile, String storedName, String otherUid) {
+      final username = (profile['username'] ?? '').toString().trim();
+      final displayName = (profile['displayName'] ?? '').toString().trim();
+      final candidates = <String>[username, displayName, storedName.trim()];
+      for (final candidate in candidates) {
+        if (candidate.isEmpty || candidate == otherUid ||
+            RegExp(r'^[A-Za-z0-9_-]{20,}
+    return StreamBuilder<QuerySnapshot>(
+      stream: FirebaseFirestore.instance.collection('chats')
+          .where(Filter.or(
+            Filter('participantUid1', isEqualTo: uid),
+            Filter('participantUid2', isEqualTo: uid),
+          )).snapshots(),
+      builder: (context, snapshot) {
+        if (snapshot.hasError) return Center(child: Text('Could not load chats: ${snapshot.error}'));
+        if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
+        final docs = snapshot.data!.docs.where((doc) {
+          final data = doc.data() as Map<String, dynamic>;
+          final names = (data['participants'] as List?)?.map((e) => e.toString()).toList() ?? <String>[];
+          final uids = (data['participantUids'] as List?)?.map((e) => e.toString()).toList() ?? <String>[];
+          final myIndex = uids.indexOf(uid);
+          final other = myIndex >= 0 && myIndex < names.length
+              ? names[myIndex == 0 ? 1 : 0]
+              : names.firstWhere((name) => name != myName, orElse: () => '');
+          if (_chatFilter == 'Archived' && data['archived'] != true) return false;
+          if (_chatFilter != 'Archived' && data['archived'] == true) return false;
+          if (_chatFilter == 'Groups' && data['isGroup'] != true) return false;
+          if (_chatFilter == 'Favorites' && data['isFavorite'] != true) return false;
+          if (_chatFilter == 'Unread' && ((data['unreadCount'] is num ? data['unreadCount'] as num : 0) <= 0)) return false;
+          if (_search.isEmpty) return true;
+          return other.toLowerCase().contains(_search) ||
+              (data['lastMessage'] ?? '').toString().toLowerCase().contains(_search);
+        }).toList()
+          ..sort((a, b) {
+            final ad = a.data() as Map<String, dynamic>;
+            final bd = b.data() as Map<String, dynamic>;
+            final at = ad['updatedAt'] as Timestamp?;
+            final bt = bd['updatedAt'] as Timestamp?;
+            if (at == null && bt == null) return 0;
+            if (at == null) return 1;
+            if (bt == null) return -1;
+            return bt.compareTo(at);
+          });
+        if (docs.isEmpty) return const Center(child: Text('No chats yet. Find a contact in Calls to start chatting.'));
+        return ListView.builder(itemCount: docs.length, itemBuilder: (context, index) {
+          final doc = docs[index];
+          final data = doc.data() as Map<String, dynamic>;
+          final names = (data['participants'] as List?)?.map((e) => e.toString()).toList() ?? <String>[];
+          final uids = (data['participantUids'] as List?)?.map((e) => e.toString()).toList() ?? <String>[];
+          final myIndex = uids.indexOf(uid);
+          final other = myIndex >= 0 && myIndex < names.length
+              ? names[myIndex == 0 ? 1 : 0]
+              : names.firstWhere((name) => name != myName, orElse: () => 'Contact');
+          final unread = (data['unreadCount'] is num ? data['unreadCount'] as num : 0).toInt();
+          final preview = (data['lastMessage'] ?? 'Tap to open chat').toString();
+          final updated = data['updatedAt'] as Timestamp?;
+          final time = updated == null ? '' : TimeOfDay.fromDateTime(updated.toDate()).format(context);
+          final otherUid = uids.firstWhere((value) => value != uid, orElse: () => '');
+          final profileFuture = otherUid.isEmpty
+              ? null
+              : FirebaseFirestore.instance.collection('publicProfiles').doc(otherUid).get();
+          return Column(children: [
+            ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+              minVerticalPadding: 8,
+              leading: FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                future: profileFuture,
+                builder: (context, profile) {
+                  final p = profile.data?.data() ?? <String, dynamic>{};
+                  final photo = (p['photoURL'] ?? p['photoUrl'] ?? p['avatarUrl'] ?? '').toString();
+                  return CircleAvatar(
+                    radius: 29,
+                    backgroundColor: const Color(0xFF332A16),
+                    backgroundImage: photo.startsWith('http') ? NetworkImage(photo) : null,
+                    child: photo.startsWith('http') ? null : Text(safeChatListName(p, other, otherUid)[0].toUpperCase(),
+                      style: const TextStyle(color: Color(0xFFD4AF37), fontSize: 21, fontWeight: FontWeight.bold)),
+                  );
+                },
+              ),
+              title: Row(children: [
+                Expanded(child: FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                  future: profileFuture,
+                  builder: (context, profile) {
+                    final p = profile.data?.data() ?? <String, dynamic>{};
+                    final safeName = safeChatListName(p, other, otherUid);
+                    return Text(safeName, maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: Colors.white, fontWeight: unread > 0 ? FontWeight.w800 : FontWeight.w600, fontSize: 16));
+                  },
+                )),
+                if (time.isNotEmpty) Text(time, style: TextStyle(color: unread > 0 ? const Color(0xFF25D366) : Colors.white54, fontSize: 12)),
+              ]),
+              subtitle: Padding(
+                padding: const EdgeInsets.only(top: 5),
+                child: Row(children: [
+                  Expanded(child: Text(preview, maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: unread > 0 ? Colors.white70 : Colors.white54, fontSize: 14))),
+                  if (unread > 0) Container(
+                    padding: const EdgeInsets.all(5),
+                    decoration: const BoxDecoration(color: Color(0xFF25D366), shape: BoxShape.circle),
+                    child: Text('$unread', style: const TextStyle(color: Colors.black, fontSize: 11, fontWeight: FontWeight.bold)),
+                  ),
+                ]),
+              ),
+              onTap: () async {
+                try {
+                  final me = FirebaseAuth.instance.currentUser;
+                  if (me == null) throw StateError('Please sign in again.');
+                  final ownUsername = await _ensureOwnChatUsername();
+                  if (otherUid.isEmpty) throw StateError('This chat has no linked user account. Search and add this user again.');
+                  if (!context.mounted) return;
+                  final otherProfile = await FirebaseFirestore.instance
+                      .collection('publicProfiles').doc(otherUid).get();
+                  final resolvedOtherName = safeChatListName(
+                    otherProfile.data() ?? <String, dynamic>{}, other, otherUid);
+                  if (!context.mounted) return;
+                  await Navigator.push(context, MaterialPageRoute(builder: (_) =>
+                    ChatScreen(myName: ownUsername, otherName: resolvedOtherName, otherUid: otherUid)));
+                } catch (e) {
+                  if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Could not open chat: $e')));
+                }
+              },
+            ),
+            const Divider(height: 1, indent: 88, endIndent: 14, color: Color(0xFF252525)),
+          ]);
+        });
+      },
+    );
+  }
+).hasMatch(candidate)) continue;
+        return candidate;
+      }
+      return 'Contact';
+    }
     return StreamBuilder<QuerySnapshot>(
       stream: FirebaseFirestore.instance.collection('chats')
           .where(Filter.or(
