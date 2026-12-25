@@ -361,10 +361,17 @@ Future<void> _firebaseBgHandler(RemoteMessage msg) async {
       final call = await _readIncomingCallWithRetry(callId);
       final callData = call.data();
       if (!call.exists || callData == null ||
-          callData['status'] != 'calling' || !_isFreshIncomingCall(callData)) {
+          !['calling', 'ringing'].contains(callData['status']) || !_isFreshIncomingCall(callData)) {
         await localNotif.cancel(_callNotificationId(callId));
         return;
       }
+      // Acknowledge only after this device has received and verified the call.
+      // The caller starts ringback after observing this status change.
+      if (callData['status'] != 'ringing') {
+        await FirebaseFirestore.instance.collection('calls').doc(callId).set(
+          {'status': 'ringing'}, SetOptions(merge: true));
+      }
+      await playHamzaRingtone();
     } catch (e) {
       // Fail closed: never replay an old call when its current state cannot be verified.
       debugPrint('Skipping unverified incoming-call push: $e');
@@ -411,7 +418,7 @@ Future<void> _firebaseBgHandler(RemoteMessage msg) async {
       .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
       ?.createNotificationChannel(channel);
   const callsChannel = AndroidNotificationChannel(
-    'hamza_calls_fullscreen_v2',
+    'hamza_calls_fullscreen_v3',
     'Hamza Jani Calls',
     description: 'Incoming calls',
     importance: Importance.max,
@@ -439,7 +446,7 @@ Future<void> _firebaseBgHandler(RemoteMessage msg) async {
     body,
     NotificationDetails(
       android: AndroidNotificationDetails(
-        (isCall || isGroupCall) ? 'hamza_calls_fullscreen_v2' : 'hamza_messages_v2',
+        (isCall || isGroupCall) ? 'hamza_calls_fullscreen_v3' : 'hamza_messages_v2',
         (isCall || isGroupCall) ? 'Hamza Jani Calls' : 'Hamza Jani Messages',
         importance: (isCall || isGroupCall) ? Importance.max : Importance.high,
         priority: (isCall || isGroupCall) ? Priority.max : Priority.high,
@@ -517,7 +524,7 @@ class _HamzaJaniAppState extends State<HamzaJaniApp> {
           const InitializationSettings(android: androidInit),
         );
         const channel = AndroidNotificationChannel(
-          'hamza_calls_fullscreen_v2',
+          'hamza_calls_fullscreen_v3',
           'Hamza Jani Calls',
           description: 'Incoming calls',
           importance: Importance.max,
@@ -2625,7 +2632,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         .snapshots().listen((snap) {
       final incoming = snap.docs.where((doc) {
         final data = doc.data();
-        return data['calleeUid'] == uid && data['status'] == 'calling';
+        return data['calleeUid'] == uid && ['calling', 'ringing'].contains(data['status']);
       }).toList();
 
       // If the caller went offline or closed the app before the call timed
@@ -2783,7 +2790,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       final call = await _readIncomingCallWithRetry(callId);
       final callData = call.data();
       if (!mounted || !call.exists || callData == null ||
-          callData['status'] != 'calling' || !_isFreshIncomingCall(callData)) {
+          !['calling', 'ringing'].contains(callData['status']) || !_isFreshIncomingCall(callData)) {
         _shownCalls.remove(callId);
         if (_activeIncomingCallId == callId) _activeIncomingCallId = null;
         try { await localNotif.cancel(_callNotificationId(callId)); } catch (_) {}
@@ -2809,6 +2816,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         caller = 'Hamza Jani user';
       }
       isVideo = data['isVideo'] == true;
+      if (data['status'] != 'ringing') {
+        await FirebaseFirestore.instance.collection('calls').doc(callId).set(
+          {'status': 'ringing'}, SetOptions(merge: true));
+      }
     } catch (e) {
       debugPrint('Checking incoming call failed: $e');
       _shownCalls.remove(callId);
@@ -2872,7 +2883,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           '$caller is calling you...',
           const NotificationDetails(
             android: AndroidNotificationDetails(
-              'hamza_calls_fullscreen_v2',
+              'hamza_calls_fullscreen_v3',
               'Hamza Jani Calls',
               importance: Importance.max,
               priority: Priority.max,
@@ -4017,7 +4028,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       );
       debugPrint('Call setup: Firestore call $callId created successfully.');
       unawaited(_notifyIncomingCallWorker(callId, me));
-      unawaited(playOutgoingRingback());
       if (!mounted) { await stopRingtone(); return; }
       await Navigator.push(context, MaterialPageRoute(builder: (_) => CallScreen(
         callId: callId, myName: myName, otherName: other,
@@ -4425,16 +4435,6 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _startChatCall(bool isVideo) async {
     final callId = '${widget.myName}_to_${widget.otherName}_${DateTime.now().millisecondsSinceEpoch}';
-    // Give immediate feedback so a slow UID lookup or Firestore request never
-    // makes the chat call buttons appear unresponsive.
-    if (mounted) {
-      ScaffoldMessenger.of(context)
-        ..clearSnackBars()
-        ..showSnackBar(SnackBar(
-          content: Text(isVideo ? 'Starting video call…' : 'Starting voice call…'),
-          duration: const Duration(seconds: 20),
-        ));
-    }
     try {
       final me = FirebaseAuth.instance.currentUser;
       if (me == null) throw StateError('Please sign in again.');
@@ -4461,7 +4461,6 @@ class _ChatScreenState extends State<ChatScreen> {
       debugPrint('Chat call setup: Firestore call $callId created successfully.');
       if (mounted) ScaffoldMessenger.of(context).clearSnackBars();
       unawaited(_notifyIncomingCallWorker(callId, me));
-      unawaited(playOutgoingRingback());
       if (!mounted) { await stopRingtone(); return; }
       await Navigator.push(context, MaterialPageRoute(builder: (_) => CallScreen(
         callId: callId,
@@ -6317,6 +6316,7 @@ class _CallScreenState extends State<CallScreen> {
   Timer? _callTimeout;
   Timer? _mediaTimeout;
   bool _remoteMediaReceived = false;
+  bool _outgoingRingbackStarted = false;
   bool _remoteDescriptionReady = false;
   bool _handlingOffer = false;
   bool _handlingAnswer = false;
@@ -6504,6 +6504,10 @@ class _CallScreenState extends State<CallScreen> {
     _callSub = FirebaseFirestore.instance.collection('calls').doc(widget.callId).snapshots().listen((doc) async {
       if (!doc.exists) return;
       var d = doc.data()!;
+      if (widget.isCaller && d['status'] == 'ringing' && !_outgoingRingbackStarted) {
+        _outgoingRingbackStarted = true;
+        unawaited(playOutgoingRingback());
+      }
       if (widget.isCaller && ['accepted','connected','ended','missed','rejected'].contains(d['status'])) unawaited(stopRingtone());
       final upgradedGroupId = d['groupCallId']?.toString();
       if (upgradedGroupId != null && upgradedGroupId.isNotEmpty &&
