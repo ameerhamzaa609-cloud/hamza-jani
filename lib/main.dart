@@ -3856,10 +3856,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Widget _historyList() {
+    final currentUid = FirebaseAuth.instance.currentUser?.uid ?? '';
     return StreamBuilder<QuerySnapshot>(
       stream: FirebaseFirestore.instance.collection('calls').where(Filter.or(
-        Filter('participantUid1', isEqualTo: FirebaseAuth.instance.currentUser?.uid),
-        Filter('participantUid2', isEqualTo: FirebaseAuth.instance.currentUser?.uid),
+        Filter('participantUid1', isEqualTo: currentUid),
+        Filter('participantUid2', isEqualTo: currentUid),
       )).limit(100).snapshots(),
       builder: (c, s) {
         if (s.hasError) {
@@ -3882,9 +3883,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         if (s.connectionState == ConnectionState.waiting && !s.hasData) {
           return const Center(child: CircularProgressIndicator());
         }
-        if (!s.hasData) return const Center(child: Text('No call history yet'));
-        if (s.data!.docs.isEmpty) return const Center(child: Text('No call history yet'));
-        final historyDocs = List<QueryDocumentSnapshot>.from(s.data!.docs);
+        final historyDocs = List<QueryDocumentSnapshot>.from(s.data?.docs ?? const []);
         historyDocs.sort((a, b) {
           final aData = a.data() as Map<String, dynamic>;
           final bData = b.data() as Map<String, dynamic>;
@@ -3895,59 +3894,101 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           if (bTime == null) return -1;
           return bTime.compareTo(aTime);
         });
-        return ListView.builder(
-          itemCount: historyDocs.length,
-          itemBuilder: (c, i) {
-            final d = historyDocs[i];
-            final currentUid = FirebaseAuth.instance.currentUser?.uid ?? '';
-            final callerUid = (d['callerUid'] ?? '').toString();
-            final calleeUid = (d['calleeUid'] ?? '').toString();
-            final isOutgoing = callerUid.isNotEmpty
-                ? callerUid == currentUid
-                : d['caller'] == myName;
-            final other = isOutgoing ? d['callee'] : d['caller'];
-            final otherUid = isOutgoing ? calleeUid : callerUid;
-            final status = (d['status'] ?? '').toString().toLowerCase();
-            final missedForMe = status == 'missed' && !isOutgoing;
-            final callData = d.data() as Map<String, dynamic>;
-            final connectedAt = callData['connectedAt'];
-            final endedAt = callData['endedAt'];
-            final callDuration = connectedAt is Timestamp
-                ? _formatCallDuration(Duration(seconds: ((endedAt is Timestamp ? endedAt.toDate() : DateTime.now()).difference(connectedAt.toDate()).inSeconds).clamp(0, 2147483647).toInt()))
-                : '00:00';
-            return ListTile(
-              leading: Icon(
-                d['isVideo'] == true ? Icons.videocam : Icons.call,
-                color: missedForMe ? Colors.red : const Color(0xFFD4AF37),
-              ),
-              title: Text(other.toString()),
-              subtitle: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (missedForMe)
-                    const Text(
-                      'MISSED CALL',
-                      style: TextStyle(
-                        color: Colors.red,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  Text('${d['caller']} → ${d['callee']} • ${d['status'] ?? ''}'),
-                  Text('Duration: $callDuration'),
-                  if (callData['groupDurationSeconds'] is num)
-                    Text('Group duration: ${_formatCallDuration(Duration(seconds: (callData['groupDurationSeconds'] as num).toInt()))}'),
-                ],
-              ),
-              trailing: IconButton(
-                icon: const Icon(Icons.call),
-                onPressed: () => _startCall(
-                  other.toString(),
-                  d['isVideo'] == true,
-                  targetUid: otherUid.isNotEmpty ? otherUid : null,
+        return StreamBuilder<QuerySnapshot>(
+          stream: FirebaseFirestore.instance.collection('groupCalls')
+              .where('participantUids', arrayContains: currentUid).limit(100).snapshots(),
+          builder: (context, groupSnapshot) {
+            final rows = <Widget>[];
+            for (final d in historyDocs) {
+              final callerUid = (d['callerUid'] ?? '').toString();
+              final calleeUid = (d['calleeUid'] ?? '').toString();
+              final isOutgoing = callerUid.isNotEmpty
+                  ? callerUid == currentUid
+                  : d['caller'] == myName;
+              final other = isOutgoing ? d['callee'] : d['caller'];
+              final otherUid = isOutgoing ? calleeUid : callerUid;
+              final status = (d['status'] ?? '').toString().toLowerCase();
+              final missedForMe = status == 'missed' && !isOutgoing;
+              final callData = d.data() as Map<String, dynamic>;
+              final connectedAt = callData['connectedAt'];
+              final endedAt = callData['endedAt'];
+              final callDuration = connectedAt is Timestamp
+                  ? _formatCallDuration(Duration(seconds: ((endedAt is Timestamp ? endedAt.toDate() : DateTime.now()).difference(connectedAt.toDate()).inSeconds).clamp(0, 2147483647).toInt()))
+                  : '00:00';
+              rows.add(ListTile(
+                leading: Icon(
+                  d['isVideo'] == true ? Icons.videocam : Icons.call,
+                  color: missedForMe ? Colors.red : const Color(0xFFD4AF37),
                 ),
-              ),
-            );
+                title: Text(other.toString()),
+                subtitle: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (missedForMe)
+                      const Text('MISSED CALL', style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
+                    Text('${d['caller']} → ${d['callee']} • ${d['status'] ?? ''}'),
+                    Text('Duration: $callDuration'),
+                    if (callData['groupDurationSeconds'] is num)
+                      Text('Group duration: ${_formatCallDuration(Duration(seconds: (callData['groupDurationSeconds'] as num).toInt()))}'),
+                  ],
+                ),
+                trailing: IconButton(
+                  icon: const Icon(Icons.call),
+                  onPressed: () => _startCall(
+                    other.toString(),
+                    d['isVideo'] == true,
+                    targetUid: otherUid.isNotEmpty ? otherUid : null,
+                  ),
+                ),
+              ));
+            }
+            if (groupSnapshot.hasData) {
+              final groupDocs = groupSnapshot.data!.docs.where((doc) {
+                final data = doc.data() as Map<String, dynamic>;
+                return data['status'] == 'ended';
+              }).toList();
+              groupDocs.sort((a, b) {
+                final aData = a.data() as Map<String, dynamic>;
+                final bData = b.data() as Map<String, dynamic>;
+                final aTime = aData['endedAt'] as Timestamp?;
+                final bTime = bData['endedAt'] as Timestamp?;
+                if (aTime == null && bTime == null) return 0;
+                if (aTime == null) return 1;
+                if (bTime == null) return -1;
+                return bTime.compareTo(aTime);
+              });
+              for (final doc in groupDocs) {
+                final data = doc.data() as Map<String, dynamic>;
+                final names = List<String>.from(data['participantNames'] ?? const []);
+                final storedSeconds = data['durationSeconds'];
+                final startedAt = data['startedAt'];
+                final endedAt = data['endedAt'];
+                final duration = storedSeconds is num
+                    ? Duration(seconds: storedSeconds.toInt())
+                    : startedAt is Timestamp && endedAt is Timestamp
+                        ? endedAt.toDate().difference(startedAt.toDate())
+                        : Duration.zero;
+                rows.add(ListTile(
+                  leading: const Icon(Icons.groups, color: Color(0xFFD4AF37)),
+                  title: Text('Group call (${names.length} participants)'),
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (names.isNotEmpty) Text(names.join(', ')),
+                      const Text('ENDED'),
+                      Text('Duration: ${_formatCallDuration(duration.isNegative ? Duration.zero : duration)}'),
+                    ],
+                  ),
+                ));
+              }
+            }
+            if (groupSnapshot.hasError && rows.isEmpty) {
+              return const Center(child: Text('Call history could not be loaded.'));
+            }
+            if (rows.isEmpty) return const Center(child: Text('No call history yet'));
+            return ListView(children: rows);
           },
         );
       },
