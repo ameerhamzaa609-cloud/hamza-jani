@@ -258,8 +258,18 @@ async function handleNewMessage(request, env) {
       body: JSON.stringify({
         message: {
           token: fcmToken,
+          // Native notification payload lets Android display chat alerts when
+          // the app is backgrounded or its Flutter isolate is not running.
+          notification: { title: senderName, body: preview },
           data: { type: "message", chatId, messageId, senderName, body: preview },
-          android: { priority: "HIGH", ttl: FCM_TTL },
+          android: {
+            priority: "HIGH",
+            ttl: FCM_TTL,
+            notification: {
+              channel_id: "hamza_messages_v2",
+              sound: "default",
+            },
+          },
         },
       }),
     });
