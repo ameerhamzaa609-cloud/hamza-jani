@@ -4091,11 +4091,15 @@ class _ChatScreenState extends State<ChatScreen> {
   Map<String, dynamic>? _replyTo;
   String? _replyToId;
   late final Future<String> _otherUidFuture;
+  late final Stream<QuerySnapshot> _messagesStream;
+  final Set<String> _readReceiptUpdatesInFlight = <String>{};
   Timer? _presenceRefreshTimer;
 
   @override
   void initState() {
     super.initState();
+    _messagesStream = FirebaseFirestore.instance
+        .collection('chats').doc(chatId).collection('messages').snapshots();
     _otherUidFuture = _resolveOtherUid().timeout(
       const Duration(seconds: 15),
       onTimeout: () => throw TimeoutException(
@@ -4743,10 +4747,13 @@ class _ChatScreenState extends State<ChatScreen> {
     final data = message.data() as Map<String, dynamic>;
     final me = FirebaseAuth.instance.currentUser;
     if (me == null || data['recipientUid'] != me.uid || data['readAt'] != null) return;
+    if (!_readReceiptUpdatesInFlight.add(message.id)) return;
     try {
       await message.reference.update({'readAt': FieldValue.serverTimestamp()});
     } catch (e) {
       debugPrint('Read receipt update failed: $e');
+    } finally {
+      _readReceiptUpdatesInFlight.remove(message.id);
     }
   }
 
@@ -4947,7 +4954,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     ),
                   )
                 : StreamBuilder<QuerySnapshot>(
-              stream: FirebaseFirestore.instance.collection('chats').doc(chatId).collection('messages').snapshots(),
+              stream: _messagesStream,
               builder: (c, s) {
                 if (s.hasError) return Center(child: Padding(padding: const EdgeInsets.all(20), child: Text('Cannot load messages from Firebase: ${s.error}', textAlign: TextAlign.center)));
                 if (s.connectionState == ConnectionState.waiting && !s.hasData) {
