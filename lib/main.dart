@@ -28,6 +28,13 @@ import 'package:local_auth/local_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 
+String _formatCallDuration(Duration duration) {
+  final hours = duration.inHours;
+  final minutes = duration.inMinutes.remainder(60).toString().padLeft(2, '0');
+  final seconds = duration.inSeconds.remainder(60).toString().padLeft(2, '0');
+  return hours > 0 ? '${hours.toString().padLeft(2, '0')}:$minutes:$seconds' : '$minutes:$seconds';
+}
+
 // ===== HAMZA JANI - CLOUDINARY =====
 // ===== EVENT-DRIVEN BACKGROUND CALL PUSH =====
 const String _callPushWorkerUrl = String.fromEnvironment('CALL_PUSH_WORKER_URL');
@@ -3902,6 +3909,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             final otherUid = isOutgoing ? calleeUid : callerUid;
             final status = (d['status'] ?? '').toString().toLowerCase();
             final missedForMe = status == 'missed' && !isOutgoing;
+            final connectedAt = d.data().toString().isNotEmpty ? (d.data() as Map<String, dynamic>)['connectedAt'] : null;
+            final endedAt = (d.data() as Map<String, dynamic>)['endedAt'];
+            final callDuration = connectedAt is Timestamp
+                ? _formatCallDuration(Duration(seconds: ((endedAt is Timestamp ? endedAt.toDate() : DateTime.now()).difference(connectedAt.toDate()).inSeconds).clamp(0, 2147483647)))
+                : '00:00';
             return ListTile(
               leading: Icon(
                 d['isVideo'] == true ? Icons.videocam : Icons.call,
@@ -3921,6 +3933,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       ),
                     ),
                   Text('${d['caller']} → ${d['callee']} • ${d['status'] ?? ''}'),
+                  Text('Duration: $callDuration'),
                 ],
               ),
               trailing: IconButton(
@@ -6270,6 +6283,9 @@ class _CallScreenState extends State<CallScreen> {
   StreamSubscription? _callSub; StreamSubscription? _candSub;
   Timer? _callTimeout;
   Timer? _mediaTimeout;
+  Timer? _durationTimer;
+  DateTime? _callStartedAt;
+  Duration _callDuration = Duration.zero;
   bool _remoteMediaReceived = false;
   bool _remoteDescriptionReady = false;
   bool _handlingOffer = false;
@@ -6430,6 +6446,14 @@ class _CallScreenState extends State<CallScreen> {
           _connected = true;
           _callStatus = _remoteMediaReceived ? 'Connected' : 'Network connected; waiting for media...';
         });
+        if (_callStartedAt == null) {
+          _callStartedAt = DateTime.now();
+          _durationTimer?.cancel();
+          _durationTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+            if (!mounted || _callStartedAt == null) return;
+            setState(() => _callDuration = DateTime.now().difference(_callStartedAt!));
+          });
+        }
         unawaited(FirebaseFirestore.instance.collection('calls').doc(widget.callId)
             .set({'status': 'connected', 'connectedAt': FieldValue.serverTimestamp()},
                 SetOptions(merge: true))
@@ -7041,6 +7065,7 @@ class _CallScreenState extends State<CallScreen> {
   Future<void> _cleanupCallScreen() async {
     _callTimeout?.cancel();
     _mediaTimeout?.cancel();
+    _durationTimer?.cancel();
     try { await stopRingtone().timeout(const Duration(seconds: 2)); }
     catch (e) { debugPrint('Ringtone cleanup failed: $e'); }
     final callSub = _callSub;
@@ -7069,6 +7094,7 @@ class _CallScreenState extends State<CallScreen> {
     _disableCallScreenWakeLock();
     _callTimeout?.cancel();
     _mediaTimeout?.cancel();
+    _durationTimer?.cancel();
     _iceRestartTimer?.cancel();
     _callSub?.cancel(); _candSub?.cancel();
     _pc?.close(); _localStream?.dispose(); _local.dispose(); _remote.dispose();
@@ -7099,6 +7125,7 @@ class _CallScreenState extends State<CallScreen> {
                   const SizedBox(height: 16),
                   Text(widget.otherName, style: const TextStyle(color: Colors.white, fontSize: 24)),
                   Text(_callStatus, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70)),
+                  Text(_formatCallDuration(_callDuration), style: const TextStyle(color: Color(0xFFD4AF37), fontSize: 18, fontWeight: FontWeight.bold)),
                 ])),
               ),
             if (widget.isVideo)
@@ -7136,7 +7163,10 @@ class _CallScreenState extends State<CallScreen> {
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                 decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(8)),
-                child: Text(_callStatus, style: const TextStyle(color: Colors.white, fontSize: 12)),
+                child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(_callStatus, style: const TextStyle(color: Colors.white, fontSize: 12)),
+                  Text('Duration: ${_formatCallDuration(_callDuration)}', style: const TextStyle(color: Color(0xFFD4AF37), fontSize: 12, fontWeight: FontWeight.bold)),
+                ]),
               ),
             ),
             if (_showInCallChat)
