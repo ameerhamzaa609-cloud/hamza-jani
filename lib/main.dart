@@ -3791,11 +3791,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 builder: (context, profile) {
                   final p = profile.data?.data() ?? <String, dynamic>{};
                   final photo = (p['photoURL'] ?? p['photoUrl'] ?? p['avatarUrl'] ?? '').toString();
+                  final profileName = (p['username'] ?? p['displayName'] ?? '').toString().trim();
+                  final avatarName = profileName.isNotEmpty && profileName != otherUid
+                      ? profileName
+                      : (other.isNotEmpty && other != otherUid ? other : '');
                   return CircleAvatar(
                     radius: 29,
                     backgroundColor: const Color(0xFF332A16),
                     backgroundImage: photo.startsWith('http') ? NetworkImage(photo) : null,
-                    child: photo.startsWith('http') ? null : Text(other.isNotEmpty ? other[0].toUpperCase() : '?',
+                    child: photo.startsWith('http') ? null : Text(avatarName.isNotEmpty ? avatarName[0].toUpperCase() : '?',
                       style: const TextStyle(color: Color(0xFFD4AF37), fontSize: 21, fontWeight: FontWeight.bold)),
                   );
                 },
@@ -3805,9 +3809,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   future: profileFuture,
                   builder: (context, profile) {
                     final p = profile.data?.data() ?? <String, dynamic>{};
-                    final displayName = (p['displayName'] ?? '').toString().trim();
-                    final safeName = displayName.isNotEmpty && displayName != otherUid
-                        ? displayName : other;
+                    final profileName = (p['username'] ?? p['displayName'] ?? '').toString().trim();
+                    final safeName = profileName.isNotEmpty && profileName != otherUid
+                        ? profileName
+                        : (other.isNotEmpty && other != otherUid
+                            ? other
+                            : (profile.connectionState == ConnectionState.waiting
+                                ? 'Loading name…'
+                                : 'Unknown user'));
                     return Text(safeName, maxLines: 1, overflow: TextOverflow.ellipsis,
                       style: TextStyle(color: Colors.white, fontWeight: unread > 0 ? FontWeight.w800 : FontWeight.w600, fontSize: 16));
                   },
@@ -4817,7 +4826,11 @@ class _ChatScreenState extends State<ChatScreen> {
         title: FutureBuilder<String>(
           future: _otherUidFuture,
           builder: (context, uidSnapshot) {
-            if (!uidSnapshot.hasData) return Text(widget.otherName);
+            if (!uidSnapshot.hasData) {
+              final fallback = widget.otherName.trim();
+              return Text(fallback.isNotEmpty && fallback != widget.otherUid
+                  ? fallback : 'Loading name…');
+            }
             return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
               stream: FirebaseFirestore.instance.collection('publicProfiles')
                   .doc(uidSnapshot.data!).snapshots(),
@@ -4827,10 +4840,16 @@ class _ChatScreenState extends State<ChatScreen> {
                 final online = profile != null && profile['online'] == true &&
                     lastSeen is Timestamp &&
                     DateTime.now().difference(lastSeen.toDate()) <= const Duration(minutes: 2);
-                final displayName = ((profile?['displayName'] ?? '').toString().trim().isNotEmpty &&
-                        (profile?['displayName'] ?? '').toString().trim() != uidSnapshot.data)
-                    ? (profile?['displayName'] ?? widget.otherName).toString()
-                    : widget.otherName;
+                final profileName = (profile?['username'] ?? profile?['displayName'] ?? '')
+                    .toString().trim();
+                final fallbackName = widget.otherName.trim();
+                final displayName = profileName.isNotEmpty && profileName != uidSnapshot.data
+                    ? profileName
+                    : (fallbackName.isNotEmpty && fallbackName != uidSnapshot.data
+                        ? fallbackName
+                        : (profileSnapshot.connectionState == ConnectionState.waiting
+                            ? 'Loading name…'
+                            : 'Unknown user'));
                 return InkWell(
                   borderRadius: BorderRadius.circular(8),
                   onTap: () => Navigator.push(context, MaterialPageRoute(
