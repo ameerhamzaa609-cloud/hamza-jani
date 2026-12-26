@@ -120,7 +120,7 @@ class _GroupPeer {
   _GroupPeer(this.name);
 }
 
-class _GroupCallScreenState extends State<GroupCallScreen> {
+class _GroupCallScreenState extends State<GroupCallScreen> with WidgetsBindingObserver {
   final _db = FirebaseFirestore.instance;
   final Map<String, _GroupPeer> _peers = {};
   StreamSubscription? _groupSub;
@@ -133,6 +133,8 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
   bool _starting = true;
   bool _ending = false;
   bool _isVideo = false;
+  DateTime? _callStartedAt;
+  Timer? _durationTimer;
   String _status = 'Preparing group call...';
   List<String> _participantUids = [];
 
@@ -143,7 +145,36 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     unawaited(_start());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && !_ending) {
+      // Reassert the screen-awake lock when Android returns to the call.
+      unawaited(WakelockPlus.enable());
+    }
+  }
+
+  void _markCallConnected() {
+    if (_callStartedAt != null || _ending) return;
+    _callStartedAt = DateTime.now();
+    _durationTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
+    unawaited(WakelockPlus.enable());
+    if (mounted) setState(() => _status = 'Group call connected');
+  }
+
+  String _formatCallDuration() {
+    final startedAt = _callStartedAt;
+    if (startedAt == null) return '00:00:00';
+    final elapsed = DateTime.now().difference(startedAt);
+    final hours = elapsed.inHours.toString().padLeft(2, '0');
+    final minutes = (elapsed.inMinutes % 60).toString().padLeft(2, '0');
+    final seconds = (elapsed.inSeconds % 60).toString().padLeft(2, '0');
+    return '$hours:$minutes:$seconds';
   }
 
   Future<List<Map<String, dynamic>>> _iceServers() async {
@@ -270,7 +301,7 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
           await stream.addTrack(event.track);
         }
         peer.renderer.srcObject = stream;
-        if (mounted) setState(() => _status = 'Group call connected');
+        _markCallConnected();
       };
       pc.onIceCandidate = (candidate) async {
         if (candidate.candidate == null) return;
@@ -423,22 +454,64 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
       _toast('No saved contacts available to add.');
       return;
     }
+    String searchText = '';
     final selected = await showModalBottomSheet<Map<String, String>>(
       context: context,
+      isScrollControlled: true,
       backgroundColor: const Color(0xFF171717),
       builder: (sheetContext) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          children: [
-            const ListTile(title: Text('Add participant', style: TextStyle(color: _groupGold))),
-            ...available.map((item) => ListTile(
-              leading: const CircleAvatar(child: Icon(Icons.person)),
-              title: Text(item['name']!),
-              onTap: () => Navigator.pop(sheetContext, {
-                'uid': item['uid']!, 'name': item['name']!,
-              }),
-            )),
-          ],
+        child: StatefulBuilder(
+          builder: (sheetContext, setSheetState) {
+            final filtered = available.where((item) {
+              final name = item['name']!.toLowerCase();
+              return name.contains(searchText.trim().toLowerCase());
+            }).toList();
+            return SizedBox(
+              height: MediaQuery.of(sheetContext).size.height * 0.72,
+              child: Column(
+                children: [
+                  const ListTile(
+                    title: Text('Add participant', style: TextStyle(color: _groupGold)),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                    child: TextField(
+                      autofocus: false,
+                      onChanged: (value) => setSheetState(() => searchText = value),
+                      style: const TextStyle(color: Colors.white),
+                      decoration: InputDecoration(
+                        hintText: 'Search by name...',
+                        hintStyle: const TextStyle(color: Colors.white54),
+                        prefixIcon: const Icon(Icons.search, color: _groupGold),
+                        filled: true,
+                        fillColor: const Color(0xFF292929),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: BorderSide.none,
+                        ),
+                        contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: filtered.isEmpty
+                        ? const Center(
+                            child: Text('No matching contacts', style: TextStyle(color: Colors.white70)),
+                          )
+                        : ListView(
+                            children: filtered.map((item) => ListTile(
+                              leading: const CircleAvatar(child: Icon(Icons.person)),
+                              title: Text(item['name']!, style: const TextStyle(color: Colors.white)),
+                              onTap: () => Navigator.pop(sheetContext, {
+                                'uid': item['uid']!, 'name': item['name']!,
+                              }),
+                            )).toList(),
+                          ),
+                  ),
+                ],
+              ),
+            );
+          },
         ),
       ),
     );
@@ -537,6 +610,8 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
   @override
   void dispose() {
     _ending = true;
+    WidgetsBinding.instance.removeObserver(this);
+    _durationTimer?.cancel();
     unawaited(_groupSub?.cancel());
     unawaited(_membersSub?.cancel());
     for (final uid in _peers.keys.toList()) {
@@ -604,18 +679,43 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
             if (_status.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.all(10),
-                child: Text(_starting ? 'Preparing group call...' : _status,
-                  style: const TextStyle(color: Colors.white70)),
+                child: Column(
+                  children: [
+                    Text(_starting ? 'Preparing group call...' : _status,
+                      style: const TextStyle(color: Colors.white70)),
+                    if (_callStartedAt != null) ...[
+                      const SizedBox(height: 4),
+                      Text('Duration  ${_formatCallDuration()}',
+                        style: const TextStyle(color: _groupGold, fontWeight: FontWeight.w600)),
+                    ],
+                  ],
+                ),
               ),
             Expanded(
               child: _starting
                 ? const Center(child: CircularProgressIndicator(color: _groupGold))
-                : GridView.count(
-                    padding: const EdgeInsets.all(10),
-                    crossAxisCount: tiles.length <= 2 ? 1 : 2,
-                    mainAxisSpacing: 8,
-                    crossAxisSpacing: 8,
-                    children: tiles,
+                : LayoutBuilder(
+                    builder: (context, constraints) {
+                      // Show only this user and members whose status is
+                      // joined (remote peers are created by the joined-members
+                      // listener). Invited users do not get an empty tile.
+                      final isWide = constraints.maxWidth > constraints.maxHeight;
+                      final columns = isWide ? 3 : 2;
+                      final rows = (tiles.length / columns).ceil().clamp(1, 3);
+                      final tileAspectRatio =
+                          (constraints.maxWidth * rows / (constraints.maxHeight * columns))
+                              .clamp(0.55, 1.8);
+                      return GridView.count(
+                        padding: const EdgeInsets.all(8),
+                        crossAxisCount: columns,
+                        mainAxisSpacing: 8,
+                        crossAxisSpacing: 8,
+                        childAspectRatio: tileAspectRatio,
+                        physics: const NeverScrollableScrollPhysics(),
+                        shrinkWrap: true,
+                        children: tiles.take(6).toList(),
+                      );
+                    },
                   ),
             ),
             Padding(
