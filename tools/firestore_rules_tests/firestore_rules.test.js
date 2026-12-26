@@ -108,7 +108,8 @@ async function main() {
     await assertFails(getDocs(query(
       collection(bob, 'users'), where('uid', '==', 'alice')
     )));
-    await assertSucceeds(updateDoc(doc(phoneUser, 'users/legacy-phone'), { uid: 'phone-user' }));
+    // Phone-authenticated accounts cannot claim legacy username records.
+    await assertFails(updateDoc(doc(phoneUser, 'users/legacy-phone'), { uid: 'phone-user' }));
     await assertFails(getDoc(doc(outsider, 'users/legacy-phone')));
 
     // Public profile cannot leak an E.164 phone in a hidden username or fields.

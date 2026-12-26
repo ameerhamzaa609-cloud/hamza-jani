@@ -1394,10 +1394,17 @@ class _LoginScreenState extends State<LoginScreen> {
             ],
             if (_message.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 10), child: Text(_message, textAlign: TextAlign.center, style: TextStyle(color: _message.contains('successfully') ? Colors.green : Colors.orangeAccent))),
             const Divider(height: 28),
-            Wrap(alignment: WrapAlignment.center, spacing: 8, children: [
-              TextButton(onPressed: _busy ? null : () => setState(() { _phoneMode = !_phoneMode; _legacyMode = false; _verificationId = null; _message = ''; }), child: Text(_phoneMode ? 'Use email account' : 'Use phone OTP')),
-              TextButton(onPressed: _busy ? null : () => setState(() { _legacyMode = !_legacyMode; _phoneMode = false; _message = ''; }), child: Text(_legacyMode ? 'Use new email login' : 'Old username login')),
-            ]),
+            // Account sign-in is email/password only. Keep the legacy
+            // username migration option, which maps to its existing email
+            // credential; do not expose phone OTP sign-in.
+            TextButton(
+              onPressed: _busy ? null : () => setState(() {
+                _legacyMode = !_legacyMode;
+                _phoneMode = false;
+                _message = '';
+              }),
+              child: Text(_legacyMode ? 'Use new email login' : 'Old username login'),
+            ),
           ]),
         ),
       ]),
@@ -3725,6 +3732,38 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     ]);
   }
 
+  Future<void> _setChatArchived(String chatId, {required bool archived}) async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) throw StateError('Please sign in again.');
+    final chatRef = FirebaseFirestore.instance.collection('chats').doc(chatId);
+    await FirebaseFirestore.instance.runTransaction((transaction) async {
+      final snapshot = await transaction.get(chatRef);
+      if (!snapshot.exists) throw StateError('This chat no longer exists.');
+      final data = snapshot.data() ?? <String, dynamic>{};
+      final participantUids = (data['participantUids'] as List?)
+              ?.map((value) => value.toString()).toList() ??
+          <String>[];
+      final storedArchivedBy = data['archivedBy'];
+      final archivedUids = storedArchivedBy is List
+          ? storedArchivedBy.map((value) => value.toString()).toSet()
+          : <String>{};
+      // Preserve the old shared archive state for the other participant
+      // when upgrading a chat that used the legacy archived boolean.
+      if (storedArchivedBy is! List && data['archived'] == true) {
+        archivedUids.addAll(participantUids);
+      }
+      if (archived) {
+        archivedUids.add(uid);
+      } else {
+        archivedUids.remove(uid);
+      }
+      transaction.update(chatRef, {
+        'archivedBy': archivedUids.toList(),
+        'archived': false,
+      });
+    });
+  }
+
   Widget _chatsList() {
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return const Center(child: Text('Please sign in again.'));
@@ -3745,8 +3784,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           final other = myIndex >= 0 && myIndex < names.length
               ? names[myIndex == 0 ? 1 : 0]
               : names.firstWhere((name) => name != myName, orElse: () => '');
-          if (_chatFilter == 'Archived' && data['archived'] != true) return false;
-          if (_chatFilter != 'Archived' && data['archived'] == true) return false;
+          final archivedBy = data['archivedBy'] as List?;
+          final isArchived = archivedBy != null
+              ? archivedBy.map((value) => value.toString()).contains(uid)
+              : data['archived'] == true;
+          if (_chatFilter == 'Archived' && !isArchived) return false;
+          if (_chatFilter != 'Archived' && isArchived) return false;
           if (_chatFilter == 'Groups' && data['isGroup'] != true) return false;
           if (_chatFilter == 'Favorites' && data['isFavorite'] != true) return false;
           if (_chatFilter == 'Unread' && ((data['unreadCount'] is num ? data['unreadCount'] as num : 0) <= 0)) return false;
@@ -3774,6 +3817,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           final other = myIndex >= 0 && myIndex < names.length
               ? names[myIndex == 0 ? 1 : 0]
               : names.firstWhere((name) => name != myName, orElse: () => 'Contact');
+          final archivedBy = data['archivedBy'] as List?;
+          final isArchived = archivedBy != null
+              ? archivedBy.map((value) => value.toString()).contains(uid)
+              : data['archived'] == true;
           final unread = (data['unreadCount'] is num ? data['unreadCount'] as num : 0).toInt();
           final preview = (data['lastMessage'] ?? 'Tap to open chat').toString();
           final updated = data['updatedAt'] as Timestamp?;
@@ -3840,6 +3887,38 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     SnackBar(content: Text('Could not open chat: $e')));
                 }
               },
+              trailing: PopupMenuButton<String>(
+                icon: const Icon(Icons.more_vert, color: Colors.white70),
+                color: const Color(0xFF202020),
+                onSelected: (action) async {
+                  try {
+                    await _setChatArchived(doc.id, archived: action == 'archive');
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                        content: Text(action == 'archive' ? 'Chat moved to Archived.' : 'Chat restored from Archived.'),
+                      ));
+                    }
+                  } catch (e) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Could not update archive: $e')),
+                      );
+                    }
+                  }
+                },
+                itemBuilder: (_) => [
+                  PopupMenuItem<String>(
+                    value: isArchived ? 'unarchive' : 'archive',
+                    child: Row(children: [
+                      Icon(isArchived ? Icons.unarchive_outlined : Icons.archive_outlined,
+                        color: const Color(0xFFD4AF37), size: 20),
+                      const SizedBox(width: 10),
+                      Text(isArchived ? 'Unarchive chat' : 'Archive chat',
+                        style: const TextStyle(color: Colors.white)),
+                    ]),
+                  ),
+                ],
+              ),
             ),
             const Divider(height: 1, indent: 88, endIndent: 14, color: Color(0xFF252525)),
           ]);
@@ -5914,13 +5993,29 @@ class _ProfileScreenState extends State<ProfileScreen> {
       if (url == null) throw StateError('Photo upload failed. Please try again.');
       final user = _user;
       if (user == null) throw StateError('Please sign in again.');
-      await _userRef.set({'photoUrl': url}, SetOptions(merge: true));
+      // Save the UID-owned public profile first. A legacy username-keyed
+      // users/{username} document may belong to an older account and must
+      // never prevent the current account's own profile photo from saving.
       await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid)
-          .set({'photoUrl': url}, SetOptions(merge: true));
+          .set({'uid': user.uid, 'photoUrl': url}, SetOptions(merge: true));
+      try {
+        await _userRef.set({'uid': user.uid, 'photoUrl': url}, SetOptions(merge: true));
+      } catch (e) {
+        debugPrint('Legacy profile photo sync skipped: $e');
+      }
       final verifiedEmail = user.email?.trim().toLowerCase();
       if (verifiedEmail != null && verifiedEmail.isNotEmpty && user.emailVerified) {
-        await FirebaseFirestore.instance.collection('emailDirectory').doc(verifiedEmail)
-            .set({'photoUrl': url, 'updatedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true));
+        try {
+          await FirebaseFirestore.instance.collection('emailDirectory').doc(verifiedEmail)
+              .set({
+                'uid': user.uid,
+                'email': verifiedEmail,
+                'photoUrl': url,
+                'updatedAt': FieldValue.serverTimestamp(),
+              }, SetOptions(merge: true));
+        } catch (e) {
+          debugPrint('Email directory photo sync skipped: $e');
+        }
       }
       if (mounted) setState(() { _photo = url; _loading = false; });
     } catch (e) {
@@ -6065,42 +6160,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   subtitle: Text(_user?.email ?? 'Not linked'),
                 ),
                 const SizedBox(height: 12),
-                TextField(
-                  controller: _phoneController,
-                  keyboardType: TextInputType.phone,
-                  style: const TextStyle(color: Colors.white),
-                  decoration: const InputDecoration(
-                    labelText: 'Link phone number',
-                    hintText: '+971501234567',
-                    helperText: 'Include your country code. We will verify it by SMS.',
-                    prefixIcon: Icon(Icons.phone, color: Color(0xFFD4AF37)),
-                    border: OutlineInputBorder(),
-                  ),
+                const ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.verified_user_outlined, color: Color(0xFFD4AF37)),
+                  title: Text('Email-based account'),
+                  subtitle: Text('Your account uses your verified email. A phone number is not required.'),
                 ),
-                const SizedBox(height: 8),
-                if (_verificationId != null) ...[
-                  TextField(
-                    controller: _otpController,
-                    keyboardType: TextInputType.number,
-                    maxLength: 6,
-                    decoration: const InputDecoration(
-                      labelText: 'SMS verification code',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                ],
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton(
-                    onPressed: _phoneBusy ? null : (_verificationId == null ? _sendPhoneOtp : _verifyAndLinkPhone),
-                    child: Text(_phoneBusy ? 'PLEASE WAIT…' : (_verificationId == null ? 'SEND SMS CODE' : 'VERIFY & LINK PHONE')),
-                  ),
-                ),
-                if (_phoneMessage.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 6, bottom: 8),
-                    child: Text(_phoneMessage, style: const TextStyle(color: Colors.orangeAccent)),
-                  ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Allow people to find me by phone'),
