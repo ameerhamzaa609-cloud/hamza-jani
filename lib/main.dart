@@ -488,7 +488,7 @@ class HamzaJaniApp extends StatefulWidget {
   State<HamzaJaniApp> createState() => _HamzaJaniAppState();
 }
 
-class _HamzaJaniAppState extends State<HamzaJaniApp> {
+class _HamzaJaniAppState extends State<HamzaJaniApp> with WidgetsBindingObserver {
   bool _ready = false;
   bool _starting = false;
   String? _startupError;
@@ -496,7 +496,38 @@ class _HamzaJaniAppState extends State<HamzaJaniApp> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _initializeApp();
+    _syncScreenWakeLock(WidgetsBinding.instance.lifecycleState);
+  }
+
+  // Keep the display awake only while Hamza Jani is in the foreground.
+  // Android's normal screen timeout resumes as soon as the app is backgrounded.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _syncScreenWakeLock(state);
+  }
+
+  void _syncScreenWakeLock(AppLifecycleState? state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(WakelockPlus.enable().catchError((Object e) {
+        debugPrint('Could not keep app screen awake: $e');
+      }));
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      unawaited(WakelockPlus.disable().catchError((Object e) {
+        debugPrint('Could not release app screen wake lock: $e');
+      }));
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    unawaited(WakelockPlus.disable().catchError((Object e) {
+      debugPrint('Could not release app screen wake lock: $e');
+    }));
+    super.dispose();
   }
 
   Future<void> _initializeApp() async {
@@ -2113,9 +2144,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   String? _contactsError;
   List<Map<String, dynamic>> _matchedContacts = [];
   List<Map<String, dynamic>> _savedPhoneContacts = [];
-  Map<String, String> _contactNamesByUid = {};
-  Future<List<Map<String, dynamic>>>? _emailSearchFuture;
-  String? _emailSearchValue;
   Future<String>? _ownChatUsernameFuture;
   Timer? _presenceHeartbeat;
   StreamSubscription<User?>? _authStatePushSub;
@@ -2957,14 +2985,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 controller: _searchCtrl,
                 onChanged: (v) => setState(() {
                   _search = v.trim().toLowerCase();
-                  if (!_search.contains('@')) {
-                    _emailSearchFuture = null;
-                    _emailSearchValue = null;
-                  }
                 }),
                 style: const TextStyle(color: Colors.white),
                 decoration: InputDecoration(
-                  hintText: isChats ? 'Search chats' : 'Search username, name, phone or email',
+                  hintText: isChats ? 'Search chats' : 'Search saved contacts by name or username',
                   hintStyle: const TextStyle(color: Colors.white54),
                   prefixIcon: const Icon(Icons.search, color: Colors.white54),
                   filled: true, fillColor: const Color(0xFF171717),
@@ -3156,8 +3180,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       setState(() {
         _search = lookup;
         _searchCtrl.text = lookup;
-        _emailSearchFuture = null;
-        _emailSearchValue = null;
       });
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Contact added to My Contacts.')),
@@ -3196,7 +3218,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           _contactsPermissionDenied = true;
           _matchedContacts = [];
           _savedPhoneContacts = [];
-          _contactNamesByUid = {};
         });
         return;
       }
@@ -3303,7 +3324,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _savedPhoneContacts = desired.values.toList()
           ..sort((a, b) => (a['name'] ?? '').toString().toLowerCase()
               .compareTo((b['name'] ?? '').toString().toLowerCase()));
-        _contactNamesByUid = names;
       });
     } on FirebaseFunctionsException catch (e) {
       if (mounted) setState(() => _contactsError =
@@ -3315,259 +3335,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
-  Future<List<Map<String, dynamic>>> _searchPublicProfiles() async {
-    final query = _search.trim().toLowerCase().replaceFirst(RegExp(r'^@'), '');
-    if (query.isEmpty) return [];
-
-    // Resolve exact email through the trusted callable, checking Firebase
-    // Authentication directly instead of relying on a client-synced directory.
-    if (query.contains('@')) {
-      var user = FirebaseAuth.instance.currentUser;
-      if (user == null) throw StateError('Please sign in again.');
-      await user.reload();
-      user = FirebaseAuth.instance.currentUser;
-      if (user == null) throw StateError('Please sign in again.');
-      if (!user.emailVerified) {
-        throw StateError('Verify your email before searching for users.');
-      }
-      await user.getIdToken(true);
-      // Exact-email discovery uses the verified, rules-protected directory.
-      // This avoids a Firebase Functions dependency on the free Spark plan.
-      final emailDoc = await FirebaseFirestore.instance
-          .collection('emailDirectory').doc(query).get();
-      if (!emailDoc.exists) return [];
-      final profile = emailDoc.data() ?? <String, dynamic>{};
-      final uid = (profile['uid'] ?? '').toString();
-      final username = (profile['username'] ?? '').toString().trim().toLowerCase();
-      if (uid.isEmpty || uid == user.uid || username.isEmpty) return [];
-      return [{
-        'uid': uid,
-        'username': username,
-        'displayName': (profile['displayName'] ?? username).toString(),
-        'photoUrl': (profile['photoUrl'] ?? '').toString(),
-        'online': profile['online'] == true,
-      }];
-    }
-
-    // Exact username lookup against the authenticated public profile directory.
-    final currentUid = FirebaseAuth.instance.currentUser?.uid;
-    final usernameMatches = await FirebaseFirestore.instance.collection('publicProfiles')
-        .where('username', isEqualTo: query).limit(1).get();
-    if (usernameMatches.docs.isNotEmpty) {
-      final profile = usernameMatches.docs.first.data();
-      final uid = (profile['uid'] ?? usernameMatches.docs.first.id).toString();
-      final username = (profile['username'] ?? '').toString().trim().toLowerCase();
-      if (uid.isNotEmpty && uid != currentUid && username.isNotEmpty) {
-        return [{
-          'uid': uid,
-          'username': username,
-          'displayName': (profile['displayName'] ?? username).toString(),
-          'photoUrl': (profile['photoUrl'] ?? '').toString(),
-          'online': profile['online'] == true,
-        }];
-      }
-    }
-
-    // Search bounded public directory prefixes; do not fetch the full directory.
-    final foundByUid = <String, Map<String, dynamic>>{};
-    final db = FirebaseFirestore.instance;
-    Future<void> collect(Query<Map<String, dynamic>> queryRef) async {
-      final result = await queryRef.limit(12).get();
-      for (final doc in result.docs) {
-        final data = doc.data();
-        final uid = (data['uid'] ?? doc.id).toString();
-        final username = (data['username'] ?? '').toString().trim().toLowerCase();
-        if (uid.isEmpty || uid == currentUid || username.isEmpty) continue;
-        foundByUid[uid] = {'uid': uid, 'username': username,
-          'displayName': (data['displayName'] ?? username).toString(),
-          'photoUrl': (data['photoUrl'] ?? '').toString(), 'online': data['online'] == true};
-      }
-    }
-    await collect(db.collection('publicProfiles').orderBy('username').startAt([query]).endAt(['$query\uf8ff']));
-    await collect(db.collection('publicProfiles').orderBy('displayNameLower').startAt([query]).endAt(['$query\uf8ff']));
-    final digits = query.replaceAll(RegExp(r'[^0-9]'), '');
-    if (digits.length >= 5) await collect(db.collection('publicProfiles').orderBy('phoneSearch').startAt([digits]).endAt(['$digits\uf8ff']));
-    final found = _matchedContacts.where((profile) {
-      final uid = (profile['uid'] ?? '').toString();
-      if (uid.isEmpty || uid == FirebaseAuth.instance.currentUser?.uid) return false;
-      final localName = (_contactNamesByUid[uid] ?? '').toLowerCase();
-      final displayName = (profile['displayName'] ?? '').toString().toLowerCase();
-      final username = (profile['username'] ?? '').toString().toLowerCase();
-      return localName.contains(query) ||
-          displayName.contains(query) ||
-          username.contains(query);
-    }).toList();
-
-    for (final profile in found) {
-      final uid = (profile['uid'] ?? '').toString();
-      if (uid.isNotEmpty) foundByUid.putIfAbsent(uid, () => profile);
-    }
-    final results = foundByUid.values.toList();
-    return results
-      ..sort((a, b) => (a['username'] ?? '').toString().compareTo((b['username'] ?? '').toString()));
-  }
-
-  Future<void> _saveContactSearchResult(Map<String, dynamic> person) async {
-    final user = FirebaseAuth.instance.currentUser;
-    if (user == null) throw StateError('Please sign in again.');
-    final uid = (person['uid'] ?? '').toString();
-    final username = (person['username'] ?? '').toString().trim().toLowerCase();
-    final candidate = _search.trim().toLowerCase();
-    final email = RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(candidate) ? candidate : '';
-    if (uid.isEmpty || uid == user.uid || username.isEmpty) throw StateError('This account does not have a complete public profile yet.');
-    await FirebaseFirestore.instance.collection('savedContacts').doc(user.uid).collection('contacts').doc(uid).set({
-      if (email.isNotEmpty) 'contactType': 'email', if (email.isNotEmpty) 'email': email,
-      'uid': uid, 'username': username, 'name': (person['displayName'] ?? username).toString(),
-      if ((person['photoUrl'] ?? '').toString().startsWith('https://')) 'photoUrl': person['photoUrl'],
-      'createdAt': FieldValue.serverTimestamp(),
-    }, SetOptions(merge: true));
-  }
-
-  Widget _publicProfileSearchList() {
-    final query = _search.trim().toLowerCase();
-    // Reuse one request for the current address. Recreating the Future during
-    // unrelated widget rebuilds can restart the lookup and keep the spinner up.
-    if (_emailSearchFuture == null || _emailSearchValue != query) {
-      _emailSearchValue = query;
-      _emailSearchFuture = _searchPublicProfiles();
-    }
-    return FutureBuilder<List<Map<String, dynamic>>>(
-      future: _emailSearchFuture,
-      builder: (context, snapshot) {
-        if (snapshot.hasError) {
-          final error = snapshot.error;
-          final message = error is FirebaseFunctionsException
-              ? (error.message ?? 'Email search is temporarily unavailable.')
-              : error is FirebaseException
-                  ? (error.message ?? 'Email search is temporarily unavailable.')
-                  : error.toString().replaceFirst('Bad state: ', '');
-          return Center(child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Text(message, textAlign: TextAlign.center),
-          ));
-        }
-        if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
-        final people = snapshot.data!;
-        if (people.isEmpty) return const Center(child: Padding(padding: EdgeInsets.all(24), child: Text('No account found for this email. The other person must verify their email and open the updated Hamza Jani app once before they can be found.', textAlign: TextAlign.center)));
-        return ListView.builder(
-          itemCount: people.length,
-          itemBuilder: (context, index) {
-            final person = people[index];
-            final username = (person['username'] ?? '').toString();
-            final uid = (person['uid'] ?? '').toString();
-            final storedDisplayName = (person['displayName'] ?? '').toString().trim();
-            final displayName = storedDisplayName.isNotEmpty && storedDisplayName != uid
-                ? storedDisplayName : username;
-            final fallbackOnline = person['online'] == true;
-            final photoUrl = (person['photoUrl'] ?? '').toString().trim();
-            return ListTile(
-              leading: CircleAvatar(
-                backgroundColor: const Color(0xFF332A16),
-                backgroundImage: photoUrl.startsWith('https://') ? NetworkImage(photoUrl) : null,
-                child: photoUrl.startsWith('https://') ? null : Text(
-                  displayName.isNotEmpty ? displayName[0].toUpperCase() : '?',
-                  style: const TextStyle(color: Color(0xFFD4AF37))),
-              ),
-              title: Text(displayName, style: const TextStyle(fontWeight: FontWeight.bold)),
-              subtitle: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-                stream: uid.isEmpty ? null : FirebaseFirestore.instance
-                    .collection('publicProfiles').doc(uid).snapshots(),
-                builder: (context, statusSnapshot) {
-                  final data = statusSnapshot.data?.data();
-                  final lastSeen = data?['lastSeen'];
-                  final liveOnline = data != null && data['online'] == true &&
-                      lastSeen is Timestamp &&
-                      DateTime.now().difference(lastSeen.toDate()) <= const Duration(minutes: 2);
-                  final online = data == null || statusSnapshot.hasError
-                      ? fallbackOnline : liveOnline;
-                  return Text('User ID: @$username • ${online ? 'Online' : 'Offline'}',
-                    style: TextStyle(color: online ? const Color(0xFFD4AF37) : Colors.grey));
-                },
-              ),
-              trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                IconButton(
-                  tooltip: 'Add contact',
-                  icon: const Icon(Icons.person_add_alt_1, color: Color(0xFFD4AF37)),
-                  onPressed: username.isEmpty ? null : () async {
-                    try {
-                      await _saveContactSearchResult(person);
-                      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Contact added. You can now message or call this person.')),
-                      );
-                    } catch (e) {
-                      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Could not add contact: $e')),
-                      );
-                    }
-                  },
-                ),
-                IconButton(
-                  tooltip: 'Message',
-                  icon: const Icon(Icons.chat, color: Color(0xFFD4AF37)),
-                  onPressed: username.isEmpty ? null : () async {
-                    try {
-                      final currentUser = FirebaseAuth.instance.currentUser;
-                      if (currentUser == null) throw StateError('Please sign in again.');
-                      // Save the contact in the background; it must not block
-                      // opening the conversation.
-                      unawaited(_saveContactSearchResult(person).catchError((Object e) {
-                        debugPrint('Background saved-contact update failed: $e');
-                      }));
-                      final myUsername = await _ensureOwnChatUsername();
-                      if (!mounted) return;
-                      await Navigator.push(context, MaterialPageRoute(
-                        builder: (_) => ChatScreen(myName: myUsername, otherName: username, otherUid: uid),
-                      ));
-                    } catch (e) {
-                      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Could not open chat: $e')),
-                      );
-                    }
-                  },
-                ),
-                IconButton(
-                  tooltip: 'Voice call',
-                  icon: const Icon(Icons.call, color: Color(0xFFD4AF37)),
-                  onPressed: username.isEmpty ? null : () async {
-                    try {
-                      await _saveContactSearchResult(person);
-                      if (mounted) await _startCall(username, false, targetUid: uid);
-                    } catch (e) {
-                      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Could not start call: $e')),
-                      );
-                    }
-                  },
-                ),
-                IconButton(
-                  tooltip: 'Video call',
-                  icon: const Icon(Icons.videocam, color: Color(0xFFD4AF37)),
-                  onPressed: username.isEmpty ? null : () async {
-                    try {
-                      await _saveContactSearchResult(person);
-                      if (mounted) await _startCall(username, true, targetUid: uid);
-                    } catch (e) {
-                      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Could not start video call: $e')),
-                      );
-                    }
-                  },
-                ),
-              ]),
-            );
-          },
-        );
-      },
-    );
-  }
-
   Widget _usersList() {
     final query = _search.trim().toLowerCase();
-    // Email lookup is independent of phonebook permissions and contact sync.
-    // Check it before any phone-contact loading/error/permission states.
-    if (query.isNotEmpty) return _publicProfileSearchList();
-
-
     final digitsQuery = query.replaceAll(RegExp(r'[^0-9]'), '');
     final contacts = _savedPhoneContacts.where((contact) {
       final name = (contact['name'] ?? '').toString().toLowerCase();
@@ -6301,11 +6070,8 @@ class _CallScreenState extends State<CallScreen> {
   }
 
   Future<void> _disableCallScreenWakeLock() async {
-    try {
-      await WakelockPlus.disable();
-    } catch (e) {
-      debugPrint('Could not release call screen wake lock: $e');
-    }
+    // The app-level lifecycle observer owns the wake lock. Keep it enabled
+    // when a call screen closes because the app is still in the foreground.
   }
 
   Future<void> _init() async {
