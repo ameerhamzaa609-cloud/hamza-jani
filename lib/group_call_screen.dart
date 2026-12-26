@@ -120,7 +120,7 @@ class _GroupPeer {
   _GroupPeer(this.name);
 }
 
-class _GroupCallScreenState extends State<GroupCallScreen> {
+class _GroupCallScreenState extends State<GroupCallScreen> with WidgetsBindingObserver {
   final _db = FirebaseFirestore.instance;
   final Map<String, _GroupPeer> _peers = {};
   StreamSubscription? _groupSub;
@@ -133,6 +133,8 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
   bool _starting = true;
   bool _ending = false;
   bool _isVideo = false;
+  DateTime? _callStartedAt;
+  Timer? _durationTimer;
   String _status = 'Preparing group call...';
   List<String> _participantUids = [];
 
@@ -143,7 +145,36 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     unawaited(_start());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && !_ending) {
+      // Reassert the screen-awake lock when Android returns to the call.
+      unawaited(WakelockPlus.enable());
+    }
+  }
+
+  void _markCallConnected() {
+    if (_callStartedAt != null || _ending) return;
+    _callStartedAt = DateTime.now();
+    _durationTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
+    unawaited(WakelockPlus.enable());
+    if (mounted) setState(() => _status = 'Group call connected');
+  }
+
+  String _formatCallDuration() {
+    final startedAt = _callStartedAt;
+    if (startedAt == null) return '00:00:00';
+    final elapsed = DateTime.now().difference(startedAt);
+    final hours = elapsed.inHours.toString().padLeft(2, '0');
+    final minutes = (elapsed.inMinutes % 60).toString().padLeft(2, '0');
+    final seconds = (elapsed.inSeconds % 60).toString().padLeft(2, '0');
+    return '$hours:$minutes:$seconds';
   }
 
   Future<List<Map<String, dynamic>>> _iceServers() async {
@@ -270,7 +301,7 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
           await stream.addTrack(event.track);
         }
         peer.renderer.srcObject = stream;
-        if (mounted) setState(() => _status = 'Group call connected');
+        _markCallConnected();
       };
       pc.onIceCandidate = (candidate) async {
         if (candidate.candidate == null) return;
@@ -579,6 +610,8 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
   @override
   void dispose() {
     _ending = true;
+    WidgetsBinding.instance.removeObserver(this);
+    _durationTimer?.cancel();
     unawaited(_groupSub?.cancel());
     unawaited(_membersSub?.cancel());
     for (final uid in _peers.keys.toList()) {
@@ -646,8 +679,17 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
             if (_status.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.all(10),
-                child: Text(_starting ? 'Preparing group call...' : _status,
-                  style: const TextStyle(color: Colors.white70)),
+                child: Column(
+                  children: [
+                    Text(_starting ? 'Preparing group call...' : _status,
+                      style: const TextStyle(color: Colors.white70)),
+                    if (_callStartedAt != null) ...[
+                      const SizedBox(height: 4),
+                      Text('Duration  ${_formatCallDuration()}',
+                        style: const TextStyle(color: _groupGold, fontWeight: FontWeight.w600)),
+                    ],
+                  ],
+                ),
               ),
             Expanded(
               child: _starting
