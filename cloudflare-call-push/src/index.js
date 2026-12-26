@@ -480,7 +480,16 @@ async function handleIncomingGroupCall(request, env) {
       `${root}/privateUsers/${encodeURIComponent(inviteeUid)}`, accessToken,
     );
     const fcmToken = privateUser.fields?.fcmToken?.stringValue;
-    if (!fcmToken) return jsonResponse({ error: "Recipient has no registered push token." }, 404);
+    // A missing FCM token means the recipient has not registered this
+    // installation for notifications yet. Keep the invite in Firestore and
+    // return a clear non-delivery result instead of a misleading HTTP 404.
+    if (!fcmToken) {
+      return jsonResponse({
+        delivered: false,
+        reason: "recipient_no_push_token",
+        message: "The invitation is saved, but this user must open Hamza Jani once to register call notifications.",
+      });
+    }
 
     const profile = await googleRequest(
       `${root}/publicProfiles/${encodeURIComponent(callerUid)}`, accessToken,
