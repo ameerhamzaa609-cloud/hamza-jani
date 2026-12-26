@@ -4981,6 +4981,7 @@ class _ChatScreenState extends State<ChatScreen> {
                         (profile?['displayName'] ?? '').toString().trim() != uidSnapshot.data)
                     ? (profile?['displayName'] ?? widget.otherName).toString()
                     : widget.otherName;
+                final photoUrl = (profile?['photoUrl'] ?? profile?['photoURL'] ?? profile?['avatarUrl'] ?? '').toString().trim();
                 return InkWell(
                   borderRadius: BorderRadius.circular(8),
                   onTap: () => Navigator.push(context, MaterialPageRoute(
@@ -4989,13 +4990,30 @@ class _ChatScreenState extends State<ChatScreen> {
                       fallbackName: widget.otherName,
                     ),
                   )),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(displayName, style: const TextStyle(fontSize: 18)),
-                      Text(online ? 'Online' : 'Offline',
-                        style: TextStyle(fontSize: 11, color: online ? const Color(0xFFD4AF37) : Colors.white54)),
+                      CircleAvatar(
+                        radius: 19,
+                        backgroundColor: const Color(0xFF332A16),
+                        backgroundImage: photoUrl.startsWith('https://') ? NetworkImage(photoUrl) : null,
+                        child: photoUrl.startsWith('https://')
+                            ? null
+                            : Text(
+                                displayName.isNotEmpty ? displayName[0].toUpperCase() : '?',
+                                style: const TextStyle(color: Color(0xFFD4AF37), fontSize: 16),
+                              ),
+                      ),
+                      const SizedBox(width: 10),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(displayName, style: const TextStyle(fontSize: 18)),
+                          Text(online ? 'Online' : 'Offline',
+                            style: TextStyle(fontSize: 11, color: online ? const Color(0xFFD4AF37) : Colors.white54)),
+                        ],
+                      ),
                     ],
                   ),
                 );
