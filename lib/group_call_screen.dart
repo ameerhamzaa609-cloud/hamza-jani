@@ -467,8 +467,17 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
           'status': 'invited',
         });
       }
-      await _sendGroupInvite(widget.groupCallId, selected['uid']!, FirebaseAuth.instance.currentUser!);
-      _toast('Invitation sent to ${selected['name']}.');
+      try {
+        await _sendGroupInvite(widget.groupCallId, selected['uid']!, FirebaseAuth.instance.currentUser!);
+        _toast('Invitation sent to ${selected['name']}.');
+      } catch (pushError) {
+        // The Firestore invitation is already saved. Push delivery can fail
+        // when a device has no current FCM token; the recipient will see the
+        // pending invitation through the group-invite listener when they open
+        // or reconnect to Hamza Jani.
+        debugPrint('Group-call invitation saved; push delivery deferred: $pushError');
+        _toast('Invitation saved for ${selected['name']}. They can join when they open Hamza Jani.');
+      }
     } catch (e) {
       _toast('Could not add participant: $e');
     }
