@@ -3725,6 +3725,38 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     ]);
   }
 
+  Future<void> _setChatArchived(String chatId, {required bool archived}) async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) throw StateError('Please sign in again.');
+    final chatRef = FirebaseFirestore.instance.collection('chats').doc(chatId);
+    await FirebaseFirestore.instance.runTransaction((transaction) async {
+      final snapshot = await transaction.get(chatRef);
+      if (!snapshot.exists) throw StateError('This chat no longer exists.');
+      final data = snapshot.data() ?? <String, dynamic>{};
+      final participantUids = (data['participantUids'] as List?)
+              ?.map((value) => value.toString()).toList() ??
+          <String>[];
+      final storedArchivedBy = data['archivedBy'];
+      final archivedUids = storedArchivedBy is List
+          ? storedArchivedBy.map((value) => value.toString()).toSet()
+          : <String>{};
+      // Preserve the old shared archive state for the other participant
+      // when upgrading a chat that used the legacy archived boolean.
+      if (storedArchivedBy is! List && data['archived'] == true) {
+        archivedUids.addAll(participantUids);
+      }
+      if (archived) {
+        archivedUids.add(uid);
+      } else {
+        archivedUids.remove(uid);
+      }
+      transaction.update(chatRef, {
+        'archivedBy': archivedUids.toList(),
+        'archived': false,
+      });
+    });
+  }
+
   Widget _chatsList() {
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return const Center(child: Text('Please sign in again.'));
@@ -3745,8 +3777,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           final other = myIndex >= 0 && myIndex < names.length
               ? names[myIndex == 0 ? 1 : 0]
               : names.firstWhere((name) => name != myName, orElse: () => '');
-          if (_chatFilter == 'Archived' && data['archived'] != true) return false;
-          if (_chatFilter != 'Archived' && data['archived'] == true) return false;
+          final archivedBy = data['archivedBy'] as List?;
+          final isArchived = archivedBy != null
+              ? archivedBy.map((value) => value.toString()).contains(uid)
+              : data['archived'] == true;
+          if (_chatFilter == 'Archived' && !isArchived) return false;
+          if (_chatFilter != 'Archived' && isArchived) return false;
           if (_chatFilter == 'Groups' && data['isGroup'] != true) return false;
           if (_chatFilter == 'Favorites' && data['isFavorite'] != true) return false;
           if (_chatFilter == 'Unread' && ((data['unreadCount'] is num ? data['unreadCount'] as num : 0) <= 0)) return false;
@@ -3774,6 +3810,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           final other = myIndex >= 0 && myIndex < names.length
               ? names[myIndex == 0 ? 1 : 0]
               : names.firstWhere((name) => name != myName, orElse: () => 'Contact');
+          final archivedBy = data['archivedBy'] as List?;
+          final isArchived = archivedBy != null
+              ? archivedBy.map((value) => value.toString()).contains(uid)
+              : data['archived'] == true;
           final unread = (data['unreadCount'] is num ? data['unreadCount'] as num : 0).toInt();
           final preview = (data['lastMessage'] ?? 'Tap to open chat').toString();
           final updated = data['updatedAt'] as Timestamp?;
@@ -3840,6 +3880,38 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     SnackBar(content: Text('Could not open chat: $e')));
                 }
               },
+              trailing: PopupMenuButton<String>(
+                icon: const Icon(Icons.more_vert, color: Colors.white70),
+                color: const Color(0xFF202020),
+                onSelected: (action) async {
+                  try {
+                    await _setChatArchived(doc.id, archived: action == 'archive');
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                        content: Text(action == 'archive' ? 'Chat moved to Archived.' : 'Chat restored from Archived.'),
+                      ));
+                    }
+                  } catch (e) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Could not update archive: $e')),
+                      );
+                    }
+                  }
+                },
+                itemBuilder: (_) => [
+                  PopupMenuItem<String>(
+                    value: isArchived ? 'unarchive' : 'archive',
+                    child: Row(children: [
+                      Icon(isArchived ? Icons.unarchive_outlined : Icons.archive_outlined,
+                        color: const Color(0xFFD4AF37), size: 20),
+                      const SizedBox(width: 10),
+                      Text(isArchived ? 'Unarchive chat' : 'Archive chat',
+                        style: const TextStyle(color: Colors.white)),
+                    ]),
+                  ),
+                ],
+              ),
             ),
             const Divider(height: 1, indent: 88, endIndent: 14, color: Color(0xFF252525)),
           ]);
