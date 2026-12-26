@@ -915,13 +915,10 @@ class _SingleDeviceSessionGateState extends State<SingleDeviceSessionGate> {
   String? _error;
   String? _sessionId;
   bool _signingOut = false;
+  bool _sessionRegistrationConfirmed = false;
 
-  @override
-  void initState() {
-    super.initState();
-    unawaited(_activateThisInstallation());
-  }
-
+  // Only treat a different session as another device after this installation
+  // has been confirmed by Firestore.
   Future<void> _activateThisInstallation() async {
     if (_busy || _signingOut) return;
     setState(() { _busy = true; _error = null; });
@@ -929,21 +926,28 @@ class _SingleDeviceSessionGateState extends State<SingleDeviceSessionGate> {
       final sessionId = await _getInstallationSessionId();
       final sessionRef = FirebaseFirestore.instance
           .collection('privateUsers').doc(widget.user.uid);
+      // Set the local ID before the network write. If registration times out,
+      // the fallback listener must compare against this installation rather
+      // than null, otherwise an existing session could falsely sign us out.
+      _sessionId = sessionId;
 
       // Register this installation as the one active device. Merge preserves
       // existing private data such as the FCM token and email metadata.
       await sessionRef.set({
         'activeSessionId': sessionId,
         'activeSessionUpdatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
+      }, SetOptions(merge: true)).timeout(const Duration(seconds: 4));
+      _sessionRegistrationConfirmed = true;
 
       await _sessionSub?.cancel();
-      _sessionId = sessionId;
       _sessionSub = sessionRef.snapshots().listen((snapshot) {
         final activeId = snapshot.data()?['activeSessionId'];
-        if (activeId is String && activeId.isNotEmpty &&
-            activeId != _sessionId) {
-          unawaited(_signOutBecauseAnotherDeviceLoggedIn());
+        if (activeId is String && activeId.isNotEmpty) {
+          if (activeId == _sessionId) {
+            _sessionRegistrationConfirmed = true;
+          } else if (_sessionRegistrationConfirmed) {
+            unawaited(_signOutBecauseAnotherDeviceLoggedIn());
+          }
         }
       }, onError: (Object error) {
         debugPrint('Single-device session listener failed: $error');
@@ -951,10 +955,37 @@ class _SingleDeviceSessionGateState extends State<SingleDeviceSessionGate> {
 
       if (mounted) setState(() { _ready = true; _busy = false; });
     } catch (e) {
-      debugPrint('Single-device session registration failed: $e');
+      debugPrint('Single-device session registration failed; continuing with session monitoring: $e');
+      // A slow/offline Firestore write must not trap a correctly authenticated
+      // user on the login gate. Keep monitoring the existing session document:
+      // if another installation owns the account, the listener can still sign
+      // out this installation after its own registration is confirmed.
+      try {
+        await _sessionSub?.cancel();
+        final sessionRef = FirebaseFirestore.instance
+            .collection('privateUsers').doc(widget.user.uid);
+        _sessionSub = sessionRef.snapshots().listen((snapshot) {
+          final activeId = snapshot.data()?['activeSessionId'];
+          if (activeId is String && activeId.isNotEmpty) {
+            if (activeId == _sessionId) {
+              // A timed-out write may still have reached Firestore. Once the
+              // server echoes this installation's ID, later replacements are
+              // genuine sign-ins from another device.
+              _sessionRegistrationConfirmed = true;
+            } else if (_sessionRegistrationConfirmed) {
+              unawaited(_signOutBecauseAnotherDeviceLoggedIn());
+            }
+          }
+        }, onError: (Object error) {
+          debugPrint('Fallback session listener failed: $error');
+        });
+      } catch (listenError) {
+        debugPrint('Could not start fallback session listener: $listenError');
+      }
       if (mounted) setState(() {
+        _ready = true;
         _busy = false;
-        _error = 'Could not verify this device session. Check your internet connection and try again.';
+        _error = null;
       });
     }
   }
@@ -4060,11 +4091,15 @@ class _ChatScreenState extends State<ChatScreen> {
   Map<String, dynamic>? _replyTo;
   String? _replyToId;
   late final Future<String> _otherUidFuture;
+  late final Stream<QuerySnapshot> _messagesStream;
+  final Set<String> _readReceiptUpdatesInFlight = <String>{};
   Timer? _presenceRefreshTimer;
 
   @override
   void initState() {
     super.initState();
+    _messagesStream = FirebaseFirestore.instance
+        .collection('chats').doc(chatId).collection('messages').snapshots();
     _otherUidFuture = _resolveOtherUid().timeout(
       const Duration(seconds: 15),
       onTimeout: () => throw TimeoutException(
@@ -4100,33 +4135,35 @@ class _ChatScreenState extends State<ChatScreen> {
       ]..sort((a, b) => a.key.compareTo(b.key));
       final chatRef = FirebaseFirestore.instance.collection('chats').doc(chatId);
 
-      try {
+      // Read first so opening an already-secured chat does not consume a
+      // Firestore write every time. This is especially important when the
+      // project's daily write allowance is limited.
+      final existing = await chatRef.get().timeout(
+        const Duration(seconds: 10),
+        onTimeout: () => throw TimeoutException(
+          'Firebase could not verify this chat within 10 seconds. Check the connection and Firestore access, then try again.',
+        ),
+      );
+
+      if (!existing.exists) {
+        // Only a genuinely new chat needs the initial participant write.
         await chatRef.set({
           'participants': ordered.map((entry) => entry.key).toList(),
           'participantUids': ordered.map((entry) => entry.value).toList(),
           'participantUid1': ordered[0].value,
           'participantUid2': ordered[1].value,
           'updatedAt': FieldValue.serverTimestamp(),
-        }, SetOptions(merge: true)).timeout(
+        }).timeout(
           const Duration(seconds: 15),
           onTimeout: () => throw TimeoutException(
-            'Firebase did not confirm secure-chat setup within 15 seconds. Check the connection and Firestore access, then try again.',
+            'Firebase did not confirm new-chat setup within 15 seconds. Check the connection and Firestore access, then try again.',
           ),
         );
-      } on FirebaseException catch (writeError) {
-        // A legacy chat may already exist with participant arrays in the
-        // opposite order. The rules correctly reject changing those arrays.
-        // Read it only after the attempted create/update is rejected, so a
-        // brand-new chat does not need permission to read a missing document.
-        if (writeError.code != 'permission-denied') rethrow;
-        final existing = await chatRef.get().timeout(
-          const Duration(seconds: 10),
-          onTimeout: () => throw TimeoutException(
-            'Firebase could not verify the existing chat within 10 seconds. Check the connection and Firestore access, then try again.',
-          ),
-        );
+      } else {
         final data = existing.data();
-        if (!existing.exists || data == null) rethrow;
+        if (data == null) {
+          throw StateError('Firebase returned an empty chat record.');
+        }
 
         final rawUids = data['participantUids'];
         if (rawUids is! List || rawUids.length != 2) {
@@ -4156,8 +4193,8 @@ class _ChatScreenState extends State<ChatScreen> {
           );
         }
 
-        // Backfill only absent scalar fields. Never change the existing
-        // participant arrays or an already-established UID order.
+        // Backfill only absent scalar fields. Do not rewrite the participant
+        // arrays or touch updatedAt when the existing chat is already secure.
         if (!firstValid || !secondValid) {
           final resolvedFirst = firstValid
               ? first
@@ -4176,9 +4213,7 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
           );
         } else {
-          // The existing chat is already secured for these two accounts.
-          // Skip the conflicting rewrite and open it without changing data.
-          debugPrint('Chat setup: reusing existing secure chat $chatId.');
+          debugPrint('Chat setup: reusing existing secure chat $chatId without a write.');
         }
       }
 
@@ -4378,6 +4413,16 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _startChatCall(bool isVideo) async {
     final callId = '${widget.myName}_to_${widget.otherName}_${DateTime.now().millisecondsSinceEpoch}';
+    // Give immediate feedback so a slow UID lookup or Firestore request never
+    // makes the chat call buttons appear unresponsive.
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+        ..clearSnackBars()
+        ..showSnackBar(SnackBar(
+          content: Text(isVideo ? 'Starting video call…' : 'Starting voice call…'),
+          duration: const Duration(seconds: 20),
+        ));
+    }
     try {
       final me = FirebaseAuth.instance.currentUser;
       if (me == null) throw StateError('Please sign in again.');
@@ -4402,6 +4447,7 @@ class _ChatScreenState extends State<ChatScreen> {
         ),
       );
       debugPrint('Chat call setup: Firestore call $callId created successfully.');
+      if (mounted) ScaffoldMessenger.of(context).clearSnackBars();
       unawaited(_notifyIncomingCallWorker(callId, me));
       unawaited(playOutgoingRingback());
       if (!mounted) { await stopRingtone(); return; }
@@ -4414,9 +4460,13 @@ class _ChatScreenState extends State<ChatScreen> {
       )));
     } catch (e) {
       await stopRingtone();
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not start call: $e')),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+          ..clearSnackBars()
+          ..showSnackBar(
+            SnackBar(content: Text('Could not start call: $e')),
+          );
+      }
     }
   }
 
@@ -4697,10 +4747,13 @@ class _ChatScreenState extends State<ChatScreen> {
     final data = message.data() as Map<String, dynamic>;
     final me = FirebaseAuth.instance.currentUser;
     if (me == null || data['recipientUid'] != me.uid || data['readAt'] != null) return;
+    if (!_readReceiptUpdatesInFlight.add(message.id)) return;
     try {
       await message.reference.update({'readAt': FieldValue.serverTimestamp()});
     } catch (e) {
       debugPrint('Read receipt update failed: $e');
+    } finally {
+      _readReceiptUpdatesInFlight.remove(message.id);
     }
   }
 
@@ -4901,7 +4954,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     ),
                   )
                 : StreamBuilder<QuerySnapshot>(
-              stream: FirebaseFirestore.instance.collection('chats').doc(chatId).collection('messages').snapshots(),
+              stream: _messagesStream,
               builder: (c, s) {
                 if (s.hasError) return Center(child: Padding(padding: const EdgeInsets.all(20), child: Text('Cannot load messages from Firebase: ${s.error}', textAlign: TextAlign.center)));
                 if (s.connectionState == ConnectionState.waiting && !s.hasData) {
