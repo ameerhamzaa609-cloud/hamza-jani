@@ -1,5 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -135,6 +138,25 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
   bool _isVideo = false;
   String _status = 'Preparing group call...';
   List<String> _participantUids = [];
+  final Stopwatch _callStopwatch = Stopwatch();
+  Timer? _callDurationTicker;
+  Duration _callElapsed = Duration.zero;
+
+  void _startCallDuration() {
+    if (_callStopwatch.isRunning) return;
+    _callStopwatch.start();
+    _callDurationTicker ??= Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted || !_callStopwatch.isRunning) return;
+      setState(() => _callElapsed = _callStopwatch.elapsed);
+    });
+  }
+
+  String _formattedCallDuration() {
+    final hours = _callElapsed.inHours.toString().padLeft(2, '0');
+    final minutes = (_callElapsed.inMinutes % 60).toString().padLeft(2, '0');
+    final seconds = (_callElapsed.inSeconds % 60).toString().padLeft(2, '0');
+    return '$hours:$minutes:$seconds';
+  }
 
   String get _uid => FirebaseAuth.instance.currentUser!.uid;
   DocumentReference<Map<String, dynamic>> get _group =>
@@ -193,6 +215,10 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
         'audio': true,
         'video': _isVideo ? {'facingMode': 'user'} : false,
       });
+      await _startCallKeepAlive();
+      // Reassert the screen wake lock after the previous one-to-one route has
+      // been replaced; its disposal must not leave the group call screen asleep.
+      await WakelockPlus.enable();
       if (member.data()?['status'] == 'invited') {
         await memberRef.update({
           'status': 'joined',
@@ -270,7 +296,11 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
           await stream.addTrack(event.track);
         }
         peer.renderer.srcObject = stream;
-        if (mounted) setState(() => _status = 'Group call connected');
+        if (_isVideo) unawaited(_setGroupPictureInPicture(true));
+        if (mounted) {
+          _startCallDuration();
+          setState(() => _status = 'Group call connected');
+        }
       };
       pc.onIceCandidate = (candidate) async {
         if (candidate.candidate == null) return;
@@ -528,6 +558,8 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
   @override
   void dispose() {
     _ending = true;
+    _callDurationTicker?.cancel();
+    _callStopwatch.stop();
     unawaited(_groupSub?.cancel());
     unawaited(_membersSub?.cancel());
     for (final uid in _peers.keys.toList()) {
@@ -540,7 +572,42 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
     _localRenderer.srcObject = null;
     unawaited(_localRenderer.dispose());
     unawaited(WakelockPlus.disable());
+    unawaited(_setGroupPictureInPicture(false));
+    unawaited(_stopCallKeepAlive());
     super.dispose();
+  }
+
+  Future<void> _startCallKeepAlive() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await const MethodChannel('hamza_jani/active_call').invokeMethod<void>(
+        'start',
+        {'video': _isVideo},
+      );
+    } catch (e) {
+      debugPrint('Could not start Android group-call keep-alive: $e');
+    }
+  }
+
+  Future<void> _stopCallKeepAlive() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await const MethodChannel('hamza_jani/active_call').invokeMethod<void>('stop');
+    } catch (e) {
+      debugPrint('Could not stop Android group-call keep-alive: $e');
+    }
+  }
+
+  Future<void> _setGroupPictureInPicture(bool enabled) async {
+    if (!Platform.isAndroid || !_isVideo) return;
+    try {
+      await const MethodChannel('hamza_jani/active_call').invokeMethod<void>(
+        'setPipEnabled',
+        {'enabled': enabled},
+      );
+    } catch (e) {
+      debugPrint('Could not update group video-call picture-in-picture: $e');
+    }
   }
 
   Widget _videoTile(RTCVideoRenderer renderer, String name, {bool mirror = false}) {
@@ -577,9 +644,11 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
       _videoTile(_localRenderer, 'You', mirror: true),
       ...remotePeers.map((peer) => _videoTile(peer.renderer, peer.name)),
     ];
-    return Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(
+    return PopScope(
+      canPop: _ending,
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        appBar: AppBar(
         title: Text('Group call (${_participantUids.length}/6)'),
         actions: [
           IconButton(
@@ -592,6 +661,12 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
       body: SafeArea(
         child: Column(
           children: [
+            if (!_starting && _callStopwatch.isRunning)
+              Padding(
+                padding: const EdgeInsets.only(top: 8, bottom: 2),
+                child: Text(_formattedCallDuration(),
+                  style: const TextStyle(color: _groupGold, fontSize: 18, fontWeight: FontWeight.w600 , fontFamily: 'monospace')),
+              ),
             if (_status.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.all(10),
@@ -628,6 +703,7 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
             ),
           ],
         ),
+      ),
       ),
     );
   }
