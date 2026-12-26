@@ -423,22 +423,64 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
       _toast('No saved contacts available to add.');
       return;
     }
+    String searchText = '';
     final selected = await showModalBottomSheet<Map<String, String>>(
       context: context,
+      isScrollControlled: true,
       backgroundColor: const Color(0xFF171717),
       builder: (sheetContext) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          children: [
-            const ListTile(title: Text('Add participant', style: TextStyle(color: _groupGold))),
-            ...available.map((item) => ListTile(
-              leading: const CircleAvatar(child: Icon(Icons.person)),
-              title: Text(item['name']!),
-              onTap: () => Navigator.pop(sheetContext, {
-                'uid': item['uid']!, 'name': item['name']!,
-              }),
-            )),
-          ],
+        child: StatefulBuilder(
+          builder: (sheetContext, setSheetState) {
+            final filtered = available.where((item) {
+              final name = item['name']!.toLowerCase();
+              return name.contains(searchText.trim().toLowerCase());
+            }).toList();
+            return SizedBox(
+              height: MediaQuery.of(sheetContext).size.height * 0.72,
+              child: Column(
+                children: [
+                  const ListTile(
+                    title: Text('Add participant', style: TextStyle(color: _groupGold)),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                    child: TextField(
+                      autofocus: false,
+                      onChanged: (value) => setSheetState(() => searchText = value),
+                      style: const TextStyle(color: Colors.white),
+                      decoration: InputDecoration(
+                        hintText: 'Search by name...',
+                        hintStyle: const TextStyle(color: Colors.white54),
+                        prefixIcon: const Icon(Icons.search, color: _groupGold),
+                        filled: true,
+                        fillColor: const Color(0xFF292929),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: BorderSide.none,
+                        ),
+                        contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: filtered.isEmpty
+                        ? const Center(
+                            child: Text('No matching contacts', style: TextStyle(color: Colors.white70)),
+                          )
+                        : ListView(
+                            children: filtered.map((item) => ListTile(
+                              leading: const CircleAvatar(child: Icon(Icons.person)),
+                              title: Text(item['name']!, style: const TextStyle(color: Colors.white)),
+                              onTap: () => Navigator.pop(sheetContext, {
+                                'uid': item['uid']!, 'name': item['name']!,
+                              }),
+                            )).toList(),
+                          ),
+                  ),
+                ],
+              ),
+            );
+          },
         ),
       ),
     );
@@ -610,12 +652,28 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
             Expanded(
               child: _starting
                 ? const Center(child: CircularProgressIndicator(color: _groupGold))
-                : GridView.count(
-                    padding: const EdgeInsets.all(10),
-                    crossAxisCount: tiles.length <= 2 ? 1 : 2,
-                    mainAxisSpacing: 8,
-                    crossAxisSpacing: 8,
-                    children: tiles,
+                : LayoutBuilder(
+                    builder: (context, constraints) {
+                      // Show only this user and members whose status is
+                      // joined (remote peers are created by the joined-members
+                      // listener). Invited users do not get an empty tile.
+                      final isWide = constraints.maxWidth > constraints.maxHeight;
+                      final columns = isWide ? 3 : 2;
+                      final rows = (tiles.length / columns).ceil().clamp(1, 3);
+                      final tileAspectRatio =
+                          (constraints.maxWidth * rows / (constraints.maxHeight * columns))
+                              .clamp(0.55, 1.8);
+                      return GridView.count(
+                        padding: const EdgeInsets.all(8),
+                        crossAxisCount: columns,
+                        mainAxisSpacing: 8,
+                        crossAxisSpacing: 8,
+                        childAspectRatio: tileAspectRatio,
+                        physics: const NeverScrollableScrollPhysics(),
+                        shrinkWrap: true,
+                        children: tiles.take(6).toList(),
+                      );
+                    },
                   ),
             ),
             Padding(
