@@ -2217,8 +2217,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       unawaited(_updatePresence(false));
       if (_biometricLockEnabled) _lockOnNextResume = true;
     } else if (state == AppLifecycleState.paused) {
-      // Keep the last heartbeat; the two-minute lastSeen window determines
-      // when another device should display this account as offline.
+      // A paused app is not actively online. Mark offline immediately; the
+      // resumed callback restores online presence when the user returns.
+      unawaited(_updatePresence(false));
       if (_biometricLockEnabled) _lockOnNextResume = true;
     }
   }
@@ -6470,6 +6471,8 @@ class _CallScreenState extends State<CallScreen> {
   StreamSubscription? _callSub; StreamSubscription? _candSub;
   Timer? _callTimeout;
   Timer? _mediaTimeout;
+  Timer? _callDurationTimer;
+  DateTime? _callStartedAt;
   bool _remoteMediaReceived = false;
   bool _remoteDescriptionReady = false;
   bool _handlingOffer = false;
@@ -6525,6 +6528,25 @@ class _CallScreenState extends State<CallScreen> {
     } catch (e) {
       debugPrint('Could not release call screen wake lock: $e');
     }
+  }
+
+  void _startCallDuration() {
+    if (_callStartedAt != null) return;
+    _callStartedAt = DateTime.now();
+    _callDurationTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
+    if (mounted) setState(() {});
+  }
+
+  String get _formattedCallDuration {
+    final startedAt = _callStartedAt;
+    if (startedAt == null) return '00:00';
+    final elapsed = DateTime.now().difference(startedAt);
+    final hours = elapsed.inHours.toString().padLeft(2, '0');
+    final minutes = (elapsed.inMinutes % 60).toString().padLeft(2, '0');
+    final seconds = (elapsed.inSeconds % 60).toString().padLeft(2, '0');
+    return elapsed.inHours > 0 ? '$hours:$minutes:$seconds' : '$minutes:$seconds';
   }
 
   Future<void> _init() async {
@@ -6626,6 +6648,7 @@ class _CallScreenState extends State<CallScreen> {
           });
         }
         unawaited(stopRingtone());
+        _startCallDuration();
         setState(() {
           _connected = true;
           _callStatus = _remoteMediaReceived ? 'Connected' : 'Network connected; waiting for media...';
@@ -7260,6 +7283,7 @@ class _CallScreenState extends State<CallScreen> {
     _disableCallScreenWakeLock();
     _callTimeout?.cancel();
     _mediaTimeout?.cancel();
+    _callDurationTimer?.cancel();
     _iceRestartTimer?.cancel();
     _callSub?.cancel(); _candSub?.cancel();
     _pc?.close(); _localStream?.dispose(); _local.dispose(); _remote.dispose();
@@ -7290,7 +7314,23 @@ class _CallScreenState extends State<CallScreen> {
                   const SizedBox(height: 16),
                   Text(widget.otherName, style: const TextStyle(color: Colors.white, fontSize: 24)),
                   Text(_callStatus, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70)),
+                  if (_connected)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(_formattedCallDuration,
+                        style: const TextStyle(color: Color(0xFFD4AF37), fontSize: 18, fontWeight: FontWeight.w600)),
+                    ),
                 ])),
+              ),
+            if (widget.isVideo && _connected)
+              Positioned(
+                top: 18, left: 16,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                  decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(20)),
+                  child: Text(_formattedCallDuration,
+                    style: const TextStyle(color: Color(0xFFD4AF37), fontSize: 16, fontWeight: FontWeight.w600)),
+                ),
               ),
             if (widget.isVideo)
               Positioned(
