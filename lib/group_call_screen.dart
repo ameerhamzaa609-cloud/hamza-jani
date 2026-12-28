@@ -540,6 +540,12 @@ class _GroupCallScreenState extends State<GroupCallScreen> with WidgetsBindingOb
           'status': 'invited',
         });
       }
+      // Re-publish the invite-ready marker only after the member document is
+      // committed. The recipient listens to the parent groupCalls query; this
+      // second parent update guarantees a fresh snapshot after the invitation
+      // document exists, avoiding a race where the first snapshot arrives
+      // before the member write and the recipient never sees the invite.
+      await _group.update({'invitesReadyAt': FieldValue.serverTimestamp()});
       try {
         await _sendGroupInvite(widget.groupCallId, selected['uid']!, FirebaseAuth.instance.currentUser!);
         _toast('Invitation sent to ${selected['name']}.');
