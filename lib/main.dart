@@ -296,6 +296,7 @@ Future<void> stopRingtone() async {
 // ===== NOTIFICATIONS =====
 final FlutterLocalNotificationsPlugin localNotif = FlutterLocalNotificationsPlugin();
 const MethodChannel _callAlertChannel = MethodChannel('hamza_jani/call_alerts');
+const MethodChannel _callPipChannel = MethodChannel('hamza_jani/call_pip');
 int _callNotificationId(String callId) { var hash = 0x811c9dc5; for (final unit in callId.codeUnits) { hash = ((hash ^ unit) * 0x01000193) & 0x7fffffff; } return hash == 0 ? 1 : hash; }
 
 // Ring only calls that are still inside the caller's 45-second unanswered-call window.
@@ -2120,6 +2121,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Future<String>? _ownChatUsernameFuture;
   final Map<String, Future<DocumentSnapshot<Map<String, dynamic>>>> _chatListProfileFutures = {};
   Timer? _presenceHeartbeat;
+  Future<void> _presenceUpdateQueue = Future<void>.value();
   StreamSubscription<User?>? _authStatePushSub;
   StreamSubscription<String>? _fcmTokenRefreshSub;
 
@@ -2157,17 +2159,24 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }));
   }
 
-  Future<void> _updatePresence(bool online) async {
+  Future<void> _updatePresence(bool online) {
     final user = FirebaseAuth.instance.currentUser;
-    if (user == null) return;
-    try {
-      await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid).set({
-        'online': online,
-        'lastSeen': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
-    } catch (e) {
-      debugPrint('Presence update failed: $e');
-    }
+    if (user == null) return Future<void>.value();
+
+    // Keep lifecycle and heartbeat writes in invocation order. Without this,
+    // a slower "offline" write can finish after a newer "online" write.
+    final update = _presenceUpdateQueue.then((_) async {
+      try {
+        await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid).set({
+          'online': online,
+          'lastSeen': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      } catch (e) {
+        debugPrint('Presence update failed: $e');
+      }
+    });
+    _presenceUpdateQueue = update;
+    return update;
   }
 
   Future<void> _loadBiometricLock() async {
@@ -3932,10 +3941,25 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 child: Row(children: [
                   Expanded(child: Text(preview, maxLines: 1, overflow: TextOverflow.ellipsis,
                     style: TextStyle(color: unread > 0 ? Colors.white70 : Colors.white54, fontSize: 14))),
-                  if (unread > 0) Container(
-                    padding: const EdgeInsets.all(5),
-                    decoration: const BoxDecoration(color: Color(0xFF25D366), shape: BoxShape.circle),
-                    child: Text('$unread', style: const TextStyle(color: Colors.black, fontSize: 11, fontWeight: FontWeight.bold)),
+                  StreamBuilder<QuerySnapshot>(
+                    stream: doc.reference.collection('messages')
+                        .where('recipientUid', isEqualTo: uid)
+                        .snapshots(),
+                    builder: (context, unreadSnapshot) {
+                      final hasUnread = unreadSnapshot.data?.docs.any((message) {
+                            final messageData = message.data() as Map<String, dynamic>;
+                            return messageData['readAt'] == null;
+                          }) ?? false;
+                      if (!hasUnread) return const SizedBox.shrink();
+                      return Container(
+                        width: 10,
+                        height: 10,
+                        decoration: const BoxDecoration(
+                          color: Colors.red,
+                          shape: BoxShape.circle,
+                        ),
+                      );
+                    },
                   ),
                 ]),
               ),
@@ -6466,6 +6490,7 @@ class _CallScreenState extends State<CallScreen> {
   MediaStream? _remoteStreamFallback;
   bool _muted = false; bool _speaker = false; bool _connected = false; bool _front = true;
   bool _localVideoExpanded = false;
+  bool _isInPip = false;
   String _callStatus = 'Starting call...';
   String? _turnDiagnostic;
   StreamSubscription? _callSub; StreamSubscription? _candSub;
@@ -6498,6 +6523,11 @@ class _CallScreenState extends State<CallScreen> {
   @override
   void initState() {
     super.initState();
+    _callPipChannel.setMethodCallHandler((call) async {
+      if (call.method == 'pipChanged' && mounted) {
+        setState(() => _isInPip = call.arguments == true);
+      }
+    });
     // Keep the display awake while the in-call screen is visible.
     _enableCallScreenWakeLock();
     _callTimeout = Timer(const Duration(seconds: 45), () async {
@@ -6738,7 +6768,10 @@ class _CallScreenState extends State<CallScreen> {
           _handlingAnswer = false;
         }
       }
-    }, onError: (e) { debugPrint('Call signaling listener failed: $e'); if (mounted) _endCall(); });
+    }, onError: (e) {
+      // A temporary signaling-stream error must not tear down a live WebRTC call.
+      debugPrint('Temporary call signaling listener error; keeping peer connection active: $e');
+    });
     _candSub = FirebaseFirestore.instance.collection('calls').doc(widget.callId).collection('candidates').snapshots().listen((snap) {
       for (var doc in snap.docChanges) {
         if (doc.type == DocumentChangeType.added) {
@@ -6930,6 +6963,23 @@ class _CallScreenState extends State<CallScreen> {
         setState(() => _callStatus =
             'Call reconnection failed. Please try calling again.');
       }
+    }
+  }
+
+  Future<void> _minimizeCall() async {
+    if (!_connected || _ending) return;
+    try {
+      final entered = await _callPipChannel.invokeMethod<bool>('enterPip');
+      if (entered != true && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Picture-in-picture is not available. Check Android app picture-in-picture permission.')),
+        );
+      }
+    } catch (e) {
+      debugPrint('Could not minimize call into picture-in-picture: $e');
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not minimize call: $e')),
+      );
     }
   }
 
@@ -7288,16 +7338,36 @@ class _CallScreenState extends State<CallScreen> {
     _callSub?.cancel(); _candSub?.cancel();
     _pc?.close(); _localStream?.dispose(); _local.dispose(); _remote.dispose();
     _inCallMsgController.dispose();
+    _callPipChannel.setMethodCallHandler(null);
     super.dispose();
   }
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    // While a call is connected, Android/system Back must not pop this route:
+    // dispose() closes the WebRTC peer connection. Instead request PiP and
+    // keep the call screen mounted; only the red hang-up button ends the call.
+    return PopScope<void>(
+      canPop: !_connected || _ending,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop && _connected && !_ending) {
+          unawaited(_minimizeCall());
+        }
+      },
+      child: Scaffold(
       backgroundColor: Colors.black,
       body: SafeArea(
         child: Stack(
           children: [
-            if (widget.isVideo)
+            if (_isInPip)
+              Positioned.fill(
+                child: widget.isVideo
+                    ? RTCVideoView(_remote, mirror: false)
+                    : Center(child: CircleAvatar(
+                        radius: 38,
+                        child: Text(widget.otherName.isNotEmpty ? widget.otherName[0].toUpperCase() : '?', style: const TextStyle(fontSize: 28)),
+                      )),
+              ),
+            if (!_isInPip && widget.isVideo)
               Positioned.fill(
                 child: GestureDetector(
                   onTap: () => setState(() => _localVideoExpanded = !_localVideoExpanded),
@@ -7307,7 +7377,7 @@ class _CallScreenState extends State<CallScreen> {
                   ),
                 ),
               )
-            else
+            else if (!_isInPip)
               Positioned.fill(
                 child: Center(child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
                   CircleAvatar(radius: 60, child: Text(widget.otherName[0].toUpperCase(), style: const TextStyle(fontSize: 40))),
@@ -7322,7 +7392,7 @@ class _CallScreenState extends State<CallScreen> {
                     ),
                 ])),
               ),
-            if (widget.isVideo && _connected)
+            if (!_isInPip && widget.isVideo && _connected)
               Positioned(
                 top: 18, left: 16,
                 child: Container(
@@ -7332,7 +7402,7 @@ class _CallScreenState extends State<CallScreen> {
                     style: const TextStyle(color: Color(0xFFD4AF37), fontSize: 16, fontWeight: FontWeight.w600)),
                 ),
               ),
-            if (widget.isVideo)
+            if (!_isInPip && widget.isVideo)
               Positioned(
                 top: 16, right: 16, width: 120, height: 170,
                 child: GestureDetector(
@@ -7362,7 +7432,7 @@ class _CallScreenState extends State<CallScreen> {
                   ),
                 ),
               ),
-            if (widget.isVideo) Positioned(
+            if (!_isInPip && widget.isVideo) Positioned(
               top: 16, left: 16, right: 150,
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
@@ -7370,12 +7440,20 @@ class _CallScreenState extends State<CallScreen> {
                 child: Text(_callStatus, style: const TextStyle(color: Colors.white, fontSize: 12)),
               ),
             ),
-            if (_showInCallChat)
+            if (!_isInPip && _showInCallChat)
               Positioned(
                 left: 12, right: 12, bottom: 104, height: 260,
                 child: _buildInCallChatPanel(),
               ),
-            Positioned(bottom: 30, left: 0, right: 0, child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+            if (!_isInPip)
+              Positioned(bottom: 30, left: 0, right: 0, child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+              FloatingActionButton.small(
+                heroTag: 'in_call_minimize_${widget.callId}',
+                tooltip: 'Minimize call',
+                backgroundColor: Colors.grey.shade800,
+                onPressed: _connected ? _minimizeCall : null,
+                child: const Icon(Icons.picture_in_picture_alt, color: Colors.white),
+              ),
               FloatingActionButton.small(
                 heroTag: 'in_call_group_${widget.callId}',
                 tooltip: 'Add people to this call',
@@ -7400,6 +7478,7 @@ class _CallScreenState extends State<CallScreen> {
             ])),
           ],
         ),
+      ),
       ),
     );
   }
