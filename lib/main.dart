@@ -2121,6 +2121,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Future<String>? _ownChatUsernameFuture;
   final Map<String, Future<DocumentSnapshot<Map<String, dynamic>>>> _chatListProfileFutures = {};
   Timer? _presenceHeartbeat;
+  Future<void> _presenceUpdateQueue = Future<void>.value();
   StreamSubscription<User?>? _authStatePushSub;
   StreamSubscription<String>? _fcmTokenRefreshSub;
 
@@ -2158,17 +2159,24 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }));
   }
 
-  Future<void> _updatePresence(bool online) async {
+  Future<void> _updatePresence(bool online) {
     final user = FirebaseAuth.instance.currentUser;
-    if (user == null) return;
-    try {
-      await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid).set({
-        'online': online,
-        'lastSeen': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
-    } catch (e) {
-      debugPrint('Presence update failed: $e');
-    }
+    if (user == null) return Future<void>.value();
+
+    // Keep lifecycle and heartbeat writes in invocation order. Without this,
+    // a slower "offline" write can finish after a newer "online" write.
+    final update = _presenceUpdateQueue.then((_) async {
+      try {
+        await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid).set({
+          'online': online,
+          'lastSeen': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      } catch (e) {
+        debugPrint('Presence update failed: $e');
+      }
+    });
+    _presenceUpdateQueue = update;
+    return update;
   }
 
   Future<void> _loadBiometricLock() async {
