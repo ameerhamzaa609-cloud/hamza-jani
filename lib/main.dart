@@ -3932,10 +3932,25 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 child: Row(children: [
                   Expanded(child: Text(preview, maxLines: 1, overflow: TextOverflow.ellipsis,
                     style: TextStyle(color: unread > 0 ? Colors.white70 : Colors.white54, fontSize: 14))),
-                  if (unread > 0) Container(
-                    padding: const EdgeInsets.all(5),
-                    decoration: const BoxDecoration(color: Color(0xFF25D366), shape: BoxShape.circle),
-                    child: Text('$unread', style: const TextStyle(color: Colors.black, fontSize: 11, fontWeight: FontWeight.bold)),
+                  StreamBuilder<QuerySnapshot>(
+                    stream: doc.reference.collection('messages')
+                        .where('recipientUid', isEqualTo: uid)
+                        .snapshots(),
+                    builder: (context, unreadSnapshot) {
+                      final hasUnread = unreadSnapshot.data?.docs.any((message) {
+                            final messageData = message.data() as Map<String, dynamic>;
+                            return messageData['readAt'] == null;
+                          }) ?? false;
+                      if (!hasUnread) return const SizedBox.shrink();
+                      return Container(
+                        width: 10,
+                        height: 10,
+                        decoration: const BoxDecoration(
+                          color: Colors.red,
+                          shape: BoxShape.circle,
+                        ),
+                      );
+                    },
                   ),
                 ]),
               ),
