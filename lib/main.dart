@@ -7335,7 +7335,17 @@ class _CallScreenState extends State<CallScreen> {
   }
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    // While a call is connected, Android/system Back must not pop this route:
+    // dispose() closes the WebRTC peer connection. Instead request PiP and
+    // keep the call screen mounted; only the red hang-up button ends the call.
+    return PopScope<void>(
+      canPop: !_connected || _ending,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop && _connected && !_ending) {
+          unawaited(_minimizeCall());
+        }
+      },
+      child: Scaffold(
       backgroundColor: Colors.black,
       body: SafeArea(
         child: Stack(
@@ -7460,6 +7470,7 @@ class _CallScreenState extends State<CallScreen> {
             ])),
           ],
         ),
+      ),
       ),
     );
   }
