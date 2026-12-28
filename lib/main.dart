@@ -6738,7 +6738,12 @@ class _CallScreenState extends State<CallScreen> {
           _handlingAnswer = false;
         }
       }
-    }, onError: (e) { debugPrint('Call signaling listener failed: $e'); if (mounted) _endCall(); });
+    }, onError: (e) {
+      // A temporary Firestore stream error (for example during app backgrounding)
+      // must not end an otherwise active WebRTC call. Firestore will retry the
+      // listener; keep the peer connection alive and let ICE recovery handle media.
+      debugPrint('Call signaling listener temporarily unavailable: $e');
+    });
     _candSub = FirebaseFirestore.instance.collection('calls').doc(widget.callId).collection('candidates').snapshots().listen((snap) {
       for (var doc in snap.docChanges) {
         if (doc.type == DocumentChangeType.added) {
