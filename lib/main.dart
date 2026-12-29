@@ -5033,8 +5033,17 @@ class _ChatScreenState extends State<ChatScreen> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Text(displayName, style: const TextStyle(fontSize: 18)),
-                          Text(online ? 'Online' : 'Offline',
-                            style: TextStyle(fontSize: 11, color: online ? const Color(0xFFD4AF37) : Colors.white54)),
+                          Text(
+                            online
+                                ? 'Online'
+                                : lastSeen is Timestamp
+                                    ? 'Last seen ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(lastSeen.toDate().toLocal()))}'
+                                    : 'Offline',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: online ? const Color(0xFFD4AF37) : Colors.white54,
+                            ),
+                          ),
                         ],
                       ),
                     ],
