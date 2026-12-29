@@ -5120,7 +5120,7 @@ class _ChatScreenState extends State<ChatScreen> {
                             online
                                 ? 'Online'
                                 : showLastSeen && lastSeen is Timestamp
-                                    ? 'Last seen ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(lastSeen.toDate().toLocal()))}'
+                                    ? 'Last seen ${MaterialLocalizations.of(context).formatFullDate(lastSeen.toDate().toLocal())} at ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(lastSeen.toDate().toLocal()))}'
                                     : 'Offline',
                             style: TextStyle(
                               fontSize: 11,
