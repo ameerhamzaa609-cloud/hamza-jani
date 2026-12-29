@@ -4889,7 +4889,9 @@ class _ChatScreenState extends State<ChatScreen> {
         MapEntry(widget.myName.trim().toLowerCase(), me.uid),
         MapEntry(target.trim().toLowerCase(), recipient.id),
       ]..sort((a, b) => a.key.compareTo(b.key));
-      await destination.set({
+      final forwardedRef = destination.collection('messages').doc();
+      final forwardBatch = FirebaseFirestore.instance.batch();
+      forwardBatch.set(destination, {
         'participants': orderedForwardParticipants.map((entry) => entry.key).toList(),
         'participantUids': orderedForwardParticipants.map((entry) => entry.value).toList(),
         'participantUid1': orderedForwardParticipants[0].value,
@@ -4898,8 +4900,9 @@ class _ChatScreenState extends State<ChatScreen> {
         'lastSender': widget.myName,
         'lastSenderUid': me.uid,
         'updatedAt': FieldValue.serverTimestamp(),
+        'deletedByUids': FieldValue.arrayRemove([me.uid, recipient.id]),
       }, SetOptions(merge: true));
-      final forwardedRef = await destination.collection('messages').add({
+      forwardBatch.set(forwardedRef, {
         'from': widget.myName,
         'to': target,
         'senderUid': me.uid,
@@ -4911,6 +4914,7 @@ class _ChatScreenState extends State<ChatScreen> {
         'forwarded': true,
         'createdAt': FieldValue.serverTimestamp(),
       });
+      await forwardBatch.commit();
       unawaited(_notifyNewMessage(destinationId, forwardedRef.id));
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Message forwarded.')));
     } catch (e) {
@@ -5023,13 +5027,16 @@ class _ChatScreenState extends State<ChatScreen> {
       final otherUid = await _resolveOtherUid();
       final chatRef = FirebaseFirestore.instance.collection('chats').doc(chatId);
       final label = kind == 'image' ? 'Photo' : 'Video';
-      await chatRef.set({
+      final messageRef = chatRef.collection('messages').doc();
+      final batch = FirebaseFirestore.instance.batch();
+      batch.set(chatRef, {
         'lastMessage': label,
         'lastSender': widget.myName,
         'lastSenderUid': me.uid,
         'updatedAt': FieldValue.serverTimestamp(),
+        'deletedByUids': FieldValue.arrayRemove([me.uid, otherUid]),
       }, SetOptions(merge: true));
-      final messageRef = await chatRef.collection('messages').add({
+      batch.set(messageRef, {
         'from': widget.myName,
         'to': widget.otherName,
         'senderUid': me.uid,
@@ -5040,6 +5047,7 @@ class _ChatScreenState extends State<ChatScreen> {
         'fileName': p.basename(file.path),
         'createdAt': FieldValue.serverTimestamp(),
       });
+      await batch.commit();
       unawaited(_notifyNewMessage(chatId, messageRef.id));
     } catch (e) {
       if (mounted) {
@@ -7197,7 +7205,16 @@ class _CallScreenState extends State<CallScreen> {
     setState(() => _sendingInCallMessage = true);
     try {
       final chatRef = FirebaseFirestore.instance.collection('chats').doc(_inCallChatId);
-      await chatRef.collection('messages').add({
+      final messageRef = chatRef.collection('messages').doc();
+      final batch = FirebaseFirestore.instance.batch();
+      batch.set(chatRef, {
+        'lastMessage': text,
+        'lastSender': widget.myName,
+        'lastSenderUid': me.uid,
+        'updatedAt': FieldValue.serverTimestamp(),
+        'deletedByUids': FieldValue.arrayRemove([me.uid, _inCallOtherUid]),
+      }, SetOptions(merge: true));
+      batch.set(messageRef, {
         'from': widget.myName,
         'to': widget.otherName,
         'senderUid': me.uid,
@@ -7207,12 +7224,7 @@ class _CallScreenState extends State<CallScreen> {
         'url': '',
         'createdAt': FieldValue.serverTimestamp(),
       });
-      await chatRef.set({
-        'lastMessage': text,
-        'lastSender': widget.myName,
-        'lastSenderUid': me.uid,
-        'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
+      await batch.commit();
       if (mounted) _inCallMsgController.clear();
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
