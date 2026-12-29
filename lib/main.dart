@@ -5001,9 +5001,9 @@ class _ChatScreenState extends State<ChatScreen> {
               builder: (context, profileSnapshot) {
                 final profile = profileSnapshot.data?.data();
                 final lastSeen = profile?['lastSeen'];
-                final online = profile != null && profile['online'] == true &&
-                    (lastSeen is! Timestamp ||
-                        DateTime.now().difference(lastSeen.toDate()) <= const Duration(minutes: 2));
+                // The explicit online flag is authoritative while the app is active.
+                // Do not let device clock differences hide Online behind a fresh lastSeen check.
+                final online = profile != null && profile['online'] == true;
                 final displayName = ((profile?['displayName'] ?? '').toString().trim().isNotEmpty &&
                         (profile?['displayName'] ?? '').toString().trim() != uidSnapshot.data)
                     ? (profile?['displayName'] ?? widget.otherName).toString()
