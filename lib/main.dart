@@ -4149,7 +4149,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       );
       debugPrint('Call setup: Firestore call $callId created successfully.');
       unawaited(_notifyIncomingCallWorker(callId, me));
-      unawaited(playOutgoingRingback());
       if (!mounted) { await stopRingtone(); return; }
       await Navigator.push(context, MaterialPageRoute(builder: (_) => CallScreen(
         callId: callId, myName: myName, otherName: other,
@@ -4578,7 +4577,6 @@ class _ChatScreenState extends State<ChatScreen> {
       );
       debugPrint('Chat call setup: Firestore call $callId created successfully.');
       unawaited(_notifyIncomingCallWorker(callId, me));
-      unawaited(playOutgoingRingback());
       if (!mounted) { await stopRingtone(); return; }
       await Navigator.push(context, MaterialPageRoute(builder: (_) => CallScreen(
         callId: callId,
@@ -5000,8 +4998,8 @@ class _ChatScreenState extends State<ChatScreen> {
                 final profile = profileSnapshot.data?.data();
                 final lastSeen = profile?['lastSeen'];
                 final online = profile != null && profile['online'] == true &&
-                    lastSeen is Timestamp &&
-                    DateTime.now().difference(lastSeen.toDate()) <= const Duration(minutes: 2);
+                    (lastSeen is! Timestamp ||
+                        DateTime.now().difference(lastSeen.toDate()) <= const Duration(minutes: 2));
                 final displayName = ((profile?['displayName'] ?? '').toString().trim().isNotEmpty &&
                         (profile?['displayName'] ?? '').toString().trim() != uidSnapshot.data)
                     ? (profile?['displayName'] ?? widget.otherName).toString()
@@ -6494,6 +6492,8 @@ class _CallScreenState extends State<CallScreen> {
   String _callStatus = 'Starting call...';
   String? _turnDiagnostic;
   StreamSubscription? _callSub; StreamSubscription? _candSub;
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _calleePresenceSub;
+  bool _calleeOnline = false;
   Timer? _callTimeout;
   Timer? _mediaTimeout;
   Timer? _callDurationTimer;
@@ -6530,6 +6530,7 @@ class _CallScreenState extends State<CallScreen> {
     });
     // Keep the display awake while the in-call screen is visible.
     _enableCallScreenWakeLock();
+    if (widget.isCaller) unawaited(_watchCalleePresence());
     _callTimeout = Timer(const Duration(seconds: 45), () async {
       if (!_connected && mounted) {
         try {
@@ -6542,6 +6543,39 @@ class _CallScreenState extends State<CallScreen> {
       }
     });
     _init();
+  }
+
+  String get _visibleCallStatus => widget.isCaller && !_connected && !_ending
+      ? (_calleeOnline ? 'Ringing' : 'Preparing call...')
+      : _callStatus;
+
+  Future<void> _watchCalleePresence() async {
+    try {
+      final call = await FirebaseFirestore.instance.collection('calls').doc(widget.callId)
+          .get().timeout(const Duration(seconds: 8));
+      final calleeUid = (call.data()?['calleeUid'] ?? '').toString().trim();
+      if (!mounted || calleeUid.isEmpty) return;
+      _calleePresenceSub = FirebaseFirestore.instance.collection('publicProfiles')
+          .doc(calleeUid).snapshots().listen((snapshot) {
+        final profile = snapshot.data();
+        final lastSeen = profile?['lastSeen'];
+        final recent = lastSeen is! Timestamp ||
+            DateTime.now().difference(lastSeen.toDate()) <= const Duration(minutes: 2);
+        final online = profile != null && profile['online'] == true && recent;
+        if (_calleeOnline == online) return;
+        _calleeOnline = online;
+        if (online) {
+          unawaited(playOutgoingRingback());
+        } else {
+          unawaited(stopRingtone());
+        }
+        if (mounted) setState(() {});
+      }, onError: (Object error) {
+        debugPrint('Callee presence listener failed: $error');
+      });
+    } catch (e) {
+      debugPrint('Could not watch callee presence: $e');
+    }
   }
 
   Future<void> _enableCallScreenWakeLock() async {
@@ -7335,7 +7369,7 @@ class _CallScreenState extends State<CallScreen> {
     _mediaTimeout?.cancel();
     _callDurationTimer?.cancel();
     _iceRestartTimer?.cancel();
-    _callSub?.cancel(); _candSub?.cancel();
+    _callSub?.cancel(); _candSub?.cancel(); _calleePresenceSub?.cancel();
     _pc?.close(); _localStream?.dispose(); _local.dispose(); _remote.dispose();
     _inCallMsgController.dispose();
     _callPipChannel.setMethodCallHandler(null);
@@ -7383,7 +7417,7 @@ class _CallScreenState extends State<CallScreen> {
                   CircleAvatar(radius: 60, child: Text(widget.otherName[0].toUpperCase(), style: const TextStyle(fontSize: 40))),
                   const SizedBox(height: 16),
                   Text(widget.otherName, style: const TextStyle(color: Colors.white, fontSize: 24)),
-                  Text(_callStatus, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70)),
+                  Text(_visibleCallStatus, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70)),
                   if (_connected)
                     Padding(
                       padding: const EdgeInsets.only(top: 8),
@@ -7437,7 +7471,7 @@ class _CallScreenState extends State<CallScreen> {
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                 decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(8)),
-                child: Text(_callStatus, style: const TextStyle(color: Colors.white, fontSize: 12)),
+                child: Text(_visibleCallStatus, style: const TextStyle(color: Colors.white, fontSize: 12)),
               ),
             ),
             if (!_isInPip && _showInCallChat)
