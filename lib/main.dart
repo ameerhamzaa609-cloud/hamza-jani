@@ -6494,6 +6494,7 @@ class _CallScreenState extends State<CallScreen> {
   StreamSubscription? _callSub; StreamSubscription? _candSub;
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _calleePresenceSub;
   bool _calleeOnline = false;
+  bool _calleeAccepted = false;
   Timer? _callTimeout;
   Timer? _mediaTimeout;
   Timer? _callDurationTimer;
@@ -6545,7 +6546,7 @@ class _CallScreenState extends State<CallScreen> {
     _init();
   }
 
-  String get _visibleCallStatus => widget.isCaller && !_connected && !_ending
+  String get _visibleCallStatus => widget.isCaller && !_connected && !_ending && !_calleeAccepted
       ? (_calleeOnline ? 'Ringing' : 'Preparing call...')
       : _callStatus;
 
@@ -6745,6 +6746,9 @@ class _CallScreenState extends State<CallScreen> {
     _callSub = FirebaseFirestore.instance.collection('calls').doc(widget.callId).snapshots().listen((doc) async {
       if (!doc.exists) return;
       var d = doc.data()!;
+      if (widget.isCaller && ['accepted', 'connected'].contains(d['status'])) {
+        _calleeAccepted = true;
+      }
       if (widget.isCaller && ['accepted','connected','ended','missed','rejected'].contains(d['status'])) unawaited(stopRingtone());
       final upgradedGroupId = d['groupCallId']?.toString();
       if (upgradedGroupId != null && upgradedGroupId.isNotEmpty &&
