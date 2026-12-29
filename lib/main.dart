@@ -4509,13 +4509,16 @@ class _ChatScreenState extends State<ChatScreen> {
       if (me == null) throw StateError('Please sign in again.');
       final otherUid = await _resolveOtherUid();
       final chatRef = FirebaseFirestore.instance.collection('chats').doc(chatId);
-      await chatRef.set({
+      final messageRef = chatRef.collection('messages').doc();
+      final batch = FirebaseFirestore.instance.batch();
+      batch.set(chatRef, {
         'lastMessage': 'Voice message',
         'lastSender': widget.myName,
         'lastSenderUid': me.uid,
         'updatedAt': FieldValue.serverTimestamp(),
+        'deletedByUids': FieldValue.arrayRemove([me.uid, otherUid]),
       }, SetOptions(merge: true));
-      final messageRef = await chatRef.collection('messages').add({
+      batch.set(messageRef, {
         'from': widget.myName,
         'to': widget.otherName,
         'senderUid': me.uid,
@@ -4526,6 +4529,7 @@ class _ChatScreenState extends State<ChatScreen> {
         'fileName': p.basename(path),
         'createdAt': FieldValue.serverTimestamp(),
       });
+      await batch.commit();
       unawaited(_notifyNewMessage(chatId, messageRef.id));
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
@@ -4644,9 +4648,31 @@ class _ChatScreenState extends State<ChatScreen> {
       final me = FirebaseAuth.instance.currentUser;
       if (me == null) throw StateError('Please sign in again.');
       final otherUid = await _otherUidFuture;
-      final chatRef=FirebaseFirestore.instance.collection('chats').doc(chatId);
-      await chatRef.set({'lastMessage':t,'lastSender':widget.myName,'lastSenderUid':me.uid,'updatedAt':FieldValue.serverTimestamp()},SetOptions(merge:true));
-      final messageRef = await chatRef.collection('messages').add({'from':widget.myName,'to':widget.otherName,'senderUid':me.uid,'recipientUid':otherUid,'type':'text','text':t,'url':'','createdAt':FieldValue.serverTimestamp(),if (_replyTo != null) 'replyTo': _replyTo,'replyToId': _replyToId});
+      final chatRef = FirebaseFirestore.instance.collection('chats').doc(chatId);
+      final messageRef = chatRef.collection('messages').doc();
+      final batch = FirebaseFirestore.instance.batch();
+      batch.set(chatRef, {
+        'lastMessage': t,
+        'lastSender': widget.myName,
+        'lastSenderUid': me.uid,
+        'updatedAt': FieldValue.serverTimestamp(),
+        // A fresh message restores this conversation for both participants
+        // if either person previously hid it with Delete chat.
+        'deletedByUids': FieldValue.arrayRemove([me.uid, otherUid]),
+      }, SetOptions(merge: true));
+      batch.set(messageRef, {
+        'from': widget.myName,
+        'to': widget.otherName,
+        'senderUid': me.uid,
+        'recipientUid': otherUid,
+        'type': 'text',
+        'text': t,
+        'url': '',
+        'createdAt': FieldValue.serverTimestamp(),
+        if (_replyTo != null) 'replyTo': _replyTo,
+        'replyToId': _replyToId,
+      });
+      await batch.commit();
       unawaited(_notifyNewMessage(chatId, messageRef.id));
       if(mounted) setState(() { _msgCtrl.clear(); _replyTo = null; _replyToId = null; });
     } catch (e) {
