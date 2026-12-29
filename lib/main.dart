@@ -618,7 +618,6 @@ class StartupScreen extends StatelessWidget {
               ),
             ),
             SizedBox(height: 22),
-            CircularProgressIndicator(color: Colors.white),
             SizedBox(height: 12),
             Text('Starting app...', style: TextStyle(color: Colors.white70)),
           ],
@@ -1032,7 +1031,7 @@ class AuthGate extends StatelessWidget {
       stream: FirebaseAuth.instance.userChanges(),
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Scaffold(body: Center(child: CircularProgressIndicator()));
+          return const Scaffold(body: ColoredBox(color: Color(0xFF000000)));
         }
         final user = snapshot.data;
         if (user == null) return const LoginScreen();
@@ -2032,7 +2031,9 @@ class PrivacySettingsScreen extends StatelessWidget {
   const PrivacySettingsScreen({super.key, required this.myName});
   @override
   Widget build(BuildContext context) {
-    final ref = FirebaseFirestore.instance.collection('users').doc(myName);
+    final currentUser = FirebaseAuth.instance.currentUser;
+    final ref = FirebaseFirestore.instance.collection('publicProfiles')
+        .doc(currentUser?.uid ?? '');
     return Scaffold(
       appBar: AppBar(title: const Text('Privacy'), backgroundColor: const Color(0xFFD4AF37), foregroundColor: Colors.white),
       body: StreamBuilder<DocumentSnapshot>(
@@ -2041,45 +2042,82 @@ class PrivacySettingsScreen extends StatelessWidget {
           if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
           final data = snapshot.data!.data() as Map<String, dynamic>? ?? {};
           final discoverable = data['discoverableByPhone'] != false;
-          return SwitchListTile(
-            title: const Text('Find me by phone number'),
-            subtitle: const Text('When off, other users cannot find you using your phone number.'),
-            value: discoverable,
-            onChanged: (value) async {
-              try {
-                final user = FirebaseAuth.instance.currentUser;
-                if (user == null) throw StateError('Please sign in again.');
-                final firestore = FirebaseFirestore.instance;
-                final batch = firestore.batch();
-                batch.set(ref, {'discoverableByPhone': value}, SetOptions(merge: true));
+          final showOnline = data['showOnlineStatus'] != false;
+          final showLastSeen = data['showLastSeen'] != false;
 
-                // Contact discovery reads publicProfiles, so keep the privacy
-                // setting synchronized there as well as in the private user doc.
-                final profileRef = firestore.collection('publicProfiles').doc(user.uid);
-                final phoneNumber = user.phoneNumber;
-                batch.set(profileRef, {
-                  'uid': user.uid,
-                  'discoverableByPhone': value,
-                  if (value && phoneNumber != null && phoneNumber.isNotEmpty) ...{
-                    'phoneNumber': phoneNumber,
-                    'phoneSearch': phoneNumber.replaceAll(RegExp(r'[^0-9]'), ''),
-                    'username': phoneNumber,
-                  },
-                  if (!value) ...{
-                    'phoneNumber': FieldValue.delete(),
-                    'phoneSearch': FieldValue.delete(),
-                    'username': 'user_' + user.uid.substring(0, 8),
-                  },
-                }, SetOptions(merge: true));
-                await batch.commit();
-              } catch (e) {
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Could not update contact privacy: $e')),
-                  );
-                }
+          Future<void> updatePresencePrivacy(String field, bool value) async {
+            try {
+              final user = FirebaseAuth.instance.currentUser;
+              if (user == null) throw StateError('Please sign in again.');
+              await ref.set(
+                {'uid': user.uid, field: value},
+                SetOptions(merge: true),
+              );
+            } catch (e) {
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('Could not update privacy setting: $e')),
+                );
               }
-            },
+            }
+          }
+
+          return ListView(
+            children: [
+              SwitchListTile(
+                title: const Text('Show my online status'),
+                subtitle: const Text('When off, friends cannot see when you are online.'),
+                value: showOnline,
+                onChanged: (value) => updatePresencePrivacy('showOnlineStatus', value),
+              ),
+              SwitchListTile(
+                title: const Text('Show my last seen'),
+                subtitle: const Text('When off, friends cannot see when you were last active.'),
+                value: showLastSeen,
+                onChanged: (value) => updatePresencePrivacy('showLastSeen', value),
+              ),
+              const Divider(),
+              SwitchListTile(
+                title: const Text('Find me by phone number'),
+                subtitle: const Text('When off, other users cannot find you using your phone number.'),
+                value: discoverable,
+                onChanged: (value) async {
+                  try {
+                    final user = FirebaseAuth.instance.currentUser;
+                    if (user == null) throw StateError('Please sign in again.');
+                    final firestore = FirebaseFirestore.instance;
+                    final batch = firestore.batch();
+                    batch.set(ref, {'discoverableByPhone': value}, SetOptions(merge: true));
+
+                    // Contact discovery reads publicProfiles, so keep the privacy
+                    // setting synchronized there as well as in the private user doc.
+                    final profileRef = firestore.collection('publicProfiles').doc(user.uid);
+                    final phoneNumber = user.phoneNumber;
+                    batch.set(profileRef, {
+                      'uid': user.uid,
+                      'discoverableByPhone': value,
+                      if (value && phoneNumber != null && phoneNumber.isNotEmpty) ...{
+                        'phoneNumber': phoneNumber,
+                        'phoneSearch': phoneNumber.replaceAll(RegExp(r'[^0-9]'), ''),
+                        'username': phoneNumber,
+                      },
+                      if (!value) ...{
+                        'phoneNumber': FieldValue.delete(),
+                        'phoneSearch': FieldValue.delete(),
+                        'username': 'user_' + user.uid.substring(0, 8),
+                      },
+                    }, SetOptions(merge: true));
+                    await batch.commit();
+                  } catch (e) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Could not update contact privacy: $e')),
+                      );
+                    }
+                  }
+                },
+              ),
+            ],
           );
         },
       ),
@@ -2145,7 +2183,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
     _setupPush();
     _authStatePushSub = FirebaseAuth.instance.authStateChanges().listen((user) {
-      if (user != null) unawaited(_saveFcmTokenForCurrentUser());
+      if (user != null) {
+        // The app may be created before sign-in; publish Online immediately
+        // when authentication completes instead of waiting for the heartbeat.
+        unawaited(_updatePresence(true));
+        unawaited(_saveFcmTokenForCurrentUser());
+      }
     });
     _listenIncoming();
     _listenPendingGroupInvites();
@@ -4149,7 +4192,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       );
       debugPrint('Call setup: Firestore call $callId created successfully.');
       unawaited(_notifyIncomingCallWorker(callId, me));
-      unawaited(playOutgoingRingback());
       if (!mounted) { await stopRingtone(); return; }
       await Navigator.push(context, MaterialPageRoute(builder: (_) => CallScreen(
         callId: callId, myName: myName, otherName: other,
@@ -4578,7 +4620,6 @@ class _ChatScreenState extends State<ChatScreen> {
       );
       debugPrint('Chat call setup: Firestore call $callId created successfully.');
       unawaited(_notifyIncomingCallWorker(callId, me));
-      unawaited(playOutgoingRingback());
       if (!mounted) { await stopRingtone(); return; }
       await Navigator.push(context, MaterialPageRoute(builder: (_) => CallScreen(
         callId: callId,
@@ -4999,7 +5040,13 @@ class _ChatScreenState extends State<ChatScreen> {
               builder: (context, profileSnapshot) {
                 final profile = profileSnapshot.data?.data();
                 final lastSeen = profile?['lastSeen'];
-                final online = profile != null && profile['online'] == true &&
+                // Respect each user's independent Online and Last seen privacy switches.
+                // Online is shown only while the profile heartbeat is recent.
+                final showOnline = profile?['showOnlineStatus'] != false;
+                final showLastSeen = profile?['showLastSeen'] != false;
+                final online = showOnline &&
+                    profile != null &&
+                    profile['online'] == true &&
                     lastSeen is Timestamp &&
                     DateTime.now().difference(lastSeen.toDate()) <= const Duration(minutes: 2);
                 final displayName = ((profile?['displayName'] ?? '').toString().trim().isNotEmpty &&
@@ -5035,8 +5082,17 @@ class _ChatScreenState extends State<ChatScreen> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Text(displayName, style: const TextStyle(fontSize: 18)),
-                          Text(online ? 'Online' : 'Offline',
-                            style: TextStyle(fontSize: 11, color: online ? const Color(0xFFD4AF37) : Colors.white54)),
+                          Text(
+                            online
+                                ? 'Online'
+                                : showLastSeen && lastSeen is Timestamp
+                                    ? 'Last seen ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(lastSeen.toDate().toLocal()))}'
+                                    : 'Offline',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: online ? const Color(0xFFD4AF37) : Colors.white54,
+                            ),
+                          ),
                         ],
                       ),
                     ],
@@ -5067,7 +5123,7 @@ class _ChatScreenState extends State<ChatScreen> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           if (_chatSetupError == null)
-                            const CircularProgressIndicator(color: Color(0xFFD4AF37))
+                            const SizedBox.shrink()
                           else
                             const Icon(Icons.cloud_off, color: Colors.orangeAccent, size: 36),
                           const SizedBox(height: 12),
@@ -5098,7 +5154,7 @@ class _ChatScreenState extends State<ChatScreen> {
               builder: (c, s) {
                 if (s.hasError) return Center(child: Padding(padding: const EdgeInsets.all(20), child: Text('Cannot load messages from Firebase: ${s.error}', textAlign: TextAlign.center)));
                 if (s.connectionState == ConnectionState.waiting && !s.hasData) {
-                  return const Center(child: CircularProgressIndicator(color: Color(0xFFD4AF37)));
+                  return const SizedBox.shrink();
                 }
                 if (!s.hasData) {
                   return const Center(
@@ -6494,6 +6550,9 @@ class _CallScreenState extends State<CallScreen> {
   String _callStatus = 'Starting call...';
   String? _turnDiagnostic;
   StreamSubscription? _callSub; StreamSubscription? _candSub;
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _calleePresenceSub;
+  bool _calleeOnline = false;
+  bool _calleeAccepted = false;
   Timer? _callTimeout;
   Timer? _mediaTimeout;
   Timer? _callDurationTimer;
@@ -6530,6 +6589,7 @@ class _CallScreenState extends State<CallScreen> {
     });
     // Keep the display awake while the in-call screen is visible.
     _enableCallScreenWakeLock();
+    if (widget.isCaller) unawaited(_watchCalleePresence());
     _callTimeout = Timer(const Duration(seconds: 45), () async {
       if (!_connected && mounted) {
         try {
@@ -6542,6 +6602,39 @@ class _CallScreenState extends State<CallScreen> {
       }
     });
     _init();
+  }
+
+  String get _visibleCallStatus => widget.isCaller && !_connected && !_ending && !_calleeAccepted
+      ? (_calleeOnline ? 'Ringing' : 'Preparing call...')
+      : _callStatus;
+
+  Future<void> _watchCalleePresence() async {
+    try {
+      final call = await FirebaseFirestore.instance.collection('calls').doc(widget.callId)
+          .get().timeout(const Duration(seconds: 8));
+      final calleeUid = (call.data()?['calleeUid'] ?? '').toString().trim();
+      if (!mounted || calleeUid.isEmpty) return;
+      _calleePresenceSub = FirebaseFirestore.instance.collection('publicProfiles')
+          .doc(calleeUid).snapshots().listen((snapshot) {
+        final profile = snapshot.data();
+        final lastSeen = profile?['lastSeen'];
+        final recent = lastSeen is! Timestamp ||
+            DateTime.now().difference(lastSeen.toDate()) <= const Duration(minutes: 2);
+        final online = profile != null && profile['online'] == true && recent;
+        if (_calleeOnline == online) return;
+        _calleeOnline = online;
+        if (online) {
+          unawaited(playOutgoingRingback());
+        } else {
+          unawaited(stopRingtone());
+        }
+        if (mounted) setState(() {});
+      }, onError: (Object error) {
+        debugPrint('Callee presence listener failed: $error');
+      });
+    } catch (e) {
+      debugPrint('Could not watch callee presence: $e');
+    }
   }
 
   Future<void> _enableCallScreenWakeLock() async {
@@ -6711,6 +6804,9 @@ class _CallScreenState extends State<CallScreen> {
     _callSub = FirebaseFirestore.instance.collection('calls').doc(widget.callId).snapshots().listen((doc) async {
       if (!doc.exists) return;
       var d = doc.data()!;
+      if (widget.isCaller && ['accepted', 'connected'].contains(d['status'])) {
+        _calleeAccepted = true;
+      }
       if (widget.isCaller && ['accepted','connected','ended','missed','rejected'].contains(d['status'])) unawaited(stopRingtone());
       final upgradedGroupId = d['groupCallId']?.toString();
       if (upgradedGroupId != null && upgradedGroupId.isNotEmpty &&
@@ -7335,7 +7431,7 @@ class _CallScreenState extends State<CallScreen> {
     _mediaTimeout?.cancel();
     _callDurationTimer?.cancel();
     _iceRestartTimer?.cancel();
-    _callSub?.cancel(); _candSub?.cancel();
+    _callSub?.cancel(); _candSub?.cancel(); _calleePresenceSub?.cancel();
     _pc?.close(); _localStream?.dispose(); _local.dispose(); _remote.dispose();
     _inCallMsgController.dispose();
     _callPipChannel.setMethodCallHandler(null);
@@ -7383,7 +7479,7 @@ class _CallScreenState extends State<CallScreen> {
                   CircleAvatar(radius: 60, child: Text(widget.otherName[0].toUpperCase(), style: const TextStyle(fontSize: 40))),
                   const SizedBox(height: 16),
                   Text(widget.otherName, style: const TextStyle(color: Colors.white, fontSize: 24)),
-                  Text(_callStatus, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70)),
+                  Text(_visibleCallStatus, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70)),
                   if (_connected)
                     Padding(
                       padding: const EdgeInsets.only(top: 8),
@@ -7437,7 +7533,7 @@ class _CallScreenState extends State<CallScreen> {
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                 decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(8)),
-                child: Text(_callStatus, style: const TextStyle(color: Colors.white, fontSize: 12)),
+                child: Text(_visibleCallStatus, style: const TextStyle(color: Colors.white, fontSize: 12)),
               ),
             ),
             if (!_isInPip && _showInCallChat)
