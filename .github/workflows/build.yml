@@ -177,10 +177,10 @@ jobs:
           fi
 
       - name: Build Release APK
-        run: flutter build apk --release --dart-define=TURN_CONFIG_URL=https://hamza-jani-turn.ameerhamzaa609.workers.dev --dart-define=CALL_PUSH_WORKER_URL=https://hamza-jani-call-push.ameerhamzaa609.workers.dev
+        run: flutter build apk --release --dart-define=TURN_CONFIG_URL=https://hamza-jani-turn.ameerhamzaa609.workers.dev --dart-define=CALL_PUSH_WORKER_URL=https://hamza-jani-call-push.hamzajnaiiiii.workers.dev
 
       - name: Build Release App Bundle
-        run: flutter build appbundle --release --dart-define=TURN_CONFIG_URL=https://hamza-jani-turn.ameerhamzaa609.workers.dev --dart-define=CALL_PUSH_WORKER_URL=https://hamza-jani-call-push.ameerhamzaa609.workers.dev
+        run: flutter build appbundle --release --dart-define=TURN_CONFIG_URL=https://hamza-jani-turn.ameerhamzaa609.workers.dev --dart-define=CALL_PUSH_WORKER_URL=https://hamza-jani-call-push.hamzajnaiiiii.workers.dev
 
       - name: Find Android release artifacts
         run: |
