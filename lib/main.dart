@@ -2040,45 +2040,86 @@ class PrivacySettingsScreen extends StatelessWidget {
           if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
           final data = snapshot.data!.data() as Map<String, dynamic>? ?? {};
           final discoverable = data['discoverableByPhone'] != false;
-          return SwitchListTile(
-            title: const Text('Find me by phone number'),
-            subtitle: const Text('When off, other users cannot find you using your phone number.'),
-            value: discoverable,
-            onChanged: (value) async {
-              try {
-                final user = FirebaseAuth.instance.currentUser;
-                if (user == null) throw StateError('Please sign in again.');
-                final firestore = FirebaseFirestore.instance;
-                final batch = firestore.batch();
-                batch.set(ref, {'discoverableByPhone': value}, SetOptions(merge: true));
+          final showOnline = data['showOnlineStatus'] != false;
+          final showLastSeen = data['showLastSeen'] != false;
 
-                // Contact discovery reads publicProfiles, so keep the privacy
-                // setting synchronized there as well as in the private user doc.
-                final profileRef = firestore.collection('publicProfiles').doc(user.uid);
-                final phoneNumber = user.phoneNumber;
-                batch.set(profileRef, {
-                  'uid': user.uid,
-                  'discoverableByPhone': value,
-                  if (value && phoneNumber != null && phoneNumber.isNotEmpty) ...{
-                    'phoneNumber': phoneNumber,
-                    'phoneSearch': phoneNumber.replaceAll(RegExp(r'[^0-9]'), ''),
-                    'username': phoneNumber,
-                  },
-                  if (!value) ...{
-                    'phoneNumber': FieldValue.delete(),
-                    'phoneSearch': FieldValue.delete(),
-                    'username': 'user_' + user.uid.substring(0, 8),
-                  },
-                }, SetOptions(merge: true));
-                await batch.commit();
-              } catch (e) {
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Could not update contact privacy: $e')),
-                  );
-                }
+          Future<void> updatePresencePrivacy(String field, bool value) async {
+            try {
+              final user = FirebaseAuth.instance.currentUser;
+              if (user == null) throw StateError('Please sign in again.');
+              final batch = FirebaseFirestore.instance.batch();
+              batch.set(ref, {field: value}, SetOptions(merge: true));
+              batch.set(
+                FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid),
+                {'uid': user.uid, field: value},
+                SetOptions(merge: true),
+              );
+              await batch.commit();
+            } catch (e) {
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('Could not update privacy setting: $e')),
+                );
               }
-            },
+            }
+          }
+
+          return ListView(
+            children: [
+              SwitchListTile(
+                title: const Text('Show my online status'),
+                subtitle: const Text('When off, friends cannot see when you are online.'),
+                value: showOnline,
+                onChanged: (value) => updatePresencePrivacy('showOnlineStatus', value),
+              ),
+              SwitchListTile(
+                title: const Text('Show my last seen'),
+                subtitle: const Text('When off, friends cannot see when you were last active.'),
+                value: showLastSeen,
+                onChanged: (value) => updatePresencePrivacy('showLastSeen', value),
+              ),
+              const Divider(),
+              SwitchListTile(
+                title: const Text('Find me by phone number'),
+                subtitle: const Text('When off, other users cannot find you using your phone number.'),
+                value: discoverable,
+                onChanged: (value) async {
+                  try {
+                    final user = FirebaseAuth.instance.currentUser;
+                    if (user == null) throw StateError('Please sign in again.');
+                    final firestore = FirebaseFirestore.instance;
+                    final batch = firestore.batch();
+                    batch.set(ref, {'discoverableByPhone': value}, SetOptions(merge: true));
+
+                    // Contact discovery reads publicProfiles, so keep the privacy
+                    // setting synchronized there as well as in the private user doc.
+                    final profileRef = firestore.collection('publicProfiles').doc(user.uid);
+                    final phoneNumber = user.phoneNumber;
+                    batch.set(profileRef, {
+                      'uid': user.uid,
+                      'discoverableByPhone': value,
+                      if (value && phoneNumber != null && phoneNumber.isNotEmpty) ...{
+                        'phoneNumber': phoneNumber,
+                        'phoneSearch': phoneNumber.replaceAll(RegExp(r'[^0-9]'), ''),
+                        'username': phoneNumber,
+                      },
+                      if (!value) ...{
+                        'phoneNumber': FieldValue.delete(),
+                        'phoneSearch': FieldValue.delete(),
+                        'username': 'user_' + user.uid.substring(0, 8),
+                      },
+                    }, SetOptions(merge: true));
+                    await batch.commit();
+                  } catch (e) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Could not update contact privacy: $e')),
+                      );
+                    }
+                  }
+                },
+              ),
+            ],
           );
         },
       ),
@@ -5001,9 +5042,12 @@ class _ChatScreenState extends State<ChatScreen> {
               builder: (context, profileSnapshot) {
                 final profile = profileSnapshot.data?.data();
                 final lastSeen = profile?['lastSeen'];
-                // Show Online only while the user's presence heartbeat is recent.
-                // A stale or missing lastSeen must never be treated as Online.
-                final online = profile != null &&
+                // Respect each user's independent Online and Last seen privacy switches.
+                // Online is shown only while the profile heartbeat is recent.
+                final showOnline = profile?['showOnlineStatus'] != false;
+                final showLastSeen = profile?['showLastSeen'] != false;
+                final online = showOnline &&
+                    profile != null &&
                     profile['online'] == true &&
                     lastSeen is Timestamp &&
                     DateTime.now().difference(lastSeen.toDate()) <= const Duration(minutes: 2);
@@ -5043,7 +5087,7 @@ class _ChatScreenState extends State<ChatScreen> {
                           Text(
                             online
                                 ? 'Online'
-                                : lastSeen is Timestamp
+                                : showLastSeen && lastSeen is Timestamp
                                     ? 'Last seen ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(lastSeen.toDate().toLocal()))}'
                                     : 'Offline',
                             style: TextStyle(
