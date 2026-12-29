@@ -57,13 +57,44 @@ service cloud.firestore {
 
     match /publicProfiles/{uid} {
       allow read: if signedIn();
-      allow create, update: if signedIn()
+      // New profile documents keep the strict field allowlist.
+      allow create: if signedIn()
         && uid == request.auth.uid
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.keys().hasOnly([
           'uid', 'username', 'displayName', 'displayNameLower', 'photoUrl', 'coverPhotoUrl', 'online', 'lastSeen',
           'discoverableByPhone', 'phoneNumber', 'phoneSearch', 'showOnlineStatus', 'showLastSeen'
         ])
+        && (!('coverPhotoUrl' in request.resource.data)
+          || request.resource.data.coverPhotoUrl is string)
+        && (!('online' in request.resource.data)
+          || request.resource.data.online is bool)
+        && (!('lastSeen' in request.resource.data)
+          || request.resource.data.lastSeen is timestamp)
+        && (
+          request.resource.data.discoverableByPhone == true
+          || (
+            !('phoneNumber' in request.resource.data)
+            && !('phoneSearch' in request.resource.data)
+            && !request.resource.data.username.matches('^\\+[1-9][0-9]{7,14}.*')
+          )
+        );
+
+      // Updates validate only fields actually changed. Existing profile
+      // documents may contain legacy fields, which must not block a privacy
+      // toggle; callers still cannot change fields outside this allowlist.
+      allow update: if signedIn()
+        && uid == request.auth.uid
+        && resource.data.uid == request.auth.uid
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'uid', 'username', 'displayName', 'displayNameLower', 'photoUrl', 'coverPhotoUrl', 'online', 'lastSeen',
+          'discoverableByPhone', 'phoneNumber', 'phoneSearch', 'showOnlineStatus', 'showLastSeen'
+        ])
+        && (!('showOnlineStatus' in request.resource.data)
+          || request.resource.data.showOnlineStatus is bool)
+        && (!('showLastSeen' in request.resource.data)
+          || request.resource.data.showLastSeen is bool)
         && (!('coverPhotoUrl' in request.resource.data)
           || request.resource.data.coverPhotoUrl is string)
         && (!('online' in request.resource.data)
