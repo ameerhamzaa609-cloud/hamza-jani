@@ -2031,7 +2031,9 @@ class PrivacySettingsScreen extends StatelessWidget {
   const PrivacySettingsScreen({super.key, required this.myName});
   @override
   Widget build(BuildContext context) {
-    final ref = FirebaseFirestore.instance.collection('users').doc(myName);
+    final currentUser = FirebaseAuth.instance.currentUser;
+    final ref = FirebaseFirestore.instance.collection('publicProfiles')
+        .doc(currentUser?.uid ?? '');
     return Scaffold(
       appBar: AppBar(title: const Text('Privacy'), backgroundColor: const Color(0xFFD4AF37), foregroundColor: Colors.white),
       body: StreamBuilder<DocumentSnapshot>(
@@ -2047,14 +2049,10 @@ class PrivacySettingsScreen extends StatelessWidget {
             try {
               final user = FirebaseAuth.instance.currentUser;
               if (user == null) throw StateError('Please sign in again.');
-              final batch = FirebaseFirestore.instance.batch();
-              batch.set(ref, {field: value}, SetOptions(merge: true));
-              batch.set(
-                FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid),
+              await ref.set(
                 {'uid': user.uid, field: value},
                 SetOptions(merge: true),
               );
-              await batch.commit();
             } catch (e) {
               if (context.mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
