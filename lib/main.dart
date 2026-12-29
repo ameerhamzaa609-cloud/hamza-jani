@@ -618,7 +618,6 @@ class StartupScreen extends StatelessWidget {
               ),
             ),
             SizedBox(height: 22),
-            CircularProgressIndicator(color: Colors.white),
             SizedBox(height: 12),
             Text('Starting app...', style: TextStyle(color: Colors.white70)),
           ],
@@ -1032,7 +1031,7 @@ class AuthGate extends StatelessWidget {
       stream: FirebaseAuth.instance.userChanges(),
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Scaffold(body: Center(child: CircularProgressIndicator()));
+          return const Scaffold(body: ColoredBox(color: Color(0xFF000000)));
         }
         final user = snapshot.data;
         if (user == null) return const LoginScreen();
@@ -5079,7 +5078,7 @@ class _ChatScreenState extends State<ChatScreen> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           if (_chatSetupError == null)
-                            const CircularProgressIndicator(color: Color(0xFFD4AF37))
+                            const SizedBox.shrink()
                           else
                             const Icon(Icons.cloud_off, color: Colors.orangeAccent, size: 36),
                           const SizedBox(height: 12),
@@ -5110,7 +5109,7 @@ class _ChatScreenState extends State<ChatScreen> {
               builder: (c, s) {
                 if (s.hasError) return Center(child: Padding(padding: const EdgeInsets.all(20), child: Text('Cannot load messages from Firebase: ${s.error}', textAlign: TextAlign.center)));
                 if (s.connectionState == ConnectionState.waiting && !s.hasData) {
-                  return const Center(child: CircularProgressIndicator(color: Color(0xFFD4AF37)));
+                  return const SizedBox.shrink();
                 }
                 if (!s.hasData) {
                   return const Center(
