@@ -2145,7 +2145,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
     _setupPush();
     _authStatePushSub = FirebaseAuth.instance.authStateChanges().listen((user) {
-      if (user != null) unawaited(_saveFcmTokenForCurrentUser());
+      if (user != null) {
+        // The app may be created before sign-in; publish Online immediately
+        // when authentication completes instead of waiting for the heartbeat.
+        unawaited(_updatePresence(true));
+        unawaited(_saveFcmTokenForCurrentUser());
+      }
     });
     _listenIncoming();
     _listenPendingGroupInvites();
