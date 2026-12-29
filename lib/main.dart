@@ -2211,6 +2211,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final update = _presenceUpdateQueue.then((_) async {
       try {
         await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid).set({
+          // Firestore rules require the profile owner's UID on every write.
+          // Including it also repairs legacy profile documents missing uid.
+          'uid': user.uid,
           'online': online,
           'lastSeen': FieldValue.serverTimestamp(),
         }, SetOptions(merge: true));
