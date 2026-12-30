@@ -4948,12 +4948,14 @@ class _ChatScreenState extends State<ChatScreen> {
                   );
                 }
                 for (final message in msgs) { unawaited(_markMessageRead(message)); }
+                final displayMsgs = msgs.reversed.toList(growable: false);
                 return ColoredBox(
                   color: const Color(0xFF101010),
                   child: ListView.builder(
-                  itemCount: msgs.length,
-                  itemBuilder: (c, i) {
-                    final message = msgs[i];
+                   reverse: true,
+                   itemCount: displayMsgs.length,
+                   itemBuilder: (c, i) {
+                     final message = displayMsgs[i];
                     try {
                       final raw = message.data();
                       if (raw is! Map) {
