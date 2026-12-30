@@ -3935,6 +3935,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   StreamBuilder<QuerySnapshot>(
                     stream: doc.reference.collection('messages')
                         .where('recipientUid', isEqualTo: uid)
+                        .where('readAt', isNull: true)
                         .snapshots(),
                     builder: (context, unreadSnapshot) {
                       final hasUnread = unreadSnapshot.data?.docs.any((message) {
@@ -4473,6 +4474,7 @@ class _ChatScreenState extends State<ChatScreen> {
         'text': '',
         'url': url,
         'fileName': p.basename(path),
+        'readAt': null,
         'createdAt': FieldValue.serverTimestamp(),
       });
       unawaited(_notifyNewMessage(chatId, messageRef.id));
@@ -4596,7 +4598,7 @@ class _ChatScreenState extends State<ChatScreen> {
       final otherUid = await _otherUidFuture;
       final chatRef=FirebaseFirestore.instance.collection('chats').doc(chatId);
       await chatRef.set({'lastMessage':t,'lastSender':widget.myName,'lastSenderUid':me.uid,'updatedAt':FieldValue.serverTimestamp()},SetOptions(merge:true));
-      final messageRef = await chatRef.collection('messages').add({'from':widget.myName,'to':widget.otherName,'senderUid':me.uid,'recipientUid':otherUid,'type':'text','text':t,'url':'','createdAt':FieldValue.serverTimestamp(),if (_replyTo != null) 'replyTo': _replyTo,'replyToId': _replyToId});
+      final messageRef = await chatRef.collection('messages').add({'from':widget.myName,'to':widget.otherName,'senderUid':me.uid,'recipientUid':otherUid,'type':'text','text':t,'url':'','readAt':null,'createdAt':FieldValue.serverTimestamp(),if (_replyTo != null) 'replyTo': _replyTo,'replyToId': _replyToId});
       unawaited(_notifyNewMessage(chatId, messageRef.id));
       if(mounted) setState(() { _msgCtrl.clear(); _replyTo = null; _replyToId = null; });
     } catch (e) {
@@ -4833,6 +4835,7 @@ class _ChatScreenState extends State<ChatScreen> {
         'url': data['url'] ?? '',
         'fileName': data['fileName'] ?? '',
         'forwarded': true,
+        'readAt': null,
         'createdAt': FieldValue.serverTimestamp(),
       });
       unawaited(_notifyNewMessage(destinationId, forwardedRef.id));
@@ -4962,6 +4965,7 @@ class _ChatScreenState extends State<ChatScreen> {
         'text': '',
         'url': url,
         'fileName': p.basename(file.path),
+        'readAt': null,
         'createdAt': FieldValue.serverTimestamp(),
       });
       unawaited(_notifyNewMessage(chatId, messageRef.id));
@@ -7048,6 +7052,7 @@ class _CallScreenState extends State<CallScreen> {
         'type': 'text',
         'text': text,
         'url': '',
+        'readAt': null,
         'createdAt': FieldValue.serverTimestamp(),
       });
       await chatRef.set({
