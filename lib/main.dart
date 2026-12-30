@@ -3819,10 +3819,26 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 child: Row(children: [
                   Expanded(child: Text(preview, maxLines: 1, overflow: TextOverflow.ellipsis,
                     style: TextStyle(color: unread > 0 ? Colors.white70 : Colors.white54, fontSize: 14))),
-                  if (unread > 0) Container(
-                    padding: const EdgeInsets.all(5),
-                    decoration: const BoxDecoration(color: Color(0xFF25D366), shape: BoxShape.circle),
-                    child: Text('$unread', style: const TextStyle(color: Colors.black, fontSize: 11, fontWeight: FontWeight.bold)),
+                  StreamBuilder<QuerySnapshot>(
+                    stream: doc.reference.collection('messages')
+                        .where('recipientUid', isEqualTo: uid)
+                        .where('readAt', isNull: true)
+                        .snapshots(),
+                    builder: (context, unreadSnapshot) {
+                      final hasUnread = unreadSnapshot.data?.docs.any((message) {
+                            final messageData = message.data() as Map<String, dynamic>;
+                            return messageData['readAt'] == null;
+                          }) ?? false;
+                      if (!hasUnread) return const SizedBox.shrink();
+                      return Container(
+                        width: 10,
+                        height: 10,
+                        decoration: const BoxDecoration(
+                          color: Colors.red,
+                          shape: BoxShape.circle,
+                        ),
+                      );
+                    },
                   ),
                 ]),
               ),
@@ -4307,6 +4323,7 @@ class _ChatScreenState extends State<ChatScreen> {
         'text': '',
         'url': url,
         'fileName': p.basename(path),
+        'readAt': null,
         'createdAt': FieldValue.serverTimestamp(),
       });
       unawaited(_notifyNewMessage(chatId, messageRef.id));
@@ -4430,7 +4447,7 @@ class _ChatScreenState extends State<ChatScreen> {
       final otherUid = await _otherUidFuture;
       final chatRef=FirebaseFirestore.instance.collection('chats').doc(chatId);
       await chatRef.set({'lastMessage':t,'lastSender':widget.myName,'lastSenderUid':me.uid,'updatedAt':FieldValue.serverTimestamp()},SetOptions(merge:true));
-      final messageRef = await chatRef.collection('messages').add({'from':widget.myName,'to':widget.otherName,'senderUid':me.uid,'recipientUid':otherUid,'type':'text','text':t,'url':'','createdAt':FieldValue.serverTimestamp(),if (_replyTo != null) 'replyTo': _replyTo,'replyToId': _replyToId});
+      final messageRef = await chatRef.collection('messages').add({'from':widget.myName,'to':widget.otherName,'senderUid':me.uid,'recipientUid':otherUid,'type':'text','text':t,'url':'','readAt':null,'createdAt':FieldValue.serverTimestamp(),if (_replyTo != null) 'replyTo': _replyTo,'replyToId': _replyToId});
       unawaited(_notifyNewMessage(chatId, messageRef.id));
       if(mounted) setState(() { _msgCtrl.clear(); _replyTo = null; _replyToId = null; });
     } catch (e) {
@@ -4667,6 +4684,7 @@ class _ChatScreenState extends State<ChatScreen> {
         'url': data['url'] ?? '',
         'fileName': data['fileName'] ?? '',
         'forwarded': true,
+        'readAt': null,
         'createdAt': FieldValue.serverTimestamp(),
       });
       unawaited(_notifyNewMessage(destinationId, forwardedRef.id));
@@ -4796,6 +4814,7 @@ class _ChatScreenState extends State<ChatScreen> {
         'text': '',
         'url': url,
         'fileName': p.basename(file.path),
+        'readAt': null,
         'createdAt': FieldValue.serverTimestamp(),
       });
       unawaited(_notifyNewMessage(chatId, messageRef.id));
@@ -6791,6 +6810,7 @@ class _CallScreenState extends State<CallScreen> {
         'type': 'text',
         'text': text,
         'url': '',
+        'readAt': null,
         'createdAt': FieldValue.serverTimestamp(),
       });
       await chatRef.set({
