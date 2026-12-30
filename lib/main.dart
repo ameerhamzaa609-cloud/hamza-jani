@@ -401,10 +401,10 @@ Future<void> _firebaseBgHandler(RemoteMessage msg) async {
     const InitializationSettings(android: androidInit),
   );
   const channel = AndroidNotificationChannel(
-    'hamza_messages_v2',
+    'hamza_messages_lock_v3',
     'Hamza Jani Messages',
     description: 'New chat messages',
-    importance: Importance.high,
+    importance: Importance.max,
     playSound: true,
   );
   await localNotif
@@ -439,16 +439,17 @@ Future<void> _firebaseBgHandler(RemoteMessage msg) async {
     body,
     NotificationDetails(
       android: AndroidNotificationDetails(
-        (isCall || isGroupCall) ? 'hamza_calls_fullscreen_v2' : 'hamza_messages_v2',
+        (isCall || isGroupCall) ? 'hamza_calls_fullscreen_v2' : 'hamza_messages_lock_v3',
         (isCall || isGroupCall) ? 'Hamza Jani Calls' : 'Hamza Jani Messages',
-        importance: (isCall || isGroupCall) ? Importance.max : Importance.high,
-        priority: (isCall || isGroupCall) ? Priority.max : Priority.high,
+        importance: Importance.max,
+        priority: Priority.max,
         playSound: true,
         fullScreenIntent: isCall,
         category: (isCall || isGroupCall) ? AndroidNotificationCategory.call : AndroidNotificationCategory.message,
         ongoing: isCall,
         autoCancel: !isCall,
-        visibility: (isCall || isGroupCall) ? NotificationVisibility.public : NotificationVisibility.private,
+        visibility: NotificationVisibility.public,
+        styleInformation: isMessage ? BigTextStyleInformation(body) : null,
       ),
     ),
     payload: jsonEncode(data),
@@ -528,10 +529,10 @@ class _HamzaJaniAppState extends State<HamzaJaniApp> {
                 AndroidFlutterLocalNotificationsPlugin>()
             ?.createNotificationChannel(channel);
         const messageChannel = AndroidNotificationChannel(
-          'hamza_messages_v2',
+          'hamza_messages_lock_v3',
           'Hamza Jani Messages',
           description: 'New chat messages',
-          importance: Importance.high,
+          importance: Importance.max,
           playSound: true,
         );
         await localNotif
