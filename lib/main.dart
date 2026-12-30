@@ -2161,6 +2161,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (user == null) return;
     try {
       await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid).set({
+        'uid': user.uid,
         'online': online,
         'lastSeen': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
@@ -4923,9 +4924,20 @@ class _ChatScreenState extends State<ChatScreen> {
               builder: (context, profileSnapshot) {
                 final profile = profileSnapshot.data?.data();
                 final lastSeen = profile?['lastSeen'];
-                final online = profile != null && profile['online'] == true &&
-                    lastSeen is Timestamp &&
-                    DateTime.now().difference(lastSeen.toDate()) <= const Duration(minutes: 2);
+                final lastSeenDate = lastSeen is Timestamp ? lastSeen.toDate().toLocal() : null;
+                final lastSeenAge = lastSeenDate == null
+                    ? null
+                    : DateTime.now().difference(lastSeenDate);
+                final online = profile != null &&
+                    profile['online'] == true &&
+                    lastSeenAge != null &&
+                    lastSeenAge >= Duration.zero &&
+                    lastSeenAge <= const Duration(minutes: 2);
+                final statusText = online
+                    ? 'Online'
+                    : lastSeenDate != null
+                        ? 'Last seen ${MaterialLocalizations.of(context).formatFullDate(lastSeenDate)} at ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(lastSeenDate))}'
+                        : 'Offline';
                 final displayName = ((profile?['displayName'] ?? '').toString().trim().isNotEmpty &&
                         (profile?['displayName'] ?? '').toString().trim() != uidSnapshot.data)
                     ? (profile?['displayName'] ?? widget.otherName).toString()
@@ -4959,7 +4971,7 @@ class _ChatScreenState extends State<ChatScreen> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Text(displayName, style: const TextStyle(fontSize: 18)),
-                          Text(online ? 'Online' : 'Offline',
+                          Text(statusText,
                             style: TextStyle(fontSize: 11, color: online ? const Color(0xFFD4AF37) : Colors.white54)),
                         ],
                       ),
