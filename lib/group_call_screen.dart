@@ -467,6 +467,9 @@ class _GroupCallScreenState extends State<GroupCallScreen> {
           'status': 'invited',
         });
       }
+      // Publish a fresh parent snapshot only after the member invite is committed.
+      // This prevents the recipient listener from checking before the invite exists.
+      await _group.update({'invitesReadyAt': FieldValue.serverTimestamp()});
       await _sendGroupInvite(widget.groupCallId, selected['uid']!, FirebaseAuth.instance.currentUser!);
       _toast('Invitation sent to ${selected['name']}.');
     } catch (e) {
