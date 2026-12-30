@@ -2159,6 +2159,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (user == null) return;
     try {
       await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid).set({
+        'uid': user.uid,
         'online': online,
         'lastSeen': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
@@ -2200,7 +2201,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      _presenceHeartbeat?.cancel();
       unawaited(_updatePresence(true));
+      _presenceHeartbeat = Timer.periodic(
+        const Duration(seconds: 45),
+        (_) => unawaited(_updatePresence(true)),
+      );
       unawaited(_saveFcmTokenForCurrentUser());
       if (_biometricLockEnabled && _lockOnNextResume) {
         setState(() => _biometricLocked = true);
@@ -2208,14 +2214,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           if (mounted) unawaited(_authenticateToUnlock());
         });
       }
-    } else if (state == AppLifecycleState.detached) {
-      // Android backgrounding is not the same as going offline. The lastSeen
-      // heartbeat expires naturally while the process is suspended.
+    } else if (state == AppLifecycleState.detached ||
+        state == AppLifecycleState.paused) {
+      // A backgrounded or closed app is not actively in use.
+      // Save the last active time immediately and stop foreground heartbeats.
+      _presenceHeartbeat?.cancel();
       unawaited(_updatePresence(false));
-      if (_biometricLockEnabled) _lockOnNextResume = true;
-    } else if (state == AppLifecycleState.paused) {
-      // Keep the last heartbeat; the two-minute lastSeen window determines
-      // when another device should display this account as offline.
       if (_biometricLockEnabled) _lockOnNextResume = true;
     }
   }
@@ -3458,7 +3462,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             final storedDisplayName = (person['displayName'] ?? '').toString().trim();
             final displayName = storedDisplayName.isNotEmpty && storedDisplayName != uid
                 ? storedDisplayName : username;
-            final fallbackOnline = person['online'] == true;
             final photoUrl = (person['photoUrl'] ?? '').toString().trim();
             return ListTile(
               leading: CircleAvatar(
@@ -3478,8 +3481,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   final liveOnline = data != null && data['online'] == true &&
                       lastSeen is Timestamp &&
                       DateTime.now().difference(lastSeen.toDate()) <= const Duration(minutes: 2);
-                  final online = data == null || statusSnapshot.hasError
-                      ? fallbackOnline : liveOnline;
+                  final online = !statusSnapshot.hasError && liveOnline;
                   return Text('User ID: @$username • ${online ? 'Online' : 'Offline'}',
                     style: TextStyle(color: online ? const Color(0xFFD4AF37) : Colors.grey));
                 },
@@ -4824,9 +4826,22 @@ class _ChatScreenState extends State<ChatScreen> {
               builder: (context, profileSnapshot) {
                 final profile = profileSnapshot.data?.data();
                 final lastSeen = profile?['lastSeen'];
-                final online = profile != null && profile['online'] == true &&
-                    lastSeen is Timestamp &&
-                    DateTime.now().difference(lastSeen.toDate()) <= const Duration(minutes: 2);
+                final showOnline = profile?['showOnlineStatus'] != false;
+                final showLastSeen = profile?['showLastSeen'] != false;
+                final lastSeenAge = lastSeen is Timestamp
+                    ? DateTime.now().difference(lastSeen.toDate())
+                    : null;
+                final online = showOnline &&
+                    profile != null &&
+                    profile['online'] == true &&
+                    lastSeenAge != null &&
+                    lastSeenAge >= Duration.zero &&
+                    lastSeenAge <= const Duration(minutes: 2);
+                final statusText = online
+                    ? 'Online'
+                    : showLastSeen && lastSeen is Timestamp
+                        ? 'Last seen ${MaterialLocalizations.of(context).formatFullDate(lastSeen.toDate().toLocal())} at ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(lastSeen.toDate().toLocal()))}'
+                        : 'Offline';
                 final displayName = ((profile?['displayName'] ?? '').toString().trim().isNotEmpty &&
                         (profile?['displayName'] ?? '').toString().trim() != uidSnapshot.data)
                     ? (profile?['displayName'] ?? widget.otherName).toString()
@@ -4844,7 +4859,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(displayName, style: const TextStyle(fontSize: 18)),
-                      Text(online ? 'Online' : 'Offline',
+                      Text(statusText,
                         style: TextStyle(fontSize: 11, color: online ? const Color(0xFFD4AF37) : Colors.white54)),
                     ],
                   ),
