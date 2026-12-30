@@ -2,7 +2,7 @@
 
 // One-time, idempotent migration for private chat messages.
 // Default mode is read-only. Pass --apply to write readAt: null only
-// on message documents where the field is genuinely absent.
+// on message documents where the field is still genuinely absent.
 const admin = require('firebase-admin');
 
 const EXPECTED_PROJECT_ID = 'hamza-jani-aa4e';
@@ -58,14 +58,25 @@ async function main() {
         messagesToBackfill += missing.length;
 
         if (APPLY && missing.length > 0) {
-          const batch = db.batch();
-          for (const doc of missing) {
-            // Explicit null is the unread state; existing readAt values
-            // (including timestamps) are never overwritten.
-            batch.update(doc.ref, { readAt: null });
+          // Re-read each candidate inside a transaction. If the app marks
+          // it read after the scan, the transaction sees readAt and leaves
+          // that receipt untouched.
+          for (const candidate of missing) {
+            const wrote = await db.runTransaction(async (transaction) => {
+              const current = await transaction.get(candidate.ref);
+              if (!current.exists) return false;
+              const data = current.data();
+              if (
+                typeof data.recipientUid !== 'string' ||
+                Object.prototype.hasOwnProperty.call(data, 'readAt')
+              ) {
+                return false;
+              }
+              transaction.update(candidate.ref, { readAt: null });
+              return true;
+            });
+            if (wrote) writesCompleted++;
           }
-          await batch.commit();
-          writesCompleted += missing.length;
         }
 
         messageCursor = page.docs[page.docs.length - 1];
