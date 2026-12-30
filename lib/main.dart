@@ -2107,6 +2107,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final _searchCtrl = TextEditingController();
   String _search = '';
   StreamSubscription? _incomingSub;
+  StreamSubscription? _groupInvitesSub;
   Set<String> _shownCalls = {};
   final Set<String> _shownGroupCallInvites = {};
   String? _activeIncomingCallId;
@@ -2146,6 +2147,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (user != null) unawaited(_saveFcmTokenForCurrentUser());
     });
     _listenIncoming();
+    _listenPendingGroupInvites();
     unawaited(_loadBiometricLock());
     unawaited(_ensureEmailDirectoryEntry());
     // Warm the signed-in username lookup while the home screen is visible.
@@ -2572,6 +2574,111 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
+  void _listenPendingGroupInvites() {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
+
+    // Read persisted invitations as well as relying on push delivery.
+    _groupInvitesSub = FirebaseFirestore.instance.collection('groupCalls')
+        .where('participantUids', arrayContains: uid)
+        .snapshots()
+        .listen((snapshot) async {
+      for (final groupDoc in snapshot.docs) {
+        final data = groupDoc.data();
+        if (!['ringing', 'active'].contains(data['status']) ||
+            _shownGroupCallInvites.contains(groupDoc.id)) {
+          continue;
+        }
+        try {
+          // The host writes the participant list before the member invite.
+          await Future.delayed(const Duration(milliseconds: 300));
+          final member = await groupDoc.reference.collection('members').doc(uid).get();
+          if (!member.exists || member.data()?['status'] != 'invited') continue;
+          await _showIncomingGroupCall(groupDoc.id, 'A group-call host');
+        } catch (e) {
+          debugPrint('Pending group-call invitation check failed: $e');
+        }
+      }
+    }, onError: (Object error) {
+      debugPrint('Pending group-call listener failed: $error');
+    });
+  }
+
+  Future<void> _showIncomingGroupCall(String groupCallId, String caller) async {
+    final me = FirebaseAuth.instance.currentUser;
+    if (!mounted || me == null || groupCallId.isEmpty ||
+        _shownGroupCallInvites.contains(groupCallId)) return;
+    _shownGroupCallInvites.add(groupCallId);
+    try {
+      final groupRef = FirebaseFirestore.instance.collection('groupCalls').doc(groupCallId);
+      final snapshot = await groupRef.get().timeout(const Duration(seconds: 8));
+      final data = snapshot.data();
+      if (!snapshot.exists || data == null ||
+          !['ringing', 'active'].contains(data['status'])) return;
+      final participants = List<String>.from(data['participantUids'] ?? const []);
+      if (!participants.contains(me.uid)) return;
+      final memberRef = groupRef.collection('members').doc(me.uid);
+      final member = await memberRef.get().timeout(const Duration(seconds: 8));
+      if (!member.exists || member.data()?['status'] != 'invited') return;
+
+      final hostUid = (data['hostUid'] ?? '').toString();
+      if (hostUid.isNotEmpty) {
+        try {
+          final profile = await FirebaseFirestore.instance.collection('publicProfiles').doc(hostUid).get();
+          final profileData = profile.data() ?? <String, dynamic>{};
+          final display = (profileData['displayName'] ?? profileData['name'] ?? profileData['username'] ?? '').toString().trim();
+          if (display.isNotEmpty) caller = display;
+        } catch (e) {
+          debugPrint('Group-call inviter profile lookup failed: $e');
+        }
+      }
+      if (!mounted) return;
+      unawaited(playHamzaRingtone().catchError((Object e) {
+        debugPrint('Group-call ringtone failed: $e');
+      }));
+      final accepted = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => AlertDialog(
+          backgroundColor: const Color(0xFF171717),
+          title: const Text('Group call invitation', style: TextStyle(color: Color(0xFFD4AF37))),
+          content: Text('$caller invited you to a ${data['isVideo'] == true ? 'video' : 'voice'} group call.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('DECLINE', style: TextStyle(color: Colors.redAccent)),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('JOIN'),
+            ),
+          ],
+        ),
+      );
+      await stopRingtone();
+      if (!mounted) return;
+      if (accepted == true) {
+        await Navigator.push(context, MaterialPageRoute(
+          builder: (_) => GroupCallScreen(groupCallId: groupCallId, myName: myName),
+        ));
+      } else {
+        await memberRef.update({
+          'status': 'left',
+          'leftAt': FieldValue.serverTimestamp(),
+        });
+      }
+    } catch (e) {
+      debugPrint('Incoming group-call invitation handling failed: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not open group-call invitation: $e')),
+        );
+      }
+    } finally {
+      _shownGroupCallInvites.remove(groupCallId);
+    }
+  }
+
   void _listenIncoming() {
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return;
@@ -2856,6 +2963,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _presenceHeartbeat?.cancel();
     unawaited(_updatePresence(false));
     _incomingSub?.cancel();
+    _groupInvitesSub?.cancel();
     _authStatePushSub?.cancel();
     _fcmTokenRefreshSub?.cancel();
     _searchCtrl.dispose();
