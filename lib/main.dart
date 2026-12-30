@@ -296,6 +296,7 @@ Future<void> stopRingtone() async {
 // ===== NOTIFICATIONS =====
 final FlutterLocalNotificationsPlugin localNotif = FlutterLocalNotificationsPlugin();
 const MethodChannel _callAlertChannel = MethodChannel('hamza_jani/call_alerts');
+const MethodChannel _callPipChannel = MethodChannel('hamza_jani/call_pip');
 int _callNotificationId(String callId) { var hash = 0x811c9dc5; for (final unit in callId.codeUnits) { hash = ((hash ^ unit) * 0x01000193) & 0x7fffffff; } return hash == 0 ? 1 : hash; }
 
 // Ring only calls that are still inside the caller's 45-second unanswered-call window.
@@ -401,10 +402,10 @@ Future<void> _firebaseBgHandler(RemoteMessage msg) async {
     const InitializationSettings(android: androidInit),
   );
   const channel = AndroidNotificationChannel(
-    'hamza_messages_v2',
+    'hamza_messages_lock_v3',
     'Hamza Jani Messages',
     description: 'New chat messages',
-    importance: Importance.high,
+    importance: Importance.max,
     playSound: true,
   );
   await localNotif
@@ -439,16 +440,17 @@ Future<void> _firebaseBgHandler(RemoteMessage msg) async {
     body,
     NotificationDetails(
       android: AndroidNotificationDetails(
-        (isCall || isGroupCall) ? 'hamza_calls_fullscreen_v2' : 'hamza_messages_v2',
+        (isCall || isGroupCall) ? 'hamza_calls_fullscreen_v2' : 'hamza_messages_lock_v3',
         (isCall || isGroupCall) ? 'Hamza Jani Calls' : 'Hamza Jani Messages',
-        importance: (isCall || isGroupCall) ? Importance.max : Importance.high,
-        priority: (isCall || isGroupCall) ? Priority.max : Priority.high,
+        importance: Importance.max,
+        priority: Priority.max,
         playSound: true,
         fullScreenIntent: isCall,
         category: (isCall || isGroupCall) ? AndroidNotificationCategory.call : AndroidNotificationCategory.message,
         ongoing: isCall,
         autoCancel: !isCall,
-        visibility: (isCall || isGroupCall) ? NotificationVisibility.public : NotificationVisibility.private,
+        visibility: NotificationVisibility.public,
+        styleInformation: isMessage ? BigTextStyleInformation(body) : null,
       ),
     ),
     payload: jsonEncode(data),
@@ -528,10 +530,10 @@ class _HamzaJaniAppState extends State<HamzaJaniApp> {
                 AndroidFlutterLocalNotificationsPlugin>()
             ?.createNotificationChannel(channel);
         const messageChannel = AndroidNotificationChannel(
-          'hamza_messages_v2',
+          'hamza_messages_lock_v3',
           'Hamza Jani Messages',
           description: 'New chat messages',
-          importance: Importance.high,
+          importance: Importance.max,
           playSound: true,
         );
         await localNotif
@@ -2417,7 +2419,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 'hamza_messages_foreground',
                 'Hamza Jani Messages (while open)',
                 description: 'Message alerts while Hamza Jani is open',
-                importance: Importance.high,
+                importance: Importance.max,
                 playSound: false,
               );
               await localNotif
@@ -2434,7 +2436,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     'hamza_messages_foreground',
                     'Hamza Jani Messages (while open)',
                     channelDescription: 'Message alerts while Hamza Jani is open',
-                    importance: Importance.high,
+                    importance: Importance.max,
                     priority: Priority.high,
                     playSound: false,
                   ),
@@ -6265,6 +6267,7 @@ class _CallScreenState extends State<CallScreen> {
   MediaStream? _remoteStreamFallback;
   bool _muted = false; bool _speaker = false; bool _connected = false; bool _front = true;
   bool _localVideoExpanded = false;
+  bool _isInPip = false;
   String _callStatus = 'Starting call...';
   String? _turnDiagnostic;
   StreamSubscription? _callSub; StreamSubscription? _candSub;
@@ -6295,6 +6298,11 @@ class _CallScreenState extends State<CallScreen> {
   @override
   void initState() {
     super.initState();
+    _callPipChannel.setMethodCallHandler((call) async {
+      if (call.method == 'pipChanged' && mounted) {
+        setState(() => _isInPip = call.arguments == true);
+      }
+    });
     // Keep the display awake while the in-call screen is visible.
     _enableCallScreenWakeLock();
     _callTimeout = Timer(const Duration(seconds: 45), () async {
@@ -6710,6 +6718,23 @@ class _CallScreenState extends State<CallScreen> {
     }
   }
 
+  Future<void> _minimizeCall() async {
+    if (!_connected || _ending) return;
+    try {
+      final entered = await _callPipChannel.invokeMethod<bool>('enterPip');
+      if (entered != true && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Picture-in-picture is not available. Check Android app picture-in-picture permission.')),
+        );
+      }
+    } catch (e) {
+      debugPrint('Could not minimize call into picture-in-picture: $e');
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not minimize call: $e')),
+      );
+    }
+  }
+
   Future<void> _toggleMute() async {
     _localStream?.getAudioTracks().forEach((t) => t.enabled = _muted);
     setState(() => _muted = !_muted);
@@ -7065,16 +7090,33 @@ class _CallScreenState extends State<CallScreen> {
     _callSub?.cancel(); _candSub?.cancel();
     _pc?.close(); _localStream?.dispose(); _local.dispose(); _remote.dispose();
     _inCallMsgController.dispose();
+    _callPipChannel.setMethodCallHandler(null);
     super.dispose();
   }
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return PopScope<void>(
+      canPop: !_connected || _ending,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop && _connected && !_ending) {
+          unawaited(_minimizeCall());
+        }
+      },
+      child: Scaffold(
       backgroundColor: Colors.black,
       body: SafeArea(
         child: Stack(
           children: [
-            if (widget.isVideo)
+            if (_isInPip)
+              Positioned.fill(
+                child: widget.isVideo
+                    ? RTCVideoView(_remote, mirror: false)
+                    : Center(child: CircleAvatar(
+                        radius: 38,
+                        child: Text(widget.otherName.isNotEmpty ? widget.otherName[0].toUpperCase() : '?', style: const TextStyle(fontSize: 28)),
+                      )),
+              ),
+            if (!_isInPip && widget.isVideo)
               Positioned.fill(
                 child: GestureDetector(
                   onTap: () => setState(() => _localVideoExpanded = !_localVideoExpanded),
@@ -7084,7 +7126,7 @@ class _CallScreenState extends State<CallScreen> {
                   ),
                 ),
               )
-            else
+            else if (!_isInPip)
               Positioned.fill(
                 child: Center(child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
                   CircleAvatar(radius: 60, child: Text(widget.otherName[0].toUpperCase(), style: const TextStyle(fontSize: 40))),
@@ -7093,7 +7135,7 @@ class _CallScreenState extends State<CallScreen> {
                   Text(_callStatus, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70)),
                 ])),
               ),
-            if (widget.isVideo)
+            if (!_isInPip && widget.isVideo)
               Positioned(
                 top: 16, right: 16, width: 120, height: 170,
                 child: GestureDetector(
@@ -7123,7 +7165,7 @@ class _CallScreenState extends State<CallScreen> {
                   ),
                 ),
               ),
-            if (widget.isVideo) Positioned(
+            if (!_isInPip && widget.isVideo) Positioned(
               top: 16, left: 16, right: 150,
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
@@ -7131,12 +7173,20 @@ class _CallScreenState extends State<CallScreen> {
                 child: Text(_callStatus, style: const TextStyle(color: Colors.white, fontSize: 12)),
               ),
             ),
-            if (_showInCallChat)
+            if (!_isInPip && _showInCallChat)
               Positioned(
                 left: 12, right: 12, bottom: 104, height: 260,
                 child: _buildInCallChatPanel(),
               ),
-            Positioned(bottom: 30, left: 0, right: 0, child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+            if (!_isInPip)
+              Positioned(bottom: 30, left: 0, right: 0, child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+              FloatingActionButton.small(
+                heroTag: 'in_call_minimize_${widget.callId}',
+                tooltip: 'Minimize call',
+                backgroundColor: Colors.grey.shade800,
+                onPressed: _connected ? _minimizeCall : null,
+                child: const Icon(Icons.picture_in_picture_alt, color: Colors.white),
+              ),
               FloatingActionButton.small(
                 heroTag: 'in_call_group_${widget.callId}',
                 tooltip: 'Add people to this call',
@@ -7156,11 +7206,12 @@ class _CallScreenState extends State<CallScreen> {
               ),
               FloatingActionButton(backgroundColor: _muted ? Colors.white : Colors.grey.shade800, onPressed: _toggleMute, child: Icon(_muted ? Icons.mic_off : Icons.mic, color: _muted ? Colors.black : Colors.white)),
               FloatingActionButton(backgroundColor: _speaker ? Colors.white : Colors.grey.shade800, onPressed: _toggleSpeaker, child: Icon(Icons.volume_up, color: _speaker ? Colors.black : Colors.white)),
-              if (widget.isVideo) FloatingActionButton(backgroundColor: Colors.grey.shade800, onPressed: _switchCamera, child: const Icon(Icons.switch_camera, color: Colors.white)),
+              if (!_isInPip && widget.isVideo) FloatingActionButton(backgroundColor: Colors.grey.shade800, onPressed: _switchCamera, child: const Icon(Icons.switch_camera, color: Colors.white)),
               FloatingActionButton(backgroundColor: Colors.red, onPressed: _endCall, child: const Icon(Icons.call_end, color: Colors.white)),
             ])),
           ],
         ),
+      ),
       ),
     );
   }
