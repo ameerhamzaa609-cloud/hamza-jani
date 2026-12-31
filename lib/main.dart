@@ -3842,12 +3842,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 builder: (context, profile) {
                   final p = profile.data?.data() ?? <String, dynamic>{};
                   final photo = (p['photoURL'] ?? p['photoUrl'] ?? p['avatarUrl'] ?? '').toString();
+                  final photoReady = photo.startsWith('http');
                   return CircleAvatar(
                     radius: 29,
                     backgroundColor: const Color(0xFF332A16),
-                    backgroundImage: photo.startsWith('http') ? NetworkImage(photo) : null,
-                    child: photo.startsWith('http') ? null : Text(other.isNotEmpty ? other[0].toUpperCase() : '?',
-                      style: const TextStyle(color: Color(0xFFD4AF37), fontSize: 21, fontWeight: FontWeight.bold)),
+                    backgroundImage: photoReady ? NetworkImage(photo) : null,
+                    child: photoReady ? null : const Icon(Icons.person, color: Color(0xFFD4AF37), size: 29),
                   );
                 },
               ),
@@ -3857,8 +3857,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   builder: (context, profile) {
                     final p = profile.data?.data() ?? <String, dynamic>{};
                     final displayName = (p['displayName'] ?? '').toString().trim();
+                    final username = (p['username'] ?? '').toString().trim();
+                    final fallbackIsUid = otherUid.isNotEmpty &&
+                        (other == otherUid || (other.length >= 20 && !other.contains('@')));
                     final safeName = displayName.isNotEmpty && displayName != otherUid
-                        ? displayName : other;
+                        ? displayName
+                        : username.isNotEmpty && username != otherUid
+                            ? username
+                            : fallbackIsUid ? 'Contact' : other;
                     return Text(safeName, maxLines: 1, overflow: TextOverflow.ellipsis,
                       style: TextStyle(color: Colors.white, fontWeight: unread > 0 ? FontWeight.w800 : FontWeight.w600, fontSize: 16));
                   },
@@ -4917,7 +4923,10 @@ class _ChatScreenState extends State<ChatScreen> {
         title: FutureBuilder<String>(
           future: _otherUidFuture,
           builder: (context, uidSnapshot) {
-            if (!uidSnapshot.hasData) return Text(widget.otherName);
+            if (!uidSnapshot.hasData) {
+              final nameLooksLikeUid = widget.otherName.trim().length >= 20 && !widget.otherName.contains('@');
+              return Text(nameLooksLikeUid ? 'Contact' : widget.otherName);
+            }
             return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
               stream: FirebaseFirestore.instance.collection('publicProfiles')
                   .doc(uidSnapshot.data!).snapshots(),
@@ -4938,10 +4947,14 @@ class _ChatScreenState extends State<ChatScreen> {
                     : lastSeenDate != null
                         ? 'Last seen ${MaterialLocalizations.of(context).formatFullDate(lastSeenDate)} at ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(lastSeenDate))}'
                         : 'Offline';
-                final displayName = ((profile?['displayName'] ?? '').toString().trim().isNotEmpty &&
-                        (profile?['displayName'] ?? '').toString().trim() != uidSnapshot.data)
-                    ? (profile?['displayName'] ?? widget.otherName).toString()
-                    : widget.otherName;
+                final profileDisplayName = (profile?['displayName'] ?? '').toString().trim();
+                final profileUsername = (profile?['username'] ?? '').toString().trim();
+                final fallbackLooksLikeUid = widget.otherName.trim().length >= 20 && !widget.otherName.contains('@');
+                final displayName = profileDisplayName.isNotEmpty && profileDisplayName != uidSnapshot.data
+                    ? profileDisplayName
+                    : profileUsername.isNotEmpty && profileUsername != uidSnapshot.data
+                        ? profileUsername
+                        : fallbackLooksLikeUid ? 'Contact' : widget.otherName;
                 final photoUrl = (profile?['photoUrl'] ?? profile?['photoURL'] ?? profile?['avatarUrl'] ?? '').toString().trim();
                 return InkWell(
                   borderRadius: BorderRadius.circular(8),
@@ -5642,16 +5655,6 @@ class ProfileHubScreen extends StatelessWidget {
           children: [
             Row(children: [
               const Spacer(),
-              OutlinedButton.icon(
-                onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => SettingsScreen(myName: myName))),
-                icon: const Icon(Icons.add_circle_outline, color: Color(0xFF25D366)),
-                label: const Text('Account', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                style: OutlinedButton.styleFrom(
-                  backgroundColor: cardColor, side: const BorderSide(color: Color(0xFF333333)),
-                  shape: const StadiumBorder(), padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-                ),
-              ),
-              const SizedBox(width: 10),
               IconButton(
                 tooltip: 'Settings',
                 onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => SettingsScreen(myName: myName))),
