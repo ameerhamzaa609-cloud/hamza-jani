@@ -3842,8 +3842,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 builder: (context, profile) {
                   final p = profile.data?.data() ?? <String, dynamic>{};
                   final photo = (p['photoURL'] ?? p['photoUrl'] ?? p['avatarUrl'] ?? '').toString();
-                  final otherLooksLikeUid = otherUid.isNotEmpty &&
-                      (other == otherUid || RegExp(r'^[A-Za-z0-9]{20,}
                 },
               ),
               title: Row(children: [
@@ -3854,7 +3852,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     final displayName = (p['displayName'] ?? '').toString().trim();
                     final username = (p['username'] ?? '').toString().trim();
                     final fallbackIsUid = otherUid.isNotEmpty &&
-                        (other == otherUid || RegExp(r'^[A-Za-z0-9]{20,}
+                        (other == otherUid || (other.length >= 20 && !other.contains('@')));
                       style: TextStyle(color: Colors.white, fontWeight: unread > 0 ? FontWeight.w800 : FontWeight.w600, fontSize: 16));
                   },
                 )),
@@ -4913,7 +4911,7 @@ class _ChatScreenState extends State<ChatScreen> {
           future: _otherUidFuture,
           builder: (context, uidSnapshot) {
             if (!uidSnapshot.hasData) {
-              final nameLooksLikeUid = RegExp(r'^[A-Za-z0-9]{20,}
+              final nameLooksLikeUid = widget.otherName.trim().length >= 20 && !widget.otherName.contains('@');
             return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
               stream: FirebaseFirestore.instance.collection('publicProfiles')
                   .doc(uidSnapshot.data!).snapshots(),
@@ -4936,7 +4934,7 @@ class _ChatScreenState extends State<ChatScreen> {
                         : 'Offline';
                 final profileDisplayName = (profile?['displayName'] ?? '').toString().trim();
                 final profileUsername = (profile?['username'] ?? '').toString().trim();
-                final fallbackLooksLikeUid = RegExp(r'^[A-Za-z0-9]{20,}
+                final fallbackLooksLikeUid = widget.otherName.trim().length >= 20 && !widget.otherName.contains('@');
                 final photoUrl = (profile?['photoUrl'] ?? profile?['photoURL'] ?? profile?['avatarUrl'] ?? '').toString().trim();
                 return InkWell(
                   borderRadius: BorderRadius.circular(8),
