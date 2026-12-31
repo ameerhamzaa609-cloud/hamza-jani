@@ -3842,6 +3842,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 builder: (context, profile) {
                   final p = profile.data?.data() ?? <String, dynamic>{};
                   final photo = (p['photoURL'] ?? p['photoUrl'] ?? p['avatarUrl'] ?? '').toString();
+                  final photoReady = photo.startsWith('http');
+                  return CircleAvatar(
+                    radius: 29,
+                    backgroundColor: const Color(0xFF332A16),
+                    backgroundImage: photoReady ? NetworkImage(photo) : null,
+                    child: photoReady ? null : const Icon(Icons.person, color: Color(0xFFD4AF37), size: 29),
+                  );
                 },
               ),
               title: Row(children: [
@@ -3853,6 +3860,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     final username = (p['username'] ?? '').toString().trim();
                     final fallbackIsUid = otherUid.isNotEmpty &&
                         (other == otherUid || (other.length >= 20 && !other.contains('@')));
+                    final safeName = displayName.isNotEmpty && displayName != otherUid
+                        ? displayName
+                        : username.isNotEmpty && username != otherUid
+                            ? username
+                            : fallbackIsUid ? 'Contact' : other;
+                    return Text(safeName, maxLines: 1, overflow: TextOverflow.ellipsis,
                       style: TextStyle(color: Colors.white, fontWeight: unread > 0 ? FontWeight.w800 : FontWeight.w600, fontSize: 16));
                   },
                 )),
@@ -4912,6 +4925,8 @@ class _ChatScreenState extends State<ChatScreen> {
           builder: (context, uidSnapshot) {
             if (!uidSnapshot.hasData) {
               final nameLooksLikeUid = widget.otherName.trim().length >= 20 && !widget.otherName.contains('@');
+              return Text(nameLooksLikeUid ? 'Contact' : widget.otherName);
+            }
             return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
               stream: FirebaseFirestore.instance.collection('publicProfiles')
                   .doc(uidSnapshot.data!).snapshots(),
@@ -4935,6 +4950,11 @@ class _ChatScreenState extends State<ChatScreen> {
                 final profileDisplayName = (profile?['displayName'] ?? '').toString().trim();
                 final profileUsername = (profile?['username'] ?? '').toString().trim();
                 final fallbackLooksLikeUid = widget.otherName.trim().length >= 20 && !widget.otherName.contains('@');
+                final displayName = profileDisplayName.isNotEmpty && profileDisplayName != uidSnapshot.data
+                    ? profileDisplayName
+                    : profileUsername.isNotEmpty && profileUsername != uidSnapshot.data
+                        ? profileUsername
+                        : fallbackLooksLikeUid ? 'Contact' : widget.otherName;
                 final photoUrl = (profile?['photoUrl'] ?? profile?['photoURL'] ?? profile?['avatarUrl'] ?? '').toString().trim();
                 return InkWell(
                   borderRadius: BorderRadius.circular(8),
