@@ -14,6 +14,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'group_call_screen.dart';
 import 'package:cloud_functions/cloud_functions.dart';
+import 'linked_devices_screen.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:image_picker/image_picker.dart' as img;
 import 'package:http/http.dart' as http;
@@ -5775,7 +5776,7 @@ class ProfileHubScreen extends StatelessWidget {
             _profileGroup([
               row(Icons.near_me_outlined, 'Live location', trailing: 'None', onTap: () => comingSoon('Live location')),
               const Divider(height: 1, indent: 70, endIndent: 18, color: Color(0xFF333333)),
-              row(Icons.devices_outlined, 'Linked devices', trailing: 'None', onTap: () => comingSoon('Linked devices')),
+              row(Icons.devices_outlined, 'Linked devices', trailing: 'Manage', onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const LinkedDevicesScreen()))),
             ]),
             const SizedBox(height: 18),
             _profileGroup([
