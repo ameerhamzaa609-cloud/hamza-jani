@@ -26,8 +26,8 @@ npm run dev
 
 ## Pairing flow
 
-1. Browser calls `startWebPairing` and renders the returned one-time QR payload.
-2. Phone scans the QR and calls `approveWebPairing` while signed in.
-3. Browser polls `completeWebPairing`, then signs in with the returned custom token.
+1. Browser calls `startWebPairing` and keeps its one-time secret in browser memory.
+2. The QR contains only the random pairing ID; the signed-in phone scans it and approves the request.
+3. Browser proves possession of its private secret to `completeWebPairing`, then signs in with the returned custom token.
 
 Do not deploy functions or Firestore rules until the emulator security tests and abuse protections have been reviewed. Calls and chat sync remain later steps.
