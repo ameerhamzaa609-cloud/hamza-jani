@@ -6011,17 +6011,17 @@ class _ScanWebDeviceScreenState extends State<_ScanWebDeviceScreen> {
   }
 
   void _onDetect(BarcodeCapture capture) {
-    if (_processing || capture.barcodes.isEmpty) return;
+    if (!mounted || _processing || capture.barcodes.isEmpty) return;
     final raw = capture.barcodes.first.rawValue;
     if (raw == null || raw.isEmpty) return;
-    _approveScannedCode(raw);
+    unawaited(_approveScannedCode(raw));
   }
 
   Future<void> _approveScannedCode(String raw) async {
-    if (_processing) return;
+    if (!mounted || _processing) return;
     setState(() => _processing = true);
-    await _controller.stop();
     try {
+      await _controller.stop();
       final decoded = jsonDecode(raw);
       if (decoded is! Map ||
           decoded['v'] != 1 ||
@@ -6061,12 +6061,12 @@ class _ScanWebDeviceScreenState extends State<_ScanWebDeviceScreen> {
       });
       if (mounted) Navigator.of(context).pop(true);
     } on FirebaseFunctionsException catch (error) {
-      _showScanError(error.message ?? 'This QR code could not be approved.');
+      await _showScanError(error.message ?? 'This QR code could not be approved.');
     } catch (error) {
       final message = error is FormatException
           ? error.message
           : 'Could not link this computer. Please scan a new QR code.';
-      _showScanError(message);
+      await _showScanError(message);
     }
   }
 
