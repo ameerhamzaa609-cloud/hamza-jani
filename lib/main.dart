@@ -26,6 +26,7 @@ import 'package:google_mlkit_language_id/google_mlkit_language_id.dart';
 import 'package:google_mlkit_translation/google_mlkit_translation.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
 
 
 // ===== HAMZA JANI - CLOUDINARY =====
@@ -5775,7 +5776,7 @@ class ProfileHubScreen extends StatelessWidget {
             _profileGroup([
               row(Icons.near_me_outlined, 'Live location', trailing: 'None', onTap: () => comingSoon('Live location')),
               const Divider(height: 1, indent: 70, endIndent: 18, color: Color(0xFF333333)),
-              row(Icons.devices_outlined, 'Linked devices', trailing: 'None', onTap: () => comingSoon('Linked devices')),
+              row(Icons.devices_outlined, 'Linked devices', onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const LinkedDevicesScreen()))),
             ]),
             const SizedBox(height: 18),
             _profileGroup([
@@ -5815,6 +5816,323 @@ class ProfileHubScreen extends StatelessWidget {
 }
 
 // ===== PROFILE =====
+
+class LinkedDevicesScreen extends StatefulWidget {
+  const LinkedDevicesScreen({super.key});
+
+  @override
+  State<LinkedDevicesScreen> createState() => _LinkedDevicesScreenState();
+}
+
+class _LinkedDevicesScreenState extends State<LinkedDevicesScreen> {
+  User? get _user => FirebaseAuth.instance.currentUser;
+
+  Future<void> _scanDevice() async {
+    final approved = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => const _ScanWebDeviceScreen()),
+    );
+    if (!mounted) return;
+    if (approved == true) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Computer linked successfully.')),
+      );
+    }
+  }
+
+  Future<void> _revokeDevice(String deviceId, String label) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Unlink this computer?'),
+        content: Text('${label} will no longer be able to access your Hamza Jani account.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Unlink'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+    try {
+      await FirebaseFunctions.instance.httpsCallable('revokeWebDevice').call({
+        'deviceId': deviceId,
+      });
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Computer unlinked.')),
+      );
+    } on FirebaseFunctionsException catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(error.message ?? 'Could not unlink this computer.')),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not unlink this computer. Please try again.')),
+      );
+    }
+  }
+
+  String _dateLabel(dynamic value) {
+    if (value is! Timestamp) return 'Date unavailable';
+    final date = value.toDate().toLocal();
+    final two = (int n) => n.toString().padLeft(2, '0');
+    return '${date.year}-${two(date.month)}-${two(date.day)} ${two(date.hour)}:${two(date.minute)}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final user = _user;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Linked devices')),
+      body: user == null
+          ? const Center(child: Text('Please sign in again.'))
+          : Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 18, 18, 10),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: _scanDevice,
+                      icon: const Icon(Icons.qr_code_scanner),
+                      label: const Text('Link a device'),
+                    ),
+                  ),
+                ),
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(20, 4, 20, 16),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      'Computers linked to your account',
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                    stream: FirebaseFirestore.instance
+                        .collection('linkedDevices')
+                        .where('uid', isEqualTo: user.uid)
+                        .snapshots(),
+                    builder: (context, snapshot) {
+                      if (snapshot.hasError) {
+                        return const Center(child: Text('Could not load linked devices.'));
+                      }
+                      if (snapshot.connectionState == ConnectionState.waiting) {
+                        return const Center(child: CircularProgressIndicator());
+                      }
+                      final docs = snapshot.data?.docs ?? [];
+                      if (docs.isEmpty) {
+                        return const Center(
+                          child: Padding(
+                            padding: EdgeInsets.all(28),
+                            child: Text(
+                              'No computers linked yet. Choose “Link a device” to scan the QR code on your computer.',
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                        );
+                      }
+                      return ListView.separated(
+                        itemCount: docs.length,
+                        separatorBuilder: (_, __) => const Divider(height: 1),
+                        itemBuilder: (context, index) {
+                          final doc = docs[index];
+                          final data = doc.data();
+                          final label = (data['label'] ?? 'Web browser').toString();
+                          final active = data['status'] == 'active';
+                          return ListTile(
+                            leading: Icon(
+                              Icons.desktop_windows_outlined,
+                              color: active ? Theme.of(context).colorScheme.primary : Colors.grey,
+                            ),
+                            title: Text(label),
+                            subtitle: Text(
+                              '${active ? 'Linked' : 'Unlinked'} · ${_dateLabel(data['createdAt'])}',
+                            ),
+                            trailing: active
+                                ? TextButton(
+                                    onPressed: () => _revokeDevice(doc.id, label),
+                                    child: const Text('Unlink'),
+                                  )
+                                : const Text('Revoked'),
+                          );
+                        },
+                      );
+                    },
+                  ),
+                ),
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(20, 8, 20, 20),
+                  child: Text(
+                    'Only approve computers you trust. You can unlink a computer here at any time.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12, color: Colors.grey),
+                  ),
+                ),
+              ],
+            ),
+    );
+  }
+}
+
+class _ScanWebDeviceScreen extends StatefulWidget {
+  const _ScanWebDeviceScreen();
+
+  @override
+  State<_ScanWebDeviceScreen> createState() => _ScanWebDeviceScreenState();
+}
+
+class _ScanWebDeviceScreenState extends State<_ScanWebDeviceScreen> {
+  late final MobileScannerController _controller;
+  bool _processing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = MobileScannerController(
+      formats: const [BarcodeFormat.qrCode],
+    );
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _onDetect(BarcodeCapture capture) {
+    if (!mounted || _processing || capture.barcodes.isEmpty) return;
+    final raw = capture.barcodes.first.rawValue;
+    if (raw == null || raw.isEmpty) return;
+    unawaited(_approveScannedCode(raw));
+  }
+
+  Future<void> _approveScannedCode(String raw) async {
+    if (!mounted || _processing) return;
+    setState(() => _processing = true);
+    try {
+      await _controller.stop();
+      if (!mounted) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map ||
+          decoded['v'] != 1 ||
+          decoded['pairingId'] is! String) {
+        throw const FormatException('This is not a Hamza Jani linking QR code.');
+      }
+      final deviceLabel = decoded['deviceLabel'] is String
+          ? (decoded['deviceLabel'] as String).trim()
+          : 'Web browser';
+      final safeDeviceLabel = deviceLabel.isEmpty ? 'Web browser' : deviceLabel;
+
+      final confirm = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Link this computer?'),
+          content: Text(
+            'Approve linking ${safeDeviceLabel} only if this is your computer and you started the linking process.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Approve'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted) return;
+      if (confirm != true) {
+        setState(() => _processing = false);
+        await _controller.start();
+        return;
+      }
+
+      await FirebaseFunctions.instance.httpsCallable('approveWebPairing').call({
+        'pairingId': decoded['pairingId'],
+        'deviceLabel': safeDeviceLabel,
+      });
+      if (mounted) Navigator.of(context).pop(true);
+    } on FirebaseFunctionsException catch (error) {
+      await _showScanError(error.message ?? 'This QR code could not be approved.');
+    } catch (error) {
+      final message = error is FormatException
+          ? error.message
+          : 'Could not link this computer. Please scan a new QR code.';
+      await _showScanError(message);
+    }
+  }
+
+  Future<void> _showScanError(String message) async {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+    setState(() => _processing = false);
+    await _controller.start();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Scan QR code')),
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          MobileScanner(
+            controller: _controller,
+            onDetect: _onDetect,
+          ),
+          IgnorePointer(
+            child: Center(
+              child: Container(
+                width: 260,
+                height: 260,
+                decoration: BoxDecoration(
+                  border: Border.all(color: Colors.white, width: 4),
+                  borderRadius: BorderRadius.circular(22),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            left: 24,
+            right: 24,
+            bottom: 36,
+            child: Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: Colors.black.withOpacity(0.72),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Text(
+                _processing
+                    ? 'Checking QR code…'
+                    : 'Point your camera at the QR code shown on Hamza Jani Web.',
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class ProfileScreen extends StatefulWidget {
   final String myName;
   const ProfileScreen({super.key, required this.myName});
