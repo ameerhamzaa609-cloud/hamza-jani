@@ -2,7 +2,15 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() {
-      return request.auth != null;
+      return request.auth != null
+        && (
+          !('webDeviceId' in request.auth.token)
+          || (
+            exists(/databases/$(database)/documents/linkedDevices/$(request.auth.token.webDeviceId))
+            && get(/databases/$(database)/documents/linkedDevices/$(request.auth.token.webDeviceId)).data.uid == request.auth.uid
+            && get(/databases/$(database)/documents/linkedDevices/$(request.auth.token.webDeviceId)).data.status == 'active'
+          )
+        );
     }
 
     function isUidParticipant(data) {
@@ -356,6 +364,18 @@ service cloud.firestore {
         && request.resource.data.createdByUid == request.auth.uid;
       allow delete: if signedIn()
         && resource.data.createdByUid == request.auth.uid;
+    }
+    // Linked-device records are written only by trusted Cloud Functions.
+    // A revoked device fails signedIn() on protected collections.
+    match /linkedDevices/{deviceId} {
+      allow get, list: if request.auth != null
+        && resource.data.uid == request.auth.uid;
+      allow create, update, delete: if false;
+    }
+
+    // Pairing challenges are private backend state, never client-readable.
+    match /webPairings/{pairingId} {
+      allow read, write: if false;
     }
   }
 }
