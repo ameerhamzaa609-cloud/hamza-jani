@@ -23,7 +23,7 @@ function matchesSecret(value, storedHex) {
 
 function cleanLabel(value) {
   if (typeof value !== "string") return "Web browser";
-  const label = value.replace(/[\\u0000-\\u001f\\u007f]/g, "").trim().slice(0, 80);
+  const label = value.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 80);
   return label || "Web browser";
 }
 
