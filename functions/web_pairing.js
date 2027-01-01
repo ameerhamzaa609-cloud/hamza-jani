@@ -11,6 +11,19 @@ const START_RATE_LIMIT = 6;
 
 // Persist a small per-IP counter so parallel function instances share the limit.
 // Only a one-way hash of the client IP is stored; the raw address is not retained.
+async function cleanupExpiredPairingData(db) {
+  const cutoff = Timestamp.fromMillis(Date.now());
+  const [expiredPairings, expiredLimits] = await Promise.all([
+    db.collection("webPairings").where("expiresAt", "<=", cutoff).limit(10).get(),
+    db.collection("webPairingRateLimits").where("expiresAt", "<=", cutoff).limit(10).get(),
+  ]);
+  if (expiredPairings.empty && expiredLimits.empty) return;
+  const batch = db.batch();
+  for (const snapshot of expiredPairings.docs) batch.delete(snapshot.ref);
+  for (const snapshot of expiredLimits.docs) batch.delete(snapshot.ref);
+  await batch.commit();
+}
+
 async function enforceStartRateLimit(request) {
   const ip = request.rawRequest?.ip;
   if (typeof ip !== "string" || !ip.trim()) {
@@ -70,6 +83,7 @@ function cleanLabel(value) {
  */
 exports.startWebPairing = onCall(async (request) => {
   await enforceStartRateLimit(request);
+  await cleanupExpiredPairingData(getFirestore());
   const pairingId = randomUUID();
   const pairingSecret = randomBytes(32).toString("base64url");
   const expiresAt = Timestamp.fromMillis(Date.now() + PAIRING_TTL_MS);
