@@ -6,6 +6,41 @@ const { getAuth } = require("firebase-admin/auth");
 // Keep QR challenges brief; approval and exchange are each single-use.
 const PAIRING_TTL_MS = 3 * 60 * 1000;
 
+const START_RATE_WINDOW_MS = 10 * 60 * 1000;
+const START_RATE_LIMIT = 6;
+
+// Persist a small per-IP counter so parallel function instances share the limit.
+// Only a one-way hash of the client IP is stored; the raw address is not retained.
+async function enforceStartRateLimit(request) {
+  const ip = request.rawRequest?.ip;
+  if (typeof ip !== "string" || !ip.trim()) {
+    throw new HttpsError("failed-precondition", "Could not verify this connection. Please try again.");
+  }
+  const ipKey = createHash("sha256").update(ip.trim()).digest("hex");
+  const db = getFirestore();
+  const ref = db.collection("webPairingRateLimits").doc(ipKey);
+  const now = Date.now();
+
+  await db.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(ref);
+    const data = snapshot.exists ? snapshot.data() : {};
+    const startedAt = data.windowStartedAt instanceof Timestamp
+      ? data.windowStartedAt.toMillis()
+      : 0;
+    const inWindow = startedAt > 0 && now - startedAt < START_RATE_WINDOW_MS;
+    const count = inWindow && Number.isInteger(data.count) ? data.count : 0;
+    if (count >= START_RATE_LIMIT) {
+      throw new HttpsError("resource-exhausted", "Too many QR requests. Please wait a few minutes and try again.");
+    }
+    const windowStartedAt = inWindow ? data.windowStartedAt : Timestamp.fromMillis(now);
+    transaction.set(ref, {
+      count: count + 1,
+      windowStartedAt,
+      expiresAt: Timestamp.fromMillis(now + 24 * 60 * 60 * 1000),
+    });
+  });
+}
+
 function hashSecret(value) {
   return createHash("sha256").update(value, "utf8").digest();
 }
@@ -34,6 +69,7 @@ function cleanLabel(value) {
  * only its SHA-256 digest is stored in Firestore.
  */
 exports.startWebPairing = onCall(async (request) => {
+  await enforceStartRateLimit(request);
   const pairingId = randomUUID();
   const pairingSecret = randomBytes(32).toString("base64url");
   const expiresAt = Timestamp.fromMillis(Date.now() + PAIRING_TTL_MS);
