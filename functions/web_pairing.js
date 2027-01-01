@@ -50,8 +50,8 @@ exports.startWebPairing = onCall(async (request) => {
 
 /** Approve a pending browser from the signed-in phone account. */
 exports.approveWebPairing = onCall(async (request) => {
-  if (!request.auth) {
-    throw new HttpsError("unauthenticated", "Sign in on your phone to approve this computer.");
+  if (!request.auth || ("webDeviceId" in request.auth.token)) {
+    throw new HttpsError("unauthenticated", "Approve this computer from your signed-in phone.");
   }
   const pairingId = typeof request.data?.pairingId === "string" ? request.data.pairingId : "";
   if (!/^[0-9a-f-]{36}$/i.test(pairingId)) {
@@ -138,8 +138,8 @@ exports.completeWebPairing = onCall(async (request) => {
 
 /** Revoke only a linked browser owned by the caller. */
 exports.revokeWebDevice = onCall(async (request) => {
-  if (!request.auth) {
-    throw new HttpsError("unauthenticated", "Sign in to manage linked devices.");
+  if (!request.auth || ("webDeviceId" in request.auth.token)) {
+    throw new HttpsError("unauthenticated", "Manage linked devices from your signed-in phone.");
   }
   const deviceId = typeof request.data?.deviceId === "string" ? request.data.deviceId : "";
   if (!/^[0-9a-f-]{36}$/i.test(deviceId)) {
