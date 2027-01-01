@@ -3,6 +3,7 @@ const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { getFirestore, Timestamp, FieldValue } = require("firebase-admin/firestore");
 const { getAuth } = require("firebase-admin/auth");
 
+// Keep QR challenges brief; approval and exchange are each single-use.
 const PAIRING_TTL_MS = 3 * 60 * 1000;
 
 function hashSecret(value) {
