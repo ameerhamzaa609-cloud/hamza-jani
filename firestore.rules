@@ -377,5 +377,11 @@ service cloud.firestore {
     match /webPairings/{pairingId} {
       allow read, write: if false;
     }
+
+    // Rate-limit counters contain only a one-way client-IP hash.
+    // They are writable only by trusted Cloud Functions.
+    match /webPairingRateLimits/{rateLimitId} {
+      allow read, write: if false;
+    }
   }
 }
