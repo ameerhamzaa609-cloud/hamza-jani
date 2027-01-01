@@ -1,0 +1,33 @@
+# Hamza Jani Web
+
+This is a separate desktop-web workspace. It does not change the Flutter Android application.
+
+## Current status
+
+The desktop interface now includes a QR pairing client for the callable functions in the separate backend change. The browser can request a short-lived QR challenge, display it, poll for phone approval, and exchange the approved challenge for a device-scoped Firebase custom token.
+
+**End-to-end device linking is not ready yet:** the backend functions and Firestore rules must be deployed, a Firebase Web app must be registered and configured, and the phone app still needs its Linked devices scanner/approval screen. Chat and call sync are not connected.
+
+## Configure Firebase Web
+
+1. In Firebase Console, open project `hamza-jani-aa4e9`.
+2. Open Project settings -> General -> Your apps and register a **Web app**.
+3. Copy its web app settings into `.env.local` using `.env.example` as the template.
+4. Never put Firebase Admin credentials or private keys in browser code.
+
+## Run locally
+
+From this directory:
+
+```sh
+npm install
+npm run dev
+```
+
+## Pairing flow
+
+1. Browser calls `startWebPairing` and renders the returned one-time QR payload.
+2. Phone scans the QR and calls `approveWebPairing` while signed in.
+3. Browser polls `completeWebPairing`, then signs in with the returned custom token.
+
+Do not deploy functions or Firestore rules until the emulator security tests and abuse protections have been reviewed. Calls and chat sync remain later steps.
