@@ -126,7 +126,14 @@ exports.completeWebPairing = onCall(async (request) => {
   });
 
   const token = await getAuth().createCustomToken(uid, { webDeviceId: deviceId });
-  return { customToken: token, deviceId };
+  const profileSnapshot = await db.collection("publicProfiles").doc(uid).get();
+  const profile = profileSnapshot.data() || {};
+  const accountLabel = typeof profile.username === "string" && profile.username.trim()
+    ? `@${profile.username.trim().slice(0, 60)}`
+    : typeof profile.displayName === "string" && profile.displayName.trim()
+      ? profile.displayName.trim().slice(0, 60)
+      : `Account ${uid.slice(-6)}`;
+  return { customToken: token, deviceId, accountLabel };
 });
 
 /** Revoke only a linked browser owned by the caller. */
