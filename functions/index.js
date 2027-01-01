@@ -181,3 +181,7 @@ exports.findUserByEmail = onCall(
     };
   }
 );
+
+
+// Web browser pairing endpoints; existing functions remain unchanged.
+Object.assign(exports, require("./web_pairing"));
