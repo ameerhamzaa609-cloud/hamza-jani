@@ -1,6 +1,6 @@
 # Hamza Jani Web
 
-This is a separate desktop-web workspace. It does not change the Flutter Android application.
+This is a separate desktop-web workspace. The companion Android change is limited to connecting the existing Linked devices entry to the QR approval and device-management flow.
 
 ## Current status
 
@@ -28,6 +28,6 @@ npm run dev
 
 1. Browser calls `startWebPairing` and keeps its one-time secret in browser memory.
 2. The QR contains only the random pairing ID; the signed-in phone scans it and approves the request.
-3. Browser proves possession of its private secret to `completeWebPairing`, then signs in with the returned custom token.
+3. Browser proves possession of its private secret to `completeWebPairing` and displays the approved account for confirmation before signing in with the returned custom token.
 
 Do not deploy functions or Firestore rules until the emulator security tests and abuse protections have been reviewed. Calls and chat sync remain later steps.
