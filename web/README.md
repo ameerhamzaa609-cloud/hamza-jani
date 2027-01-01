@@ -34,4 +34,4 @@ npm run dev
 2. Phone scans the QR and calls `approveWebPairing` while signed in.
 3. Browser polls `completeWebPairing`, then signs in with the returned custom token.
 
-Do not deploy functions or Firestore rules until the emulator security tests and abuse protections have been reviewed. Calls and chat sync remain later steps.
+Pairing creation is currently rate-limited per client IP, and expired challenge/rate-limit records are cleaned opportunistically when a new QR request starts. App Check is not configured yet. Do not deploy functions or Firestore rules until the emulator security tests and remaining abuse protections have been reviewed. Calls and chat sync remain later steps.
