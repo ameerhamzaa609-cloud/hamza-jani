@@ -67,6 +67,7 @@ const status = document.querySelector("#pair-status");
 let pollingTimer;
 let expiryTimer;
 let activePairing = false;
+let pollInFlight = false;
 
 function setStatus(text, state = "waiting") {
   status.className = `status ${state}`;
@@ -144,6 +145,8 @@ async function startPairing() {
     button.textContent = "Waiting for approval…";
 
     const checkApproval = async () => {
+      if (pollInFlight) return;
+      pollInFlight = true;
       try {
         const response = await complete({ pairingId, pairingSecret });
         const customToken = response.data?.customToken;
@@ -160,6 +163,8 @@ async function startPairing() {
       } catch (error) {
         if (error?.code === "functions/failed-precondition") return;
         throw error;
+      } finally {
+        pollInFlight = false;
       }
     };
 
