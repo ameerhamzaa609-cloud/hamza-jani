@@ -6025,8 +6025,7 @@ class _ScanWebDeviceScreenState extends State<_ScanWebDeviceScreen> {
       final decoded = jsonDecode(raw);
       if (decoded is! Map ||
           decoded['v'] != 1 ||
-          decoded['pairingId'] is! String ||
-          decoded['pairingSecret'] is! String) {
+          decoded['pairingId'] is! String) {
         throw const FormatException('This is not a Hamza Jani linking QR code.');
       }
 
@@ -6058,7 +6057,6 @@ class _ScanWebDeviceScreenState extends State<_ScanWebDeviceScreen> {
 
       await FirebaseFunctions.instance.httpsCallable('approveWebPairing').call({
         'pairingId': decoded['pairingId'],
-        'pairingSecret': decoded['pairingSecret'],
         'deviceLabel': 'Hamza Jani on Android',
       });
       if (mounted) Navigator.of(context).pop(true);
