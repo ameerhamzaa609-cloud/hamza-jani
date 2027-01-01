@@ -5845,7 +5845,7 @@ class _LinkedDevicesScreenState extends State<LinkedDevicesScreen> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Unlink this computer?'),
-        content: Text('\${label} will no longer be able to access your Hamza Jani account.'),
+        content: Text('${label} will no longer be able to access your Hamza Jani account.'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
@@ -5884,7 +5884,7 @@ class _LinkedDevicesScreenState extends State<LinkedDevicesScreen> {
     if (value is! Timestamp) return 'Date unavailable';
     final date = value.toDate().toLocal();
     final two = (int n) => n.toString().padLeft(2, '0');
-    return '\${date.year}-\${two(date.month)}-\${two(date.day)} \${two(date.hour)}:\${two(date.minute)}';
+    return '${date.year}-${two(date.month)}-${two(date.day)} ${two(date.hour)}:${two(date.minute)}';
   }
 
   @override
@@ -5957,7 +5957,7 @@ class _LinkedDevicesScreenState extends State<LinkedDevicesScreen> {
                             ),
                             title: Text(label),
                             subtitle: Text(
-                              '\${active ? 'Linked' : 'Unlinked'} · \${_dateLabel(data['createdAt'])}',
+                              '${active ? 'Linked' : 'Unlinked'} · ${_dateLabel(data['createdAt'])}',
                             ),
                             trailing: active
                                 ? TextButton(
@@ -6111,7 +6111,7 @@ class _ScanWebDeviceScreenState extends State<_ScanWebDeviceScreen> {
             child: Container(
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.72),
+                color: Colors.black.withOpacity(0.72),
                 borderRadius: BorderRadius.circular(14),
               ),
               child: Text(
