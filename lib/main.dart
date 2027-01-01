@@ -6022,6 +6022,7 @@ class _ScanWebDeviceScreenState extends State<_ScanWebDeviceScreen> {
     setState(() => _processing = true);
     try {
       await _controller.stop();
+      if (!mounted) return;
       final decoded = jsonDecode(raw);
       if (decoded is! Map ||
           decoded['v'] != 1 ||
@@ -6053,8 +6054,9 @@ class _ScanWebDeviceScreenState extends State<_ScanWebDeviceScreen> {
           ],
         ),
       );
+      if (!mounted) return;
       if (confirm != true) {
-        if (mounted) setState(() => _processing = false);
+        setState(() => _processing = false);
         await _controller.start();
         return;
       }
