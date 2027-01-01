@@ -60,8 +60,6 @@ exports.approveWebPairing = onCall(async (request) => {
 
   const db = getFirestore();
   const pairingRef = db.collection("webPairings").doc(pairingId);
-  const deviceId = randomUUID();
-  const deviceRef = db.collection("linkedDevices").doc(deviceId);
 
   await db.runTransaction(async (transaction) => {
     const pairing = await transaction.get(pairingRef);
@@ -72,29 +70,18 @@ exports.approveWebPairing = onCall(async (request) => {
       throw new HttpsError("failed-precondition", "This QR code has expired or was already used.");
     }
 
-    transaction.create(deviceRef, {
-      uid: request.auth.uid,
-      status: "active",
-      label: cleanLabel(request.data?.deviceLabel),
-      createdAt: FieldValue.serverTimestamp(),
-      lastSeenAt: FieldValue.serverTimestamp(),
-    });
     transaction.update(pairingRef, {
       status: "approved",
       uid: request.auth.uid,
-      deviceId,
+      label: cleanLabel(request.data?.deviceLabel),
       approvedAt: FieldValue.serverTimestamp(),
     });
   });
 
-  return { approved: true, deviceId };
+  return { approved: true };
 });
 
 /**
- * Exchange an approved one-time challenge for a Firebase custom token.
- * The token carries a device ID; Firestore rules check that linked-device
- * record on every signed-in request so revocation takes effect immediately.
- */
 exports.completeWebPairing = onCall(async (request) => {
   const pairingId = typeof request.data?.pairingId === "string" ? request.data.pairingId : "";
   const pairingSecret = typeof request.data?.pairingSecret === "string" ? request.data.pairingSecret : "";
@@ -104,8 +91,9 @@ exports.completeWebPairing = onCall(async (request) => {
 
   const db = getFirestore();
   const pairingRef = db.collection("webPairings").doc(pairingId);
+  const deviceId = randomUUID();
+  const deviceRef = db.collection("linkedDevices").doc(deviceId);
   let uid;
-  let deviceId;
 
   await db.runTransaction(async (transaction) => {
     const pairing = await transaction.get(pairingRef);
@@ -114,18 +102,21 @@ exports.completeWebPairing = onCall(async (request) => {
     if (data.status !== "approved" || !(data.expiresAt instanceof Timestamp) ||
         data.expiresAt.toMillis() <= Date.now() ||
         !matchesSecret(pairingSecret, data.secretHash) ||
-        typeof data.uid !== "string" || typeof data.deviceId !== "string") {
+        typeof data.uid !== "string") {
       throw new HttpsError("failed-precondition", "Approval is missing, expired, or already used.");
     }
-    const deviceRef = db.collection("linkedDevices").doc(data.deviceId);
-    const device = await transaction.get(deviceRef);
-    if (!device.exists || device.data().uid !== data.uid || device.data().status !== "active") {
-      throw new HttpsError("permission-denied", "This linked device is no longer active.");
-    }
+
     uid = data.uid;
-    deviceId = data.deviceId;
+    transaction.create(deviceRef, {
+      uid,
+      status: "active",
+      label: cleanLabel(data.label),
+      createdAt: FieldValue.serverTimestamp(),
+      lastSeenAt: FieldValue.serverTimestamp(),
+    });
     transaction.update(pairingRef, {
       status: "consumed",
+      deviceId,
       consumedAt: FieldValue.serverTimestamp(),
       secretHash: FieldValue.delete(),
     });
