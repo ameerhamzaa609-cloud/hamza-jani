@@ -6,7 +6,7 @@
     "node": "20"
   },
   "scripts": {
-    "lint": "node --check index.js"
+    "lint": "node --check index.js && node --check web_pairing.js"
   },
   "dependencies": {
     "firebase-admin": "^13.4.0",
