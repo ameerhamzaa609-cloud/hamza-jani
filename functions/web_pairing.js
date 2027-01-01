@@ -30,8 +30,8 @@ function cleanLabel(value) {
 
 /**
  * Create a short-lived, one-use QR pairing challenge.
- * The QR secret is returned only to the browser that created the challenge;
- * only its SHA-256 digest is stored in Firestore.
+ * The browser keeps the pairing secret privately and only its SHA-256 digest
+ * is stored in Firestore. The QR contains the random pairing ID, not this secret.
  */
 exports.startWebPairing = onCall(async (request) => {
   const pairingId = randomUUID();
@@ -54,8 +54,7 @@ exports.approveWebPairing = onCall(async (request) => {
     throw new HttpsError("unauthenticated", "Sign in on your phone to approve this computer.");
   }
   const pairingId = typeof request.data?.pairingId === "string" ? request.data.pairingId : "";
-  const pairingSecret = typeof request.data?.pairingSecret === "string" ? request.data.pairingSecret : "";
-  if (!/^[0-9a-f-]{36}$/i.test(pairingId) || pairingSecret.length < 32 || pairingSecret.length > 128) {
+  if (!/^[0-9a-f-]{36}$/i.test(pairingId)) {
     throw new HttpsError("invalid-argument", "This pairing code is invalid.");
   }
 
@@ -69,8 +68,7 @@ exports.approveWebPairing = onCall(async (request) => {
     if (!pairing.exists) throw new HttpsError("not-found", "Pairing request not found.");
     const data = pairing.data();
     if (data.status !== "pending" || !(data.expiresAt instanceof Timestamp) ||
-        data.expiresAt.toMillis() <= Date.now() ||
-        !matchesSecret(pairingSecret, data.secretHash)) {
+        data.expiresAt.toMillis() <= Date.now()) {
       throw new HttpsError("failed-precondition", "This QR code has expired or was already used.");
     }
 
