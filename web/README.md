@@ -6,7 +6,7 @@ This is a separate desktop-web workspace. It does not change the Flutter Android
 
 The desktop interface now includes a QR pairing client for the callable functions in the separate backend change. The browser can request a short-lived QR challenge, display it, poll for phone approval, and exchange the approved challenge for a device-scoped Firebase custom token.
 
-**End-to-end device linking is not ready yet:** the backend functions and Firestore rules must be deployed, a Firebase Web app must be registered and configured, and the phone app still needs its Linked devices scanner/approval screen. Chat and call sync are not connected.
+**End-to-end device linking is not ready yet:** the backend functions and Firestore rules must be deployed, a Firebase Web app must be registered and configured, and the phone-side QR scanner/approval screen is now implemented in the existing Linked devices entry in this branch. Chat and call sync are not connected.
 
 ## Configure Firebase Web
 
