@@ -44,6 +44,7 @@ app.innerHTML = `
               <p id="pair-message">Create a secure QR code, then approve it from Hamza Jani on your phone.</p>
               <span class="status" id="pair-status"><i></i> Ready to start</span>
               <button class="pair-button" id="pair-button" type="button">Generate QR code</button>
+              <button class="pair-cancel" id="cancel-pair-button" type="button" hidden>Cancel</button>
             </div>
           </div>
           <ol class="steps">
@@ -60,6 +61,7 @@ app.innerHTML = `
 `;
 
 const button = document.querySelector("#pair-button");
+const cancelButton = document.querySelector("#cancel-pair-button");
 const qrPanel = document.querySelector("#qr-panel");
 const title = document.querySelector("#pair-title");
 const message = document.querySelector("#pair-message");
@@ -68,6 +70,9 @@ let pollingTimer;
 let expiryTimer;
 let activePairing = false;
 let pollInFlight = false;
+let pendingCustomToken = null;
+let pendingAuth = null;
+let pendingAccountLabel = "";
 
 function setStatus(text, state = "waiting") {
   status.className = `status ${state}`;
@@ -104,6 +109,10 @@ function getFirebaseServices() {
 async function startPairing() {
   if (activePairing) return;
   activePairing = true;
+  pendingCustomToken = null;
+  pendingAuth = null;
+  pendingAccountLabel = "";
+  cancelButton.hidden = true;
   stopTimers();
   button.disabled = true;
   button.textContent = "Preparing QR code…";
@@ -126,7 +135,11 @@ async function startPairing() {
       throw new Error("The pairing request has already expired. Please try again.");
     }
 
-    const qrPayload = JSON.stringify({ v: 1, pairingId });
+    const userAgent = navigator.userAgent || "";
+    const deviceLabel = /Windows/i.test(userAgent) ? "Windows computer"
+      : /Mac OS|Macintosh/i.test(userAgent) ? "Mac computer"
+      : /Linux/i.test(userAgent) ? "Linux computer" : "Web browser";
+    const qrPayload = JSON.stringify({ v: 1, pairingId, deviceLabel });
     const imageUrl = await QRCode.toDataURL(qrPayload, {
       errorCorrectionLevel: "H",
       margin: 2,
@@ -152,13 +165,16 @@ async function startPairing() {
         const customToken = response.data?.customToken;
         if (!customToken) throw new Error("The pairing service did not return a login token.");
         stopTimers();
-        await signInWithCustomToken(auth, customToken);
-        title.textContent = "Computer linked";
-        message.textContent = "This browser is securely signed in. Chat syncing is the next development step.";
-        setStatus("Device linked", "success");
+        pendingCustomToken = customToken;
+        pendingAuth = auth;
+        pendingAccountLabel = response.data?.accountLabel || "your Hamza Jani account";
+        title.textContent = "Confirm the approved account";
+        message.textContent = `Your phone approved ${pendingAccountLabel}. Continue only if this is your account.`;
+        setStatus("Phone approved — confirmation needed");
         qrPanel.innerHTML = '<div class="qr-success">✓</div>';
-        button.textContent = "Create a new link";
+        button.textContent = "Confirm and link";
         button.disabled = false;
+        cancelButton.hidden = false;
         activePairing = false;
       } catch (error) {
         if (error?.code === "functions/failed-precondition") return;
@@ -199,4 +215,43 @@ function showError(error) {
   qrPanel.classList.remove("qr-ready");
 }
 
-button.addEventListener("click", startPairing);
+async function finishPairing() {
+  if (!pendingCustomToken || !pendingAuth) return;
+  button.disabled = true;
+  button.textContent = "Linking…";
+  try {
+    await signInWithCustomToken(pendingAuth, pendingCustomToken);
+    pendingCustomToken = null;
+    pendingAuth = null;
+    title.textContent = "Computer linked";
+    message.textContent = `This browser is linked to ${pendingAccountLabel}. Chat syncing is the next development step.`;
+    setStatus("Device linked", "success");
+    button.textContent = "Create a new link";
+    button.disabled = false;
+    cancelButton.hidden = true;
+  } catch (error) {
+    showError(error);
+  }
+}
+
+function cancelPendingLink() {
+  pendingCustomToken = null;
+  pendingAuth = null;
+  pendingAccountLabel = "";
+  stopTimers();
+  activePairing = false;
+  title.textContent = "Link a device";
+  message.textContent = "The account confirmation was cancelled. Generate a new QR code when ready.";
+  setStatus("Not linked");
+  qrPanel.innerHTML = '<div class="qr-inner"><span>HJ</span></div>';
+  qrPanel.classList.remove("qr-ready");
+  button.textContent = "Generate QR code";
+  button.disabled = false;
+  cancelButton.hidden = true;
+}
+
+button.addEventListener("click", () => {
+  if (pendingCustomToken) finishPairing();
+  else startPairing();
+});
+cancelButton.addEventListener("click", cancelPendingLink);
