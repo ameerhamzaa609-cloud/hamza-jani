@@ -126,7 +126,7 @@ async function startPairing() {
       throw new Error("The pairing request has already expired. Please try again.");
     }
 
-    const qrPayload = JSON.stringify({ v: 1, pairingId, pairingSecret });
+    const qrPayload = JSON.stringify({ v: 1, pairingId });
     const imageUrl = await QRCode.toDataURL(qrPayload, {
       errorCorrectionLevel: "H",
       margin: 2,
