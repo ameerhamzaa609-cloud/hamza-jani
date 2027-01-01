@@ -82,6 +82,9 @@ exports.approveWebPairing = onCall(async (request) => {
 });
 
 /**
+ * Exchange the browser-held one-time secret for a device-scoped Firebase token.
+ * The linked-device record is created only when the browser completes the exchange.
+ */
 exports.completeWebPairing = onCall(async (request) => {
   const pairingId = typeof request.data?.pairingId === "string" ? request.data.pairingId : "";
   const pairingSecret = typeof request.data?.pairingSecret === "string" ? request.data.pairingSecret : "";
