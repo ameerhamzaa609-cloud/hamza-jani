@@ -1,0 +1,33 @@
+name: Hamza Jani Web Pairing Backend Checks
+
+on:
+  push:
+    branches:
+      - "feature/hamza-jani-web-pairing-backend-2027-01-01"
+    paths:
+      - "functions/**"
+      - "firestore.rules"
+      - ".github/workflows/web-pairing-checks.yml"
+  pull_request:
+    paths:
+      - "functions/**"
+      - "firestore.rules"
+      - ".github/workflows/web-pairing-checks.yml"
+
+jobs:
+  functions-syntax:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: functions
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Check Cloud Functions JavaScript syntax
+        run: |
+          node --check index.js
+          node --check web_pairing.js
