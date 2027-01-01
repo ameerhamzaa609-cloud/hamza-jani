@@ -6028,14 +6028,18 @@ class _ScanWebDeviceScreenState extends State<_ScanWebDeviceScreen> {
           decoded['pairingId'] is! String) {
         throw const FormatException('This is not a Hamza Jani linking QR code.');
       }
+      final deviceLabel = decoded['deviceLabel'] is String
+          ? (decoded['deviceLabel'] as String).trim()
+          : 'Web browser';
+      final safeDeviceLabel = deviceLabel.isEmpty ? 'Web browser' : deviceLabel;
 
       final confirm = await showDialog<bool>(
         context: context,
         barrierDismissible: false,
         builder: (dialogContext) => AlertDialog(
           title: const Text('Link this computer?'),
-          content: const Text(
-            'Approve this request only if you started linking Hamza Jani on a computer you trust.',
+          content: Text(
+            'Approve linking ${safeDeviceLabel} only if this is your computer and you started the linking process.',
           ),
           actions: [
             TextButton(
@@ -6057,7 +6061,7 @@ class _ScanWebDeviceScreenState extends State<_ScanWebDeviceScreen> {
 
       await FirebaseFunctions.instance.httpsCallable('approveWebPairing').call({
         'pairingId': decoded['pairingId'],
-        'deviceLabel': 'Hamza Jani on Android',
+        'deviceLabel': safeDeviceLabel,
       });
       if (mounted) Navigator.of(context).pop(true);
     } on FirebaseFunctionsException catch (error) {
