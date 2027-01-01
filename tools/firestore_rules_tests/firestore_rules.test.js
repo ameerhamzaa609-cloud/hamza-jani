@@ -68,6 +68,15 @@ async function main() {
         createdByUid: 'alice',
         memberUids: ['alice'],
       });
+      await setDoc(doc(db, 'linkedDevices/device-alice-active'), {
+        uid: 'alice', status: 'active', label: 'Test browser',
+      });
+      await setDoc(doc(db, 'linkedDevices/device-alice-revoked'), {
+        uid: 'alice', status: 'revoked', label: 'Old browser',
+      });
+      await setDoc(doc(db, 'webPairings/pairing-private'), {
+        status: 'pending', secretHash: 'private-test-hash',
+      });
     });
 
     const alice = env.authenticatedContext('alice').firestore();
@@ -84,6 +93,27 @@ async function main() {
     const phoneUser = env.authenticatedContext('phone-user', {
       phone_number: '+971501234567',
     }).firestore();
+    const aliceWeb = env.authenticatedContext('alice', {
+      webDeviceId: 'device-alice-active',
+    }).firestore();
+    const revokedAliceWeb = env.authenticatedContext('alice', {
+      webDeviceId: 'device-alice-revoked',
+    }).firestore();
+
+    // Linked-device records are owner-readable only from the primary phone session.
+    // Browser tokens must be tied to an active device and cannot manage other devices.
+    await assertSucceeds(getDoc(doc(alice, 'linkedDevices/device-alice-active')));
+    await assertFails(getDoc(doc(bob, 'linkedDevices/device-alice-active')));
+    await assertSucceeds(getDocs(query(
+      collection(alice, 'linkedDevices'), where('uid', '==', 'alice')
+    )));
+    await assertFails(getDoc(doc(aliceWeb, 'linkedDevices/device-alice-active')));
+    await assertFails(getDoc(doc(alice, 'webPairings/pairing-private')));
+    await assertFails(setDoc(doc(alice, 'linkedDevices/forged-device'), {
+      uid: 'alice', status: 'active',
+    }));
+    await assertSucceeds(getDoc(doc(aliceWeb, 'publicProfiles/alice')));
+    await assertFails(getDoc(doc(revokedAliceWeb, 'publicProfiles/alice')));
 
     // Email directory supports exact GET only for verified signed-in users.
     await assertSucceeds(getDoc(doc(verifiedAlice, 'emailDirectory/bob@example.com')));
