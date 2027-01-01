@@ -369,6 +369,7 @@ service cloud.firestore {
     // A revoked device fails signedIn() on protected collections.
     match /linkedDevices/{deviceId} {
       allow get, list: if request.auth != null
+        && !('webDeviceId' in request.auth.token)
         && resource.data.uid == request.auth.uid;
       allow create, update, delete: if false;
     }
