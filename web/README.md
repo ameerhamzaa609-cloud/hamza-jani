@@ -15,6 +15,10 @@ The desktop interface includes a QR pairing client. The phone app's existing Lin
 3. Copy its web app settings into `.env.local` using `.env.example` as the template.
 4. Never put Firebase Admin credentials or private keys in browser code.
 
+## Hosting
+
+Firebase Hosting is configured to publish the built `web/dist` folder. After the Firebase Web app settings are added and the backend security review is complete, build with `npm run build` in `web/`, then deploy only Hosting with `firebase deploy --only hosting`. Nothing has been deployed by this change.
+
 ## Run locally
 
 From this directory:
