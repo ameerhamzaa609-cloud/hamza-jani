@@ -110,6 +110,9 @@ async function main() {
     }
     await assertFails(getDoc(doc(aliceWebDevice, 'linkedDevices/device-bob')));
     await assertFails(getDoc(doc(revokedAliceWebDevice, 'chats/alice-bob')));
+    await assertFails(getDocs(query(
+      collection(revokedAliceWebDevice, 'linkedDevices'), where('uid', '==', 'alice')
+    )));
     await assertFails(setDoc(doc(alice, 'linkedDevices/device-forged'), {
       uid: 'alice', status: 'active',
     }));
