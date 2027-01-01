@@ -77,3 +77,6 @@ h2 { max-width: 480px; margin-bottom: 12px; font-size: clamp(30px, 3.3vw, 43px);
   .link-card { align-items: flex-start; flex-direction: column; }
   .qr-placeholder { width: 100%; height: 115px; flex-basis: 115px; }
 }
+
+.pair-cancel { display: block; margin-top: 8px; padding: 8px 12px; border: 1px solid #d9e4e1; border-radius: 8px; color: #526361; background: #fff; font-size: 11px; cursor: pointer; }
+.pair-cancel[hidden] { display: none; }
