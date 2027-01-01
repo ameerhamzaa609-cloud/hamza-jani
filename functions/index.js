@@ -181,3 +181,7 @@ exports.findUserByEmail = onCall(
     };
   }
 );
+
+
+// Separate desktop pairing endpoints; existing Android functions above are unchanged.
+Object.assign(exports, require("./web_pairing"));

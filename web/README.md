@@ -4,7 +4,16 @@ This is a separate desktop-web workspace. It does not change the Flutter Android
 
 ## Current status
 
-The first commit is a responsive desktop interface prototype. The chat list, search field, and QR panel are visual placeholders only. Authentication, QR generation, device pairing, live messages, and calls are **not connected yet**.
+The desktop interface now includes a QR pairing client for the callable functions in the separate backend change. The browser can request a short-lived QR challenge, display it, poll for phone approval, and exchange the approved challenge for a device-scoped Firebase custom token.
+
+**End-to-end device linking is not ready yet:** the backend functions and Firestore rules must be deployed, a Firebase Web app must be registered and configured, and the phone app still needs its Linked devices scanner/approval screen. Chat and call sync are not connected.
+
+## Configure Firebase Web
+
+1. In Firebase Console, open project `hamza-jani-aa4e9`.
+2. Open Project settings -> General -> Your apps and register a **Web app**.
+3. Copy its web app settings into `.env.local` using `.env.example` as the template.
+4. Never put Firebase Admin credentials or private keys in browser code.
 
 ## Run locally
 
@@ -15,13 +24,10 @@ npm install
 npm run dev
 ```
 
-## Planned implementation order
+## Pairing flow
 
-1. Register a Firebase Web app in the existing `hamza-jani-aa4e9` Firebase project and configure the web client without exposing admin credentials.
-2. Implement secure email-based sign-in using the project's existing authentication approach.
-3. Implement one-time QR device pairing with server-validated, short-lived pairing tokens. Never put Firebase Admin credentials or private keys in browser code.
-4. Add linked-device session management and revocation.
-5. Connect chats and message history using the existing Firestore data model and rules, after verifying browser access rules.
-6. Add calls only after desktop messaging and device linking are stable.
+1. Browser calls `startWebPairing` and renders the returned one-time QR payload.
+2. Phone scans the QR and calls `approveWebPairing` while signed in.
+3. Browser polls `completeWebPairing`, then signs in with the returned custom token.
 
-Do not change Android source files or Android Firebase rules as part of this web-only work unless a required change is explained and explicitly approved first.
+Do not deploy functions or Firestore rules until the emulator security tests and abuse protections have been reviewed. Calls and chat sync remain later steps.
