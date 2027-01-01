@@ -206,6 +206,10 @@ async function startPairing() {
 function showError(error) {
   stopTimers();
   activePairing = false;
+  pendingCustomToken = null;
+  pendingAuth = null;
+  pendingAccountLabel = "";
+  cancelButton.hidden = true;
   title.textContent = "Could not start device linking";
   message.textContent = error?.message || "Please try again.";
   setStatus("Not connected", "error");
