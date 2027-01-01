@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#11100d">
+  <meta name="description" content="Hamza Jani desktop messaging">
+  <title>Hamza Jani Web</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <main class="page">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">HJ</div>
+        <div><strong>Hamza Jani</strong><span>DESKTOP</span></div>
+      </div>
+      <button class="theme-toggle" id="themeToggle" type="button" aria-label="Switch appearance">☼ <span>Light mode</span></button>
+    </header>
+
+    <section class="intro">
+      <p class="eyebrow">YOUR MESSAGES. YOUR DESKTOP.</p>
+      <h1>Stay connected<br><em>on every screen.</em></h1>
+      <p class="lead">Link this computer to your Hamza Jani account using your Android phone.</p>
+    </section>
+
+    <section class="pair-card" aria-labelledby="pairTitle">
+      <div class="pair-copy">
+        <div class="step">01 <span>SECURE DEVICE LINKING</span></div>
+        <h2 id="pairTitle">Link with your phone</h2>
+        <ol>
+          <li>Open Hamza Jani on your Android phone.</li>
+          <li>Go to <b>Settings → Linked Devices</b>.</li>
+          <li>Choose <b>Link a device</b> and scan this computer's code.</li>
+          <li>Approve the request on your phone.</li>
+        </ol>
+        <div class="security-note"><span aria-hidden="true">◈</span><p>Your phone must approve every new computer. You can sign out a linked device at any time.</p></div>
+      </div>
+      <div class="pair-panel">
+        <div class="qr-placeholder" aria-label="QR pairing is not active yet">
+          <div class="qr-symbol" aria-hidden="true"><span></span><span></span><span></span><i></i></div>
+        </div>
+        <h3>Secure QR pairing</h3>
+        <p id="pairStatus" role="status">Pairing is being prepared. This page does not create or accept login codes yet.</p>
+        <button class="pair-button" type="button" disabled>QR pairing coming next</button>
+        <small>Never scan a QR code from an untrusted website.</small>
+      </div>
+    </section>
+
+    <footer><span>HAMZA JANI</span><span>Private by design · Android approval required</span></footer>
+  </main>
+  <script src="./app.js"></script>
+</body>
+</html>
