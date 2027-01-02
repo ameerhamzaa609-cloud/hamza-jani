@@ -72,9 +72,11 @@ function uuid() { return crypto.randomUUID(); }
 function stringField(fields, key) { return fields?.[key]?.stringValue || ""; }
 function timestampField(value) { return { timestampValue: new Date(value).toISOString() }; }
 async function begin(env, token) { return google(root(env) + ":beginTransaction", token, { method: "POST", body: JSON.stringify({ options: { readWrite: {} } }) }); }
-async function batchGet(env, token, names, transaction) {
-  const result = await google(root(env) + ":batchGet", token, { method: "POST", body: JSON.stringify({ documents: names, transaction }) });
-  return result.map(item => item.found || null);
+async function getDocument(env, token, name, transaction) {
+  const response = await fetch(name + "?transaction=" + encodeURIComponent(transaction), { headers: { authorization: "Bearer " + token } });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error("Firestore document read failed (" + response.status + ").");
+  return response.json();
 }
 async function commit(env, token, transaction, writes) {
   return google(root(env) + ":commit", token, { method: "POST", body: JSON.stringify({ transaction, writes }) });
@@ -97,7 +99,7 @@ async function start(request, env) {
   const rateName = root(env) + "/webPairingRateLimits/" + ipHash;
   const transaction = await begin(env, await accessToken(env));
   const token = await accessToken(env);
-  const [rateDoc] = await batchGet(env, token, [rateName], transaction.transaction);
+  const rateDoc = await getDocument(env, token, rateName, transaction.transaction);
   const now = Date.now();
   const fields = rateDoc?.fields || {};
   const started = Date.parse(fields.windowStartedAt?.timestampValue || "") || 0;
@@ -120,7 +122,7 @@ async function approve(request, env) {
   if (!/^[0-9a-f-]{36}$/i.test(id) || secret.length < 32 || secret.length > 128) throw new Error("This pairing code is invalid.");
   const token = await accessToken(env), pairingName = root(env) + "/webPairings/" + id;
   const transaction = await begin(env, token);
-  const [pairing] = await batchGet(env, token, [pairingName], transaction.transaction);
+  const pairing = await getDocument(env, token, pairingName, transaction.transaction);
   const f = pairing?.fields || {};
   if (!pairing || stringField(f, "status") !== "pending" || Date.parse(f.expiresAt?.timestampValue || "") <= Date.now() || stringField(f, "secretHash") !== await secretHash(secret)) throw new Error("This QR code has expired or was already used.");
   const deviceId = uuid(), deviceName = root(env) + "/linkedDevices/" + deviceId, now = new Date().toISOString();
@@ -143,7 +145,7 @@ async function complete(request, env) {
   const f = pairing?.fields || {}, uid = stringField(f, "uid"), deviceId = stringField(f, "deviceId");
   if (!pairing || stringField(f, "status") !== "approved" || Date.parse(f.expiresAt?.timestampValue || "") <= Date.now() || stringField(f, "secretHash") !== await secretHash(secret) || !uid || !deviceId) throw new Error("Approval is missing, expired, or already used.");
   const deviceName = root(env) + "/linkedDevices/" + deviceId;
-  const [device] = await batchGet(env, token, [deviceName], transaction.transaction);
+  const device = await getDocument(env, token, deviceName, transaction.transaction);
   if (!device || stringField(device.fields, "uid") !== uid || stringField(device.fields, "status") !== "active") throw new Error("This linked device is no longer active.");
   await commit(env, token, transaction.transaction, [{ update: { name: pairingName, fields: { status: { stringValue: "consumed" }, consumedAt: timestampField(Date.now()) } }, updateMask: { fieldPaths: ["status", "consumedAt", "secretHash"] } }]);
   const customToken = await signJwt(JSON.parse(env.FIREBASE_SERVICE_ACCOUNT_JSON), { aud: "https://identitytoolkit.googleapis.com/google.identity.identitytoolkit.v1.IdentityToolkit", uid, claims: { webDeviceId: deviceId } });
@@ -155,7 +157,7 @@ async function revoke(request, env) {
   if (!/^[0-9a-f-]{36}$/i.test(deviceId)) throw new Error("Device ID is invalid.");
   const token = await accessToken(env), name = root(env) + "/linkedDevices/" + deviceId;
   const transaction = await begin(env, token);
-  const [device] = await batchGet(env, token, [name], transaction.transaction);
+  const device = await getDocument(env, token, name, transaction.transaction);
   if (!device || stringField(device.fields, "uid") !== uid) throw new Error("Linked device not found.");
   await commit(env, token, transaction.transaction, [{ update: { name, fields: { status: { stringValue: "revoked" }, revokedAt: timestampField(Date.now()) } }, updateMask: { fieldPaths: ["status", "revokedAt"] } }]);
   return json({ revoked: true });
