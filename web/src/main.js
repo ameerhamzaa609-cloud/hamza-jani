@@ -2,8 +2,7 @@ import "./style.css";
 import QRCode from "qrcode";
 import { initializeApp, getApps } from "firebase/app";
 import { getAuth, signInWithCustomToken } from "firebase/auth";
-import { getFunctions, httpsCallable } from "firebase/functions";
-import { initializeAppCheck, ReCaptchaEnterpriseProvider } from "firebase/app-check";
+import { initializeAppCheck, ReCaptchaEnterpriseProvider, getAppCheck, getToken } from "firebase/app-check";
 
 const app = document.querySelector("#app");
 
@@ -109,7 +108,7 @@ function getFirebaseServices() {
   }
   return {
     auth: getAuth(firebaseApp),
-    functions: getFunctions(firebaseApp)
+    appCheck: getAppCheck(firebaseApp)
   };
 }
 
@@ -124,11 +123,22 @@ async function startPairing() {
   setStatus("Connecting securely");
 
   try {
-    const { auth, functions } = getFirebaseServices();
-    const start = httpsCallable(functions, "startWebPairing");
-    const complete = httpsCallable(functions, "completeWebPairing");
-    const result = await start();
-    const { pairingId, pairingSecret, expiresAt } = result.data || {};
+    const { auth, appCheck } = getFirebaseServices();
+    const workerUrl = (import.meta.env.VITE_CALL_PUSH_WORKER_URL || "https://hamza-jani-call-push.ameerhamzaa609.workers.dev").replace(/\\/$/, "");
+    const callWorker = async (path, payload, withAppCheck = false) => {
+      const headers = { "content-type": "application/json" };
+      if (withAppCheck) headers["X-Firebase-AppCheck"] = (await getToken(appCheck)).token;
+      const response = await fetch(workerUrl + path, { method: "POST", headers, body: JSON.stringify(payload || {}) });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const error = new Error(data.error || "Device linking request failed.");
+        error.status = response.status;
+        throw error;
+      }
+      return data;
+    };
+    const result = await callWorker("/web-pairing/start", {}, true);
+    const { pairingId, pairingSecret, expiresAt } = result || {};
     if (!pairingId || !pairingSecret || !expiresAt) {
       throw new Error("The pairing service returned an incomplete response.");
     }
@@ -158,8 +168,8 @@ async function startPairing() {
 
     const checkApproval = async () => {
       try {
-        const response = await complete({ pairingId, pairingSecret });
-        const customToken = response.data?.customToken;
+        const response = await callWorker("/web-pairing/complete", { pairingId, pairingSecret }, true);
+        const customToken = response?.customToken;
         if (!customToken) throw new Error("The pairing service did not return a login token.");
         stopTimers();
         await signInWithCustomToken(auth, customToken);
@@ -171,7 +181,7 @@ async function startPairing() {
         button.disabled = false;
         activePairing = false;
       } catch (error) {
-        if (error?.code === "functions/failed-precondition") return;
+        if (error?.status === 409) return;
         throw error;
       }
     };
