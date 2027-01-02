@@ -1,10 +1,25 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:cloud_functions/cloud_functions.dart';
+import 'package:http/http.dart' as http;
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
+
+const String _pairingWorkerUrl = String.fromEnvironment('CALL_PUSH_WORKER_URL', defaultValue: 'https://hamza-jani-call-push.ameerhamzaa609.workers.dev');
+
+Future<Map<String, dynamic>> _pairingWorkerPost(String path, Map<String, dynamic> body) async {
+  final user = FirebaseAuth.instance.currentUser;
+  if (user == null) throw Exception('Please sign in again.');
+  final idToken = await user.getIdToken();
+  if (idToken == null || idToken.isEmpty) throw Exception('Please sign in again.');
+  final baseUrl = _pairingWorkerUrl.endsWith('/') ? _pairingWorkerUrl.substring(0, _pairingWorkerUrl.length - 1) : _pairingWorkerUrl;
+  final response = await http.post(Uri.parse('$baseUrl$path'), headers: {'content-type': 'application/json', 'authorization': 'Bearer $idToken'}, body: jsonEncode(body)).timeout(const Duration(seconds: 20));
+  Map<String, dynamic> data = {};
+  try { data = Map<String, dynamic>.from(jsonDecode(response.body) as Map); } catch (_) {}
+  if (response.statusCode < 200 || response.statusCode >= 300) throw Exception(data['error']?.toString() ?? 'Device linking request failed.');
+  return data;
+}
 
 class LinkedDevicesScreen extends StatelessWidget {
   const LinkedDevicesScreen({super.key});
@@ -106,12 +121,10 @@ class LinkedDevicesScreen extends StatelessWidget {
     );
     if (confirm != true) return;
     try {
-      await FirebaseFunctions.instance.httpsCallable('revokeWebDevice').call(<String, dynamic>{'deviceId': deviceId});
+      await _pairingWorkerPost('/web-pairing/revoke', <String, dynamic>{'deviceId': deviceId});
       if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Computer unlinked.')));
-    } on FirebaseFunctionsException catch (error) {
-      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.message ?? 'Could not unlink this computer.')));
-    } catch (_) {
-      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not unlink this computer. Please try again.')));
+    } catch (error) {
+      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.toString().replaceFirst('Exception: ', ''))));
     }
   }
 }
@@ -160,17 +173,14 @@ class _LinkDeviceScannerScreenState extends State<_LinkDeviceScannerScreen> {
     if (!mounted) return;
     if (approved != true) { _handlingScan = false; await _controller.start(); return; }
     try {
-      await FirebaseFunctions.instance.httpsCallable('approveWebPairing').call(<String, dynamic>{'pairingId': pairingId, 'pairingSecret': pairingSecret, 'deviceLabel': 'Desktop browser'});
+      await _pairingWorkerPost('/web-pairing/approve', <String, dynamic>{'pairingId': pairingId, 'pairingSecret': pairingSecret, 'deviceLabel': 'Desktop browser'});
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Computer linked successfully.')));
         Navigator.pop(context, true);
       }
-    } on FirebaseFunctionsException catch (error) {
+    } catch (error) {
       _handlingScan = false;
-      if (mounted) { ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.message ?? 'Could not link this computer.'))); await _controller.start(); }
-    } catch (_) {
-      _handlingScan = false;
-      if (mounted) { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not link this computer. Please try again.'))); await _controller.start(); }
+      if (mounted) { ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.toString().replaceFirst('Exception: ', '')))); await _controller.start(); }
     }
   }
 
