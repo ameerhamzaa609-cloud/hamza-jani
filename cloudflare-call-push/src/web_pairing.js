@@ -87,7 +87,7 @@ function corsHeaders(request, env) {
 }
 function errorResponse(error) {
   const message = error?.message || "Device linking request failed.";
-  const status = /sign in|expired/.test(message) ? 401 : /App Check/.test(message) ? 403 : /too many/i.test(message) ? 429 : 400;
+  const status = /Approval is missing/.test(message) ? 409 : /sign in|expired/.test(message) ? 401 : /App Check/.test(message) ? 403 : /too many/i.test(message) ? 429 : 400;
   return json({ error: message }, status);
 }
 async function start(request, env) {
