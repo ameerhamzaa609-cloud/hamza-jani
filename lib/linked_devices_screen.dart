@@ -12,6 +12,7 @@ Future<Map<String, dynamic>> _pairingWorkerPost(String path, Map<String, dynamic
   final user = FirebaseAuth.instance.currentUser;
   if (user == null) throw Exception('Please sign in again.');
   final idToken = await user.getIdToken();
+  if (idToken == null || idToken.isEmpty) throw Exception('Please sign in again.');
   final baseUrl = _pairingWorkerUrl.endsWith('/') ? _pairingWorkerUrl.substring(0, _pairingWorkerUrl.length - 1) : _pairingWorkerUrl;
   final response = await http.post(Uri.parse('$baseUrl$path'), headers: {'content-type': 'application/json', 'authorization': 'Bearer $idToken'}, body: jsonEncode(body)).timeout(const Duration(seconds: 20));
   Map<String, dynamic> data = {};
