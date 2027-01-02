@@ -106,7 +106,7 @@ async function start(request, env) {
   if (count >= 6) throw new Error("Too many QR requests. Please wait a few minutes and try again.");
   const pairingId = uuid(), pairingSecret = randomSecret(), expiresAt = now + 180000;
   const rateFields = { count: { integerValue: String(count + 1) }, windowStartedAt: timestampField(active ? started : now), expiresAt: timestampField(now + 86400000) };
-  const writes = [{ update: { name: rateName, fields: rateFields }, updateMask: { fieldPaths: Object.keys(rateFields) } }];
+  const writes = [{ update: { name: rateName, fields: rateFields }, updateMask: { fieldPaths: Object.keys(rateFields) }, ...(rateDoc ? {} : { currentDocument: { exists: false } }) }];
   const pairingName = root(env) + "/webPairings/" + pairingId;
   const pairFields = { secretHash: { stringValue: await secretHash(pairingSecret) }, status: { stringValue: "pending" }, createdAt: timestampField(now), expiresAt: timestampField(expiresAt) };
   writes.push({ update: { name: pairingName, fields: pairFields }, currentDocument: { exists: false } });
