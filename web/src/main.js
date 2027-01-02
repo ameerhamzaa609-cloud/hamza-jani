@@ -124,7 +124,8 @@ async function startPairing() {
 
   try {
     const { auth, appCheck } = getFirebaseServices();
-    const workerUrl = (import.meta.env.VITE_CALL_PUSH_WORKER_URL || "https://hamza-jani-call-push.ameerhamzaa609.workers.dev").replace(/\\/$/, "");
+    const configuredWorkerUrl = import.meta.env.VITE_CALL_PUSH_WORKER_URL || "https://hamza-jani-call-push.ameerhamzaa609.workers.dev";
+    const workerUrl = configuredWorkerUrl.endsWith("/") ? configuredWorkerUrl.slice(0, -1) : configuredWorkerUrl;
     const callWorker = async (path, payload, withAppCheck = false) => {
       const headers = { "content-type": "application/json" };
       if (withAppCheck) headers["X-Firebase-AppCheck"] = (await getToken(appCheck)).token;
