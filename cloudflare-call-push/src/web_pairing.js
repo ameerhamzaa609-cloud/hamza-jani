@@ -55,16 +55,28 @@ async function verifyUser(request, env) {
   if (!user?.localId) throw new Error("Could not verify your Hamza Jani account.");
   return user.localId;
 }
+function decodeJwtPayload(value) {
+  const part = value.split(".")[1];
+  if (!part) throw new Error("App Check token is malformed.");
+  const normalized = part.replace(/-/g, "+").replace(/_/g, "/");
+  const binary = atob(normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "="));
+  return JSON.parse(new TextDecoder().decode(Uint8Array.from(binary, c => c.charCodeAt(0))));
+}
 async function verifyAppCheck(request, env, appId) {
   const appCheckToken = request.headers.get("X-Firebase-AppCheck");
   if (!appCheckToken) throw new Error("App Check verification is required.");
   const token = await accessToken(env);
-  const response = await fetch("https://firebaseappcheck.googleapis.com/v1/projects/" + env.FIREBASE_PROJECT_ID + "/apps/" + appId + ":verifyAppCheckToken", {
+  const response = await fetch("https://firebaseappcheck.googleapis.com/v1beta/projects/" + env.FIREBASE_PROJECT_ID + ":verifyAppCheckToken", {
     method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: JSON.stringify({ appCheckToken })
   });
   if (!response.ok) throw new Error("App Check verification failed. Check the registered app and provider.");
-  const result = await response.json();
-  if (!result.token || result.token.appId !== appId || Date.parse(result.token.expireTime) <= Date.now()) throw new Error("App Check token is invalid or expired.");
+  const claims = decodeJwtPayload(appCheckToken);
+  const audience = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+  const expectedIssuer = "https://firebaseappcheck.googleapis.com/" + env.FIREBASE_PROJECT_NUMBER;
+  if (claims.sub !== appId || !audience.includes("projects/" + env.FIREBASE_PROJECT_NUMBER) ||
+      claims.iss !== expectedIssuer || !Number.isFinite(claims.exp) || claims.exp * 1000 <= Date.now()) {
+    throw new Error("App Check token belongs to a different app or project, or has expired.");
+  }
 }
 function secretHash(value) { return crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)).then(bytes => [...new Uint8Array(bytes)].map(x => x.toString(16).padStart(2, "0")).join("")); }
 function randomSecret() { const bytes = crypto.getRandomValues(new Uint8Array(32)); return b64url(bytes); }
