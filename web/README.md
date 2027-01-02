@@ -13,7 +13,8 @@ The desktop interface includes a QR pairing client. The phone app's existing Lin
 1. In Firebase Console, open project `hamza-jani-aa4e9`.
 2. Open Project settings -> General -> Your apps and register a **Web app**.
 3. Copy its web app settings into `.env.local` using `.env.example` as the template.
-4. Never put Firebase Admin credentials or private keys in browser code.
+4. Create a score-based reCAPTCHA Enterprise website key for your Hosting domain, register the Web app under Firebase Console -> Security -> App Check, and put the site key in `VITE_RECAPTCHA_ENTERPRISE_SITE_KEY` in `.env.local`.
+5. Never put Firebase Admin credentials or private keys in browser code.
 
 ## Hosting
 
@@ -34,4 +35,4 @@ npm run dev
 2. Phone scans the QR and calls `approveWebPairing` while signed in.
 3. Browser polls `completeWebPairing`, then signs in with the returned custom token.
 
-Pairing creation is currently rate-limited per client IP, and expired challenge/rate-limit records are cleaned opportunistically when a new QR request starts. App Check is not configured yet. Do not deploy functions or Firestore rules until the emulator security tests and remaining abuse protections have been reviewed. Calls and chat sync remain later steps.
+Pairing creation is currently rate-limited per client IP, and expired challenge/rate-limit records are cleaned opportunistically when a new QR request starts. App Check client initialization is included. Android uses Play Integrity; Web requires the reCAPTCHA Enterprise site key described above. Keep enforcement disabled while monitoring. Do not deploy functions or Firestore rules until the emulator security tests and remaining abuse protections have been reviewed. Calls and chat sync remain later steps.
