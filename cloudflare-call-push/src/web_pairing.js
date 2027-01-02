@@ -171,7 +171,7 @@ export async function handleWebPairing(request, env) {
     else if (path === "/web-pairing/approve") response = await approve(request, env);
     else if (path === "/web-pairing/complete") response = await complete(request, env);
     else if (path === "/web-pairing/revoke") response = await revoke(request, env);
-    else return null;
+    else return json({ error: "Not found." }, 404, headers);
     const body = await response.text();
     return new Response(body, { status: response.status, headers: { ...Object.fromEntries(response.headers), ...headers } });
   } catch (error) {
