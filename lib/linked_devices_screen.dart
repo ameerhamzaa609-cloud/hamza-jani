@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:http/http.dart' as http;
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
 
 const String _pairingWorkerUrl = String.fromEnvironment('CALL_PUSH_WORKER_URL', defaultValue: 'https://hamza-jani-call-push.ameerhamzaa609.workers.dev');
 
@@ -18,7 +19,6 @@ Future<Map<String, dynamic>> _pairingWorkerPost(String path, Map<String, dynamic
   if (response.statusCode < 200 || response.statusCode >= 300) throw Exception(data['error']?.toString() ?? 'Device linking request failed.');
   return data;
 }
-import 'package:mobile_scanner/mobile_scanner.dart';
 
 class LinkedDevicesScreen extends StatelessWidget {
   const LinkedDevicesScreen({super.key});
