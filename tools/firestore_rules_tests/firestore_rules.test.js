@@ -68,6 +68,15 @@ async function main() {
         createdByUid: 'alice',
         memberUids: ['alice'],
       });
+      await setDoc(doc(db, 'linkedDevices/device-active'), {
+        uid: 'alice', status: 'active', label: 'Alice desktop',
+      });
+      await setDoc(doc(db, 'linkedDevices/device-revoked'), {
+        uid: 'alice', status: 'revoked', label: 'Old desktop',
+      });
+      await setDoc(doc(db, 'linkedDevices/device-bob'), {
+        uid: 'bob', status: 'active', label: 'Bob desktop',
+      });
     });
 
     const alice = env.authenticatedContext('alice').firestore();
@@ -84,6 +93,31 @@ async function main() {
     const phoneUser = env.authenticatedContext('phone-user', {
       phone_number: '+971501234567',
     }).firestore();
+    const aliceWebDevice = env.authenticatedContext('alice', {
+      webDeviceId: 'device-active',
+    }).firestore();
+    const revokedAliceWebDevice = env.authenticatedContext('alice', {
+      webDeviceId: 'device-revoked',
+    }).firestore();
+
+    // Browser sessions are accepted only while their owner device record is active.
+    await assertSucceeds(getDoc(doc(aliceWebDevice, 'chats/alice-bob')));
+    const ownLinkedDevices = await assertSucceeds(getDocs(query(
+      collection(aliceWebDevice, 'linkedDevices'), where('uid', '==', 'alice')
+    )));
+    if (ownLinkedDevices.size !== 2) {
+      throw new Error('Web account did not receive only its own linked-device records.');
+    }
+    await assertFails(getDoc(doc(aliceWebDevice, 'linkedDevices/device-bob')));
+    await assertFails(getDoc(doc(revokedAliceWebDevice, 'chats/alice-bob')));
+    await assertFails(getDocs(query(
+      collection(revokedAliceWebDevice, 'linkedDevices'), where('uid', '==', 'alice')
+    )));
+    await assertFails(setDoc(doc(alice, 'linkedDevices/device-forged'), {
+      uid: 'alice', status: 'active',
+    }));
+    await assertFails(getDoc(doc(alice, 'webPairings/pairing-secret')));
+    await assertFails(getDoc(doc(alice, 'webPairingRateLimits/ip-hash')));
 
     // Email directory supports exact GET only for verified signed-in users.
     await assertSucceeds(getDoc(doc(verifiedAlice, 'emailDirectory/bob@example.com')));

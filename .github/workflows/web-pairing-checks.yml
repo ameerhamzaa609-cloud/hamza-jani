@@ -1,0 +1,42 @@
+name: Hamza Jani Web Pairing Checks
+
+on:
+  pull_request:
+    branches:
+      - main
+      - 'fix/**'
+  push:
+    branches:
+      - feature/linked-devices-qr-phone-approval-2027-01-01
+
+permissions:
+  contents: read
+
+jobs:
+  functions:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install Functions dependencies
+        run: npm install --prefix functions --no-audit --no-fund
+      - name: Check Functions syntax
+        run: npm --prefix functions run lint
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install Web dependencies
+        run: npm install --prefix web --no-audit --no-fund
+      - name: Build Web client
+        run: npm --prefix web run build

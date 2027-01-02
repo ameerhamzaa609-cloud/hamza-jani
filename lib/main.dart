@@ -10,10 +10,12 @@ import 'package:flutter/material.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'group_call_screen.dart';
 import 'package:cloud_functions/cloud_functions.dart';
+import 'linked_devices_screen.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:image_picker/image_picker.dart' as img;
 import 'package:http/http.dart' as http;
@@ -296,6 +298,7 @@ Future<void> stopRingtone() async {
 // ===== NOTIFICATIONS =====
 final FlutterLocalNotificationsPlugin localNotif = FlutterLocalNotificationsPlugin();
 const MethodChannel _callAlertChannel = MethodChannel('hamza_jani/call_alerts');
+const MethodChannel _callPipChannel = MethodChannel('hamza_jani/call_pip');
 int _callNotificationId(String callId) { var hash = 0x811c9dc5; for (final unit in callId.codeUnits) { hash = ((hash ^ unit) * 0x01000193) & 0x7fffffff; } return hash == 0 ? 1 : hash; }
 
 // Ring only calls that are still inside the caller's 45-second unanswered-call window.
@@ -401,10 +404,10 @@ Future<void> _firebaseBgHandler(RemoteMessage msg) async {
     const InitializationSettings(android: androidInit),
   );
   const channel = AndroidNotificationChannel(
-    'hamza_messages_v2',
+    'hamza_messages_lock_v3',
     'Hamza Jani Messages',
     description: 'New chat messages',
-    importance: Importance.high,
+    importance: Importance.max,
     playSound: true,
   );
   await localNotif
@@ -439,16 +442,17 @@ Future<void> _firebaseBgHandler(RemoteMessage msg) async {
     body,
     NotificationDetails(
       android: AndroidNotificationDetails(
-        (isCall || isGroupCall) ? 'hamza_calls_fullscreen_v2' : 'hamza_messages_v2',
+        (isCall || isGroupCall) ? 'hamza_calls_fullscreen_v2' : 'hamza_messages_lock_v3',
         (isCall || isGroupCall) ? 'Hamza Jani Calls' : 'Hamza Jani Messages',
-        importance: (isCall || isGroupCall) ? Importance.max : Importance.high,
-        priority: (isCall || isGroupCall) ? Priority.max : Priority.high,
+        importance: Importance.max,
+        priority: Priority.max,
         playSound: true,
         fullScreenIntent: isCall,
         category: (isCall || isGroupCall) ? AndroidNotificationCategory.call : AndroidNotificationCategory.message,
         ongoing: isCall,
         autoCancel: !isCall,
-        visibility: (isCall || isGroupCall) ? NotificationVisibility.public : NotificationVisibility.private,
+        visibility: NotificationVisibility.public,
+        styleInformation: isMessage ? BigTextStyleInformation(body) : null,
       ),
     ),
     payload: jsonEncode(data),
@@ -508,6 +512,15 @@ class _HamzaJaniAppState extends State<HamzaJaniApp> {
 
     try {
       await Firebase.initializeApp();
+      // App Check starts in monitoring mode; enforcement remains disabled in Firebase Console.
+      // Keep startup resilient so attestation setup can never block chat, calls, or notifications.
+      try {
+        await FirebaseAppCheck.instance.activate(
+          providerAndroid: const AndroidPlayIntegrityProvider(),
+        );
+      } catch (e) {
+        debugPrint('App Check initialization skipped: $e');
+      }
       FirebaseMessaging.onBackgroundMessage(_firebaseBgHandler);
 
       // Notifications are useful but must never prevent the app from opening.
@@ -528,10 +541,10 @@ class _HamzaJaniAppState extends State<HamzaJaniApp> {
                 AndroidFlutterLocalNotificationsPlugin>()
             ?.createNotificationChannel(channel);
         const messageChannel = AndroidNotificationChannel(
-          'hamza_messages_v2',
+          'hamza_messages_lock_v3',
           'Hamza Jani Messages',
           description: 'New chat messages',
-          importance: Importance.high,
+          importance: Importance.max,
           playSound: true,
         );
         await localNotif
@@ -2159,6 +2172,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (user == null) return;
     try {
       await FirebaseFirestore.instance.collection('publicProfiles').doc(user.uid).set({
+        'uid': user.uid,
         'online': online,
         'lastSeen': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
@@ -3177,6 +3191,54 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _addChatFriend(String friendUid, String fallbackName) async {
+    final me = FirebaseAuth.instance.currentUser;
+    if (me == null) throw StateError('Please sign in again.');
+    if (friendUid.isEmpty || friendUid == me.uid) {
+      throw StateError('This account cannot be added as a friend.');
+    }
+
+    final contactRef = FirebaseFirestore.instance
+        .collection('savedContacts')
+        .doc(me.uid)
+        .collection('contacts')
+        .doc(friendUid);
+    final existing = await contactRef.get();
+    if (existing.exists) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('This person is already in My Friends.')),
+        );
+      }
+      return;
+    }
+
+    final profileDoc = await FirebaseFirestore.instance
+        .collection('publicProfiles')
+        .doc(friendUid)
+        .get();
+    final profile = profileDoc.data() ?? <String, dynamic>{};
+    final username = (profile['username'] ?? '').toString().trim().toLowerCase();
+    if (username.isEmpty) {
+      throw StateError('Could not find this user’s username. Please try again.');
+    }
+    final photoUrl = (profile['photoUrl'] ?? profile['photoURL'] ?? '').toString();
+    await contactRef.set({
+      'contactType': 'friend',
+      'uid': friendUid,
+      'username': username,
+      'name': (profile['displayName'] ?? fallbackName).toString(),
+      if (photoUrl.startsWith('https://')) 'photoUrl': photoUrl,
+      'createdAt': FieldValue.serverTimestamp(),
+    });
+
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Added @$username to My Friends.')),
+      );
+    }
+  }
+
   Future<void> _openSettings() async {
     await Navigator.push(context, MaterialPageRoute(
       builder: (_) => SettingsScreen(myName: myName),
@@ -3791,12 +3853,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 builder: (context, profile) {
                   final p = profile.data?.data() ?? <String, dynamic>{};
                   final photo = (p['photoURL'] ?? p['photoUrl'] ?? p['avatarUrl'] ?? '').toString();
+                  final photoReady = photo.startsWith('http');
                   return CircleAvatar(
                     radius: 29,
                     backgroundColor: const Color(0xFF332A16),
-                    backgroundImage: photo.startsWith('http') ? NetworkImage(photo) : null,
-                    child: photo.startsWith('http') ? null : Text(other.isNotEmpty ? other[0].toUpperCase() : '?',
-                      style: const TextStyle(color: Color(0xFFD4AF37), fontSize: 21, fontWeight: FontWeight.bold)),
+                    backgroundImage: photoReady ? NetworkImage(photo) : null,
+                    child: photoReady ? null : const Icon(Icons.person, color: Color(0xFFD4AF37), size: 29),
                   );
                 },
               ),
@@ -3806,8 +3868,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   builder: (context, profile) {
                     final p = profile.data?.data() ?? <String, dynamic>{};
                     final displayName = (p['displayName'] ?? '').toString().trim();
+                    final username = (p['username'] ?? '').toString().trim();
+                    final fallbackIsUid = otherUid.isNotEmpty &&
+                        (other == otherUid || (other.length >= 20 && !other.contains('@')));
                     final safeName = displayName.isNotEmpty && displayName != otherUid
-                        ? displayName : other;
+                        ? displayName
+                        : username.isNotEmpty && username != otherUid
+                            ? username
+                            : fallbackIsUid ? 'Contact' : other;
                     return Text(safeName, maxLines: 1, overflow: TextOverflow.ellipsis,
                       style: TextStyle(color: Colors.white, fontWeight: unread > 0 ? FontWeight.w800 : FontWeight.w600, fontSize: 16));
                   },
@@ -3819,12 +3887,58 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 child: Row(children: [
                   Expanded(child: Text(preview, maxLines: 1, overflow: TextOverflow.ellipsis,
                     style: TextStyle(color: unread > 0 ? Colors.white70 : Colors.white54, fontSize: 14))),
-                  if (unread > 0) Container(
-                    padding: const EdgeInsets.all(5),
-                    decoration: const BoxDecoration(color: Color(0xFF25D366), shape: BoxShape.circle),
-                    child: Text('$unread', style: const TextStyle(color: Colors.black, fontSize: 11, fontWeight: FontWeight.bold)),
+                  StreamBuilder<QuerySnapshot>(
+                    stream: doc.reference.collection('messages')
+                        .where('recipientUid', isEqualTo: uid)
+                        .where('readAt', isNull: true)
+                        .snapshots(),
+                    builder: (context, unreadSnapshot) {
+                      final hasUnread = unreadSnapshot.data?.docs.any((message) {
+                            final messageData = message.data() as Map<String, dynamic>;
+                            return messageData['readAt'] == null;
+                          }) ?? false;
+                      if (!hasUnread) return const SizedBox.shrink();
+                      return Container(
+                        width: 10,
+                        height: 10,
+                        decoration: const BoxDecoration(color: Colors.red, shape: BoxShape.circle),
+                      );
+                    },
                   ),
                 ]),
+              ),
+              trailing: PopupMenuButton<String>(
+                tooltip: 'Chat options',
+                icon: const Icon(Icons.more_vert, color: Colors.white70),
+                onSelected: (action) async {
+                  try {
+                    switch (action) {
+                      case 'add_friend': await _addChatFriend(otherUid, other); break;
+                      case 'archive': await doc.reference.update({'archived': true}); break;
+                      case 'unarchive': await doc.reference.update({'archived': false}); break;
+                      case 'block': await doc.reference.update({'blockedByUids': FieldValue.arrayUnion([uid])}); break;
+                      case 'unblock': await doc.reference.update({'blockedByUids': FieldValue.arrayRemove([uid])}); break;
+                      case 'favorite': await doc.reference.update({'isFavorite': true}); break;
+                      case 'unfavorite': await doc.reference.update({'isFavorite': false}); break;
+                      case 'delete': await doc.reference.update({'deletedByUids': FieldValue.arrayUnion([uid])}); break;
+                    }
+                  } catch (e) {
+                    if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Could not update chat: $e')));
+                  }
+                },
+                itemBuilder: (_) {
+                  final archived = data['archived'] == true;
+                  final blocked = ((data['blockedByUids'] as List?) ?? []).contains(uid);
+                  final favorite = data['isFavorite'] == true;
+                  return [
+                    const PopupMenuItem(value: 'add_friend', child: Text('Add to My Friends')),
+                    PopupMenuItem(value: archived ? 'unarchive' : 'archive', child: Text(archived ? 'Unarchive' : 'Archive')),
+                    PopupMenuItem(value: blocked ? 'unblock' : 'block', child: Text(blocked ? 'Unblock' : 'Block')),
+                    PopupMenuItem(value: favorite ? 'unfavorite' : 'favorite', child: Text(favorite ? 'Remove from favorites' : 'Add to favorites')),
+                    const PopupMenuItem(value: 'delete', child: Text('Delete chat', style: TextStyle(color: Colors.redAccent))),
+                  ];
+                },
               ),
               onTap: () async {
                 try {
@@ -4307,6 +4421,7 @@ class _ChatScreenState extends State<ChatScreen> {
         'text': '',
         'url': url,
         'fileName': p.basename(path),
+        'readAt': null,
         'createdAt': FieldValue.serverTimestamp(),
       });
       unawaited(_notifyNewMessage(chatId, messageRef.id));
@@ -4430,7 +4545,7 @@ class _ChatScreenState extends State<ChatScreen> {
       final otherUid = await _otherUidFuture;
       final chatRef=FirebaseFirestore.instance.collection('chats').doc(chatId);
       await chatRef.set({'lastMessage':t,'lastSender':widget.myName,'lastSenderUid':me.uid,'updatedAt':FieldValue.serverTimestamp()},SetOptions(merge:true));
-      final messageRef = await chatRef.collection('messages').add({'from':widget.myName,'to':widget.otherName,'senderUid':me.uid,'recipientUid':otherUid,'type':'text','text':t,'url':'','createdAt':FieldValue.serverTimestamp(),if (_replyTo != null) 'replyTo': _replyTo,'replyToId': _replyToId});
+      final messageRef = await chatRef.collection('messages').add({'from':widget.myName,'to':widget.otherName,'senderUid':me.uid,'recipientUid':otherUid,'type':'text','text':t,'url':'','readAt':null,'createdAt':FieldValue.serverTimestamp(),if (_replyTo != null) 'replyTo': _replyTo,'replyToId': _replyToId});
       unawaited(_notifyNewMessage(chatId, messageRef.id));
       if(mounted) setState(() { _msgCtrl.clear(); _replyTo = null; _replyToId = null; });
     } catch (e) {
@@ -4667,6 +4782,7 @@ class _ChatScreenState extends State<ChatScreen> {
         'url': data['url'] ?? '',
         'fileName': data['fileName'] ?? '',
         'forwarded': true,
+        'readAt': null,
         'createdAt': FieldValue.serverTimestamp(),
       });
       unawaited(_notifyNewMessage(destinationId, forwardedRef.id));
@@ -4796,6 +4912,7 @@ class _ChatScreenState extends State<ChatScreen> {
         'text': '',
         'url': url,
         'fileName': p.basename(file.path),
+        'readAt': null,
         'createdAt': FieldValue.serverTimestamp(),
       });
       unawaited(_notifyNewMessage(chatId, messageRef.id));
@@ -4817,20 +4934,39 @@ class _ChatScreenState extends State<ChatScreen> {
         title: FutureBuilder<String>(
           future: _otherUidFuture,
           builder: (context, uidSnapshot) {
-            if (!uidSnapshot.hasData) return Text(widget.otherName);
+            if (!uidSnapshot.hasData) {
+              final nameLooksLikeUid = widget.otherName.trim().length >= 20 && !widget.otherName.contains('@');
+              return Text(nameLooksLikeUid ? 'Contact' : widget.otherName);
+            }
             return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
               stream: FirebaseFirestore.instance.collection('publicProfiles')
                   .doc(uidSnapshot.data!).snapshots(),
               builder: (context, profileSnapshot) {
                 final profile = profileSnapshot.data?.data();
                 final lastSeen = profile?['lastSeen'];
-                final online = profile != null && profile['online'] == true &&
-                    lastSeen is Timestamp &&
-                    DateTime.now().difference(lastSeen.toDate()) <= const Duration(minutes: 2);
-                final displayName = ((profile?['displayName'] ?? '').toString().trim().isNotEmpty &&
-                        (profile?['displayName'] ?? '').toString().trim() != uidSnapshot.data)
-                    ? (profile?['displayName'] ?? widget.otherName).toString()
-                    : widget.otherName;
+                final lastSeenDate = lastSeen is Timestamp ? lastSeen.toDate().toLocal() : null;
+                final lastSeenAge = lastSeenDate == null
+                    ? null
+                    : DateTime.now().difference(lastSeenDate);
+                final online = profile != null &&
+                    profile['online'] == true &&
+                    lastSeenAge != null &&
+                    lastSeenAge >= Duration.zero &&
+                    lastSeenAge <= const Duration(minutes: 2);
+                final statusText = online
+                    ? 'Online'
+                    : lastSeenDate != null
+                        ? 'Last seen ${MaterialLocalizations.of(context).formatFullDate(lastSeenDate)} at ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(lastSeenDate))}'
+                        : 'Offline';
+                final profileDisplayName = (profile?['displayName'] ?? '').toString().trim();
+                final profileUsername = (profile?['username'] ?? '').toString().trim();
+                final fallbackLooksLikeUid = widget.otherName.trim().length >= 20 && !widget.otherName.contains('@');
+                final displayName = profileDisplayName.isNotEmpty && profileDisplayName != uidSnapshot.data
+                    ? profileDisplayName
+                    : profileUsername.isNotEmpty && profileUsername != uidSnapshot.data
+                        ? profileUsername
+                        : fallbackLooksLikeUid ? 'Contact' : widget.otherName;
+                final photoUrl = (profile?['photoUrl'] ?? profile?['photoURL'] ?? profile?['avatarUrl'] ?? '').toString().trim();
                 return InkWell(
                   borderRadius: BorderRadius.circular(8),
                   onTap: () => Navigator.push(context, MaterialPageRoute(
@@ -4839,13 +4975,30 @@ class _ChatScreenState extends State<ChatScreen> {
                       fallbackName: widget.otherName,
                     ),
                   )),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(displayName, style: const TextStyle(fontSize: 18)),
-                      Text(online ? 'Online' : 'Offline',
-                        style: TextStyle(fontSize: 11, color: online ? const Color(0xFFD4AF37) : Colors.white54)),
+                      CircleAvatar(
+                        radius: 19,
+                        backgroundColor: const Color(0xFF332A16),
+                        backgroundImage: photoUrl.startsWith('https://') ? NetworkImage(photoUrl) : null,
+                        child: photoUrl.startsWith('https://')
+                            ? null
+                            : Text(
+                                displayName.isNotEmpty ? displayName[0].toUpperCase() : '?',
+                                style: const TextStyle(color: Color(0xFFD4AF37), fontSize: 16),
+                              ),
+                      ),
+                      const SizedBox(width: 10),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(displayName, style: const TextStyle(fontSize: 18)),
+                          Text(statusText,
+                            style: TextStyle(fontSize: 11, color: online ? const Color(0xFFD4AF37) : Colors.white54)),
+                        ],
+                      ),
                     ],
                   ),
                 );
@@ -4948,12 +5101,14 @@ class _ChatScreenState extends State<ChatScreen> {
                   );
                 }
                 for (final message in msgs) { unawaited(_markMessageRead(message)); }
+                final displayMsgs = msgs.reversed.toList(growable: false);
                 return ColoredBox(
                   color: const Color(0xFF101010),
                   child: ListView.builder(
-                  itemCount: msgs.length,
+                  reverse: true,
+                  itemCount: displayMsgs.length,
                   itemBuilder: (c, i) {
-                    final message = msgs[i];
+                    final message = displayMsgs[i];
                     try {
                       final raw = message.data();
                       if (raw is! Map) {
@@ -4995,8 +5150,69 @@ class _ChatScreenState extends State<ChatScreen> {
                           borderRadius: BorderRadius.circular(10),
                           child: url.isEmpty
                               ? const Text('Image unavailable', style: TextStyle(color: Colors.white70))
-                              : Image.network(url, width: 200, errorBuilder: (_, __, ___) =>
-                                  const Text('Image could not be loaded', style: TextStyle(color: Colors.white70))),
+                              : InkWell(
+                                  onTap: () {
+                                    showDialog<void>(
+                                      context: context,
+                                      barrierColor: Colors.black,
+                                      builder: (viewerContext) => Dialog.fullscreen(
+                                        backgroundColor: Colors.black,
+                                        child: Stack(
+                                          children: [
+                                            Positioned.fill(
+                                              child: Center(
+                                                child: InteractiveViewer(
+                                                  minScale: 0.5,
+                                                  maxScale: 5,
+                                                  child: Image.network(
+                                                    url,
+                                                    fit: BoxFit.contain,
+                                                    loadingBuilder: (context, child, progress) {
+                                                      if (progress == null) return child;
+                                                      return const Center(
+                                                        child: CircularProgressIndicator(color: Color(0xFFD4AF37)),
+                                                      );
+                                                    },
+                                                    errorBuilder: (_, __, ___) => const Padding(
+                                                      padding: EdgeInsets.all(24),
+                                                      child: Text(
+                                                        'This picture could not be loaded. Check your internet connection or ask the sender to resend it.',
+                                                        textAlign: TextAlign.center,
+                                                        style: TextStyle(color: Colors.white70),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                            SafeArea(
+                                              child: Align(
+                                                alignment: Alignment.topRight,
+                                                child: IconButton(
+                                                  tooltip: 'Close picture',
+                                                  onPressed: () => Navigator.of(viewerContext).pop(),
+                                                  icon: const Icon(Icons.close, color: Colors.white, size: 30),
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                  child: Image.network(
+                                    url,
+                                    width: 200,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (_, __, ___) => const SizedBox(
+                                      width: 200,
+                                      height: 120,
+                                      child: Center(
+                                        child: Text('Image could not be loaded', style: TextStyle(color: Colors.white70)),
+                                      ),
+                                    ),
+                                  ),
+                                ),
                         ));
                       } else if (type == 'video') {
                         children.add(Text('🎥 Video: $fileName\n$url', style: const TextStyle(fontSize: 12, color: Colors.white)));
@@ -5450,16 +5666,6 @@ class ProfileHubScreen extends StatelessWidget {
           children: [
             Row(children: [
               const Spacer(),
-              OutlinedButton.icon(
-                onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => SettingsScreen(myName: myName))),
-                icon: const Icon(Icons.add_circle_outline, color: Color(0xFF25D366)),
-                label: const Text('Account', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                style: OutlinedButton.styleFrom(
-                  backgroundColor: cardColor, side: const BorderSide(color: Color(0xFF333333)),
-                  shape: const StadiumBorder(), padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-                ),
-              ),
-              const SizedBox(width: 10),
               IconButton(
                 tooltip: 'Settings',
                 onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => SettingsScreen(myName: myName))),
@@ -5580,7 +5786,7 @@ class ProfileHubScreen extends StatelessWidget {
             _profileGroup([
               row(Icons.near_me_outlined, 'Live location', trailing: 'None', onTap: () => comingSoon('Live location')),
               const Divider(height: 1, indent: 70, endIndent: 18, color: Color(0xFF333333)),
-              row(Icons.devices_outlined, 'Linked devices', trailing: 'None', onTap: () => comingSoon('Linked devices')),
+              row(Icons.devices_outlined, 'Linked devices', trailing: 'Manage', onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const LinkedDevicesScreen()))),
             ]),
             const SizedBox(height: 18),
             _profileGroup([
@@ -6246,6 +6452,7 @@ class _CallScreenState extends State<CallScreen> {
   MediaStream? _remoteStreamFallback;
   bool _muted = false; bool _speaker = false; bool _connected = false; bool _front = true;
   bool _localVideoExpanded = false;
+  bool _isInPip = false;
   String _callStatus = 'Starting call...';
   String? _turnDiagnostic;
   StreamSubscription? _callSub; StreamSubscription? _candSub;
@@ -6276,6 +6483,11 @@ class _CallScreenState extends State<CallScreen> {
   @override
   void initState() {
     super.initState();
+    _callPipChannel.setMethodCallHandler((call) async {
+      if (call.method == 'pipChanged' && mounted) {
+        setState(() => _isInPip = call.arguments == true);
+      }
+    });
     // Keep the display awake while the in-call screen is visible.
     _enableCallScreenWakeLock();
     _callTimeout = Timer(const Duration(seconds: 45), () async {
@@ -6691,6 +6903,23 @@ class _CallScreenState extends State<CallScreen> {
     }
   }
 
+  Future<void> _minimizeCall() async {
+    if (!_connected || _ending) return;
+    try {
+      final entered = await _callPipChannel.invokeMethod<bool>('enterPip');
+      if (entered != true && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Picture-in-picture is not available. Check Android app picture-in-picture permission.')),
+        );
+      }
+    } catch (e) {
+      debugPrint('Could not minimize call into picture-in-picture: $e');
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not minimize call: $e')),
+      );
+    }
+  }
+
   Future<void> _toggleMute() async {
     _localStream?.getAudioTracks().forEach((t) => t.enabled = _muted);
     setState(() => _muted = !_muted);
@@ -6791,6 +7020,7 @@ class _CallScreenState extends State<CallScreen> {
         'type': 'text',
         'text': text,
         'url': '',
+        'readAt': null,
         'createdAt': FieldValue.serverTimestamp(),
       });
       await chatRef.set({
@@ -7045,16 +7275,28 @@ class _CallScreenState extends State<CallScreen> {
     _callSub?.cancel(); _candSub?.cancel();
     _pc?.close(); _localStream?.dispose(); _local.dispose(); _remote.dispose();
     _inCallMsgController.dispose();
+    _callPipChannel.setMethodCallHandler(null);
     super.dispose();
   }
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return PopScope<void>(
+      canPop: !_connected || _ending,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop && _connected && !_ending) unawaited(_minimizeCall());
+      },
+      child: Scaffold(
       backgroundColor: Colors.black,
       body: SafeArea(
         child: Stack(
           children: [
-            if (widget.isVideo)
+            if (_isInPip)
+              Positioned.fill(
+                child: widget.isVideo
+                    ? RTCVideoView(_remote, mirror: false)
+                    : Center(child: CircleAvatar(radius: 38, child: Text(widget.otherName.isNotEmpty ? widget.otherName[0].toUpperCase() : '?', style: const TextStyle(fontSize: 28)))),
+              ),
+            if (!_isInPip && widget.isVideo)
               Positioned.fill(
                 child: GestureDetector(
                   onTap: () => setState(() => _localVideoExpanded = !_localVideoExpanded),
@@ -7064,7 +7306,7 @@ class _CallScreenState extends State<CallScreen> {
                   ),
                 ),
               )
-            else
+            else if (!_isInPip)
               Positioned.fill(
                 child: Center(child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
                   CircleAvatar(radius: 60, child: Text(widget.otherName[0].toUpperCase(), style: const TextStyle(fontSize: 40))),
@@ -7073,7 +7315,7 @@ class _CallScreenState extends State<CallScreen> {
                   Text(_callStatus, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70)),
                 ])),
               ),
-            if (widget.isVideo)
+            if (!_isInPip && widget.isVideo)
               Positioned(
                 top: 16, right: 16, width: 120, height: 170,
                 child: GestureDetector(
@@ -7103,7 +7345,7 @@ class _CallScreenState extends State<CallScreen> {
                   ),
                 ),
               ),
-            if (widget.isVideo) Positioned(
+            if (!_isInPip && widget.isVideo) Positioned(
               top: 16, left: 16, right: 150,
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
@@ -7111,12 +7353,20 @@ class _CallScreenState extends State<CallScreen> {
                 child: Text(_callStatus, style: const TextStyle(color: Colors.white, fontSize: 12)),
               ),
             ),
-            if (_showInCallChat)
+            if (!_isInPip && _showInCallChat)
               Positioned(
                 left: 12, right: 12, bottom: 104, height: 260,
                 child: _buildInCallChatPanel(),
               ),
-            Positioned(bottom: 30, left: 0, right: 0, child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+            if (!_isInPip)
+              Positioned(bottom: 30, left: 0, right: 0, child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+              FloatingActionButton.small(
+                heroTag: 'in_call_minimize_${widget.callId}',
+                tooltip: 'Minimize call',
+                backgroundColor: Colors.grey.shade800,
+                onPressed: _connected ? _minimizeCall : null,
+                child: const Icon(Icons.picture_in_picture_alt, color: Colors.white),
+              ),
               FloatingActionButton.small(
                 heroTag: 'in_call_group_${widget.callId}',
                 tooltip: 'Add people to this call',
@@ -7136,11 +7386,12 @@ class _CallScreenState extends State<CallScreen> {
               ),
               FloatingActionButton(backgroundColor: _muted ? Colors.white : Colors.grey.shade800, onPressed: _toggleMute, child: Icon(_muted ? Icons.mic_off : Icons.mic, color: _muted ? Colors.black : Colors.white)),
               FloatingActionButton(backgroundColor: _speaker ? Colors.white : Colors.grey.shade800, onPressed: _toggleSpeaker, child: Icon(Icons.volume_up, color: _speaker ? Colors.black : Colors.white)),
-              if (widget.isVideo) FloatingActionButton(backgroundColor: Colors.grey.shade800, onPressed: _switchCamera, child: const Icon(Icons.switch_camera, color: Colors.white)),
+              if (!_isInPip && widget.isVideo) FloatingActionButton(backgroundColor: Colors.grey.shade800, onPressed: _switchCamera, child: const Icon(Icons.switch_camera, color: Colors.white)),
               FloatingActionButton(backgroundColor: Colors.red, onPressed: _endCall, child: const Icon(Icons.call_end, color: Colors.white)),
             ])),
           ],
         ),
+      ),
       ),
     );
   }
