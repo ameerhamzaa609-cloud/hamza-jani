@@ -69,3 +69,40 @@ Then open **Actions → Deploy Hamza Jani Cloudflare Worker → Run workflow**.
 The workflow deploys the Worker from this directory using Wrangler and `--keep-vars`, which preserves the existing dashboard-configured Worker variables and secrets. It does not deploy Firebase Functions, change Firebase billing, or create paid services. The workflow is manual only; it will not deploy automatically on every push.
 
 Never put the service-account JSON or its private key in GitHub. Keep `FIREBASE_SERVICE_ACCOUNT_JSON` configured as a Cloudflare Worker secret.
+
+
+## Free-plan desktop QR device pairing
+
+The Worker now includes isolated `POST /web-pairing/start`, `/approve`,
+`/complete`, and `/revoke` routes. These routes are separate from the existing
+call, group-call, chat-notification, and contact-matching routes.
+
+Configure these additional Worker variables:
+
+- `FIREBASE_WEB_APP_ID`: `1:252284362751:web:8f2bd460d4ab51ca`
+- `WEB_ORIGIN`: `https://hamza-jani-aa4e9.web.app` (optional; the Firebase
+  Hosting origin is also allowed directly by the Worker).
+
+The existing `FIREBASE_PROJECT_ID`, `FIREBASE_WEB_API_KEY`, and
+`FIREBASE_SERVICE_ACCOUNT_JSON` settings are reused. The service account needs
+Firestore access to `webPairings`, `webPairingRateLimits`, and
+`linkedDevices`, permission to verify Firebase App Check tokens, and permission
+to sign Firebase custom tokens. Do not put the service-account key in source
+control or in the Android/web client.
+
+The browser sends its Firebase App Check token when creating and completing a
+pairing. The Worker verifies it against the registered Firebase Web App ID.
+The phone sends its Firebase ID token when approving or revoking a device.
+Pairing secrets are SHA-256 hashed in Firestore, expire after three minutes,
+and can be consumed only once. The rate limit is six pairing starts per IP per
+ten minutes; only a one-way IP hash is stored.
+
+The web build reads `VITE_CALL_PUSH_WORKER_URL`; the Android build already
+passes `CALL_PUSH_WORKER_URL` for this same Worker. No Firebase Functions or
+Blaze billing is required for these routes.
+
+**Deployment is separate:** this repository change does not deploy the Worker.
+Before enabling this code, configure the additional Worker variable and confirm
+the existing service-account secret has the App Check verification permission.
+Then deploy the Worker manually through the existing Cloudflare workflow. Do not
+deploy Firebase Functions or change Firestore rules for this feature.
