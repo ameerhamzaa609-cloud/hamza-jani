@@ -1,3 +1,4 @@
+import { handleWebPairing } from "./web_pairing.js";
 const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 const IDENTITY_LOOKUP_URL = "https://identitytoolkit.googleapis.com/v1/accounts:lookup";
 const FIRESTORE_SCOPE = "https://www.googleapis.com/auth/datastore";
@@ -520,6 +521,7 @@ async function handleIncomingGroupCall(request, env) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname.startsWith("/web-pairing/")) return handleWebPairing(request, env);
     if (request.method !== "POST") return new Response("Method not allowed.", { status: 405 });
     if (url.pathname === "/incoming-call") return handleIncomingCall(request, env);
     if (url.pathname === "/incoming-group-call") return handleIncomingGroupCall(request, env);
