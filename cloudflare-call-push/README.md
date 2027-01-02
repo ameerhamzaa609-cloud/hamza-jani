@@ -79,6 +79,7 @@ call, group-call, chat-notification, and contact-matching routes.
 
 Configure these additional Worker variables:
 
+- `FIREBASE_PROJECT_NUMBER`: `252284362751`
 - `FIREBASE_WEB_APP_ID`: `1:252284362751:web:8f2bd460d4ab51ca`
 - `WEB_ORIGIN`: `https://hamza-jani-aa4e9.web.app` (optional; the Firebase
   Hosting origin is also allowed directly by the Worker).
@@ -86,8 +87,7 @@ Configure these additional Worker variables:
 The existing `FIREBASE_PROJECT_ID`, `FIREBASE_WEB_API_KEY`, and
 `FIREBASE_SERVICE_ACCOUNT_JSON` settings are reused. The service account needs
 Firestore access to `webPairings`, `webPairingRateLimits`, and
-`linkedDevices`, permission to verify Firebase App Check tokens, and permission
-to sign Firebase custom tokens. Do not put the service-account key in source
+`linkedDevices`, the **Firebase App Check Token Verifier** IAM role (which includes `firebaseappcheck.appCheckTokens.verify`), and permission to sign Firebase custom tokens. Do not put the service-account key in source
 control or in the Android/web client.
 
 The browser sends its Firebase App Check token when creating and completing a
