@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'group_call_screen.dart';
@@ -511,6 +512,15 @@ class _HamzaJaniAppState extends State<HamzaJaniApp> {
 
     try {
       await Firebase.initializeApp();
+      // App Check starts in monitoring mode; enforcement remains disabled in Firebase Console.
+      // Keep startup resilient so attestation setup can never block chat, calls, or notifications.
+      try {
+        await FirebaseAppCheck.instance.activate(
+          androidProvider: AndroidProvider.playIntegrity,
+        );
+      } catch (e) {
+        debugPrint('App Check initialization skipped: $e');
+      }
       FirebaseMessaging.onBackgroundMessage(_firebaseBgHandler);
 
       // Notifications are useful but must never prevent the app from opening.
