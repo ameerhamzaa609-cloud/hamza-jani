@@ -516,7 +516,7 @@ class _HamzaJaniAppState extends State<HamzaJaniApp> {
       // Keep startup resilient so attestation setup can never block chat, calls, or notifications.
       try {
         await FirebaseAppCheck.instance.activate(
-          androidProvider: AndroidProvider.playIntegrity,
+          providerAndroid: const AndroidPlayIntegrityProvider(),
         );
       } catch (e) {
         debugPrint('App Check initialization skipped: $e');
