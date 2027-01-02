@@ -81,7 +81,7 @@ function cleanLabel(value) {
  * The QR secret is returned only to the browser that created the challenge;
  * only its SHA-256 digest is stored in Firestore.
  */
-exports.startWebPairing = onCall(async (request) => {
+exports.startWebPairing = onCall({ enforceAppCheck: true }, async (request) => {
   await enforceStartRateLimit(request);
   await cleanupExpiredPairingData(getFirestore());
   const pairingId = randomUUID();
@@ -147,7 +147,7 @@ exports.approveWebPairing = onCall(async (request) => {
  * The token carries a device ID; Firestore rules check that linked-device
  * record on every signed-in request so revocation takes effect immediately.
  */
-exports.completeWebPairing = onCall(async (request) => {
+exports.completeWebPairing = onCall({ enforceAppCheck: true }, async (request) => {
   const pairingId = typeof request.data?.pairingId === "string" ? request.data.pairingId : "";
   const pairingSecret = typeof request.data?.pairingSecret === "string" ? request.data.pairingSecret : "";
   if (!/^[0-9a-f-]{36}$/i.test(pairingId) || pairingSecret.length < 32 || pairingSecret.length > 128) {
