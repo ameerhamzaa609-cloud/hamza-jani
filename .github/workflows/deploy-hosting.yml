@@ -1,0 +1,52 @@
+name: Deploy Hamza Jani static website to Firebase Hosting
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'web/**'
+      - 'firebase.json'
+      - '.github/workflows/deploy-hosting.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-static-hosting:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install web dependencies
+        run: npm install --no-audit --no-fund --prefix web
+
+      - name: Build static website
+        shell: bash
+        run: |
+          set -a
+          source web/.env.example
+          set +a
+          npm run build --prefix web
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_HAMZA_JANI_AA4E9 }}
+
+      - name: Install Firebase CLI
+        run: npm install --global firebase-tools
+
+      - name: Ensure default Hosting site exists
+        run: |
+          firebase hosting:sites:create hamza-jani-aa4e9 --project hamza-jani-aa4e9 --non-interactive || true
+
+      - name: Deploy only static Hosting content
+        run: firebase deploy --only hosting --project hamza-jani-aa4e9 --non-interactive
