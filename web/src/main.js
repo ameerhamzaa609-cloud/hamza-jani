@@ -3,6 +3,7 @@ import QRCode from "qrcode";
 import { initializeApp, getApps } from "firebase/app";
 import { getAuth, signInWithCustomToken } from "firebase/auth";
 import { getFunctions, httpsCallable } from "firebase/functions";
+import { initializeAppCheck, ReCaptchaEnterpriseProvider } from "firebase/app-check";
 
 const app = document.querySelector("#app");
 
@@ -67,6 +68,7 @@ const status = document.querySelector("#pair-status");
 let pollingTimer;
 let expiryTimer;
 let activePairing = false;
+let appCheckInitialized = false;
 
 function setStatus(text, state = "waiting") {
   status.className = `status ${state}`;
@@ -94,6 +96,17 @@ function getFirebaseServices() {
     throw new Error("Web Firebase setup is not complete. Add the Firebase Web app settings to web/.env.local.");
   }
   const firebaseApp = getApps().length ? getApps()[0] : initializeApp(config);
+  if (!appCheckInitialized) {
+    const recaptchaKey = import.meta.env.VITE_RECAPTCHA_ENTERPRISE_SITE_KEY;
+    if (!recaptchaKey) {
+      throw new Error("Web App Check is not configured. Add the reCAPTCHA Enterprise site key to web/.env.local.");
+    }
+    initializeAppCheck(firebaseApp, {
+      provider: new ReCaptchaEnterpriseProvider(recaptchaKey),
+      isTokenAutoRefreshEnabled: true
+    });
+    appCheckInitialized = true;
+  }
   return {
     auth: getAuth(firebaseApp),
     functions: getFunctions(firebaseApp)
