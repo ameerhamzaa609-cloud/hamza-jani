@@ -9,11 +9,11 @@ function json(value, status = 200, headers = {}) {
 function b64url(bytes) {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+  return btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
 }
 function enc(value) { return b64url(new TextEncoder().encode(JSON.stringify(value))); }
 function pemBytes(pem) {
-  const body = pem.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\\s/g, "");
+  const body = pem.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g, "");
   return Uint8Array.from(atob(body), c => c.charCodeAt(0));
 }
 async function signJwt(sa, claims) {
@@ -141,7 +141,7 @@ async function complete(request, env) {
   if (!/^[0-9a-f-]{36}$/i.test(id) || secret.length < 32 || secret.length > 128) throw new Error("This pairing code is invalid.");
   const token = await accessToken(env), pairingName = root(env) + "/webPairings/" + id;
   const transaction = await begin(env, token);
-  const [pairing] = await batchGet(env, token, [pairingName], transaction.transaction);
+  const pairing = await getDocument(env, token, pairingName, transaction.transaction);
   const f = pairing?.fields || {}, uid = stringField(f, "uid"), deviceId = stringField(f, "deviceId");
   if (!pairing || stringField(f, "status") !== "approved" || Date.parse(f.expiresAt?.timestampValue || "") <= Date.now() || stringField(f, "secretHash") !== await secretHash(secret) || !uid || !deviceId) throw new Error("Approval is missing, expired, or already used.");
   const deviceName = root(env) + "/linkedDevices/" + deviceId;
